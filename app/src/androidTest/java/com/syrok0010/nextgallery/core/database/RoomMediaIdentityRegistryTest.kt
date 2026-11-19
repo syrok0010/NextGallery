@@ -9,6 +9,7 @@ import com.syrok0010.nextgallery.core.media.MediaAlias
 import com.syrok0010.nextgallery.core.media.MediaAliasKind
 import com.syrok0010.nextgallery.core.media.MediaAssetRef
 import com.syrok0010.nextgallery.core.media.MediaId
+import com.syrok0010.nextgallery.core.media.MediaIdentity
 import com.syrok0010.nextgallery.core.media.MediaIdentityCandidate
 import com.syrok0010.nextgallery.core.media.MediaItem
 import com.syrok0010.nextgallery.core.media.MediaSourceIdentity
@@ -115,24 +116,28 @@ class RoomMediaIdentityRegistryTest {
         val second = first.copy(
             assetRef = (first.assetRef as MediaAssetRef.LocalContent).copy(contentUri = OTHER_CONTENT_URI),
         )
-        database.mediaIdentityDao().upsertIdentifiers(
-            listOf(
-                MediaIdentifierEntity(MediaSourceKind.Local, LOCAL_CONTENT_URI, sharedId.value, "shared-auid"),
-                MediaIdentifierEntity(MediaSourceKind.Local, OTHER_CONTENT_URI, sharedId.value, "shared-auid"),
-                MediaIdentifierEntity(MediaSourceKind.Memories, FILE_ID.toString(), sharedId.value, "shared-auid"),
-            ),
+        database.mediaIdentityDao().insert(
+            listOf(MediaIdentityEntity(MediaIdentity(sharedId, LOCAL_CONTENT_URI, FILE_ID), localAuid = "shared-auid", remoteAuid = "shared-auid")),
         )
         LocalMediaProjectionRepository(database).saveLocalMediaBatch(listOf(first, second))
         cacheRepository.saveTimelineSnapshot(credentials, snapshot(mediaItem(sharedId)))
-        assertEquals(listOf(sharedId, sharedId), LocalMediaProjectionRepository(database).loadLocalMediaProjection().map { it.mediaId })
-        // Version 13 has the same tables, but permits the old many-local-files identity.
-        database.openHelper.writableDatabase.version = 13
+        // Build the legacy identity table: version 17 stored one row per source copy and
+        // could retain a MediaId shared by several local URIs. Other cache tables are unchanged.
+        database.openHelper.writableDatabase.apply {
+            execSQL("DROP TABLE media_identities")
+            execSQL("CREATE TABLE media_identifiers (source TEXT NOT NULL, sourceKey TEXT NOT NULL, mediaId TEXT NOT NULL, auid TEXT, buid TEXT, PRIMARY KEY(source, sourceKey))")
+            listOf(LOCAL_CONTENT_URI, OTHER_CONTENT_URI).forEach { uri ->
+                execSQL("INSERT INTO media_identifiers VALUES ('Local', ?, ?, 'shared-auid', NULL)", arrayOf(uri, sharedId.value))
+            }
+            execSQL("INSERT INTO media_identifiers VALUES ('Memories', ?, ?, 'shared-auid', NULL)", arrayOf(FILE_ID.toString(), sharedId.value))
+            version = 17
+        }
         database.close()
         openDatabase(mediaIdFactory = MediaId::generate)
 
         assertTrue(LocalMediaProjectionRepository(database).loadLocalMediaProjection().isEmpty())
         assertNull(cacheRepository.loadTimelineSnapshot(credentials))
-        assertTrue(database.mediaIdentityDao().identifiersForMediaIds(listOf(sharedId.value)).isEmpty())
+        assertTrue(database.mediaIdentityDao().byMediaIds(listOf(sharedId.value)).isEmpty())
 
         val source = LocalMediaSource(
             reader = LocalMediaReader {
@@ -238,7 +243,9 @@ class RoomMediaIdentityRegistryTest {
         val projected = MediaLibraryProjection.project(
             listOf(local), mapOf(FILE_ID to cached), listOf(FILE_ID), registry.bindings.value,
         )
-        assertEquals(local.mediaId, projected.timelineItems().single().mediaId)
+        val identity = projected.timelineItems().single().identity
+        assertEquals(MediaIdentity(local.mediaId, LOCAL_CONTENT_URI, FILE_ID), identity)
+        assertEquals(identity, database.mediaIdentityDao().find(localSource)?.identity)
         assertTrue(projected.findByRemoteFileId(FILE_ID)?.assetRef is MediaAssetRef.LocalFirst)
         assertNull(projected.byId[remoteId])
 
