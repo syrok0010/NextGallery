@@ -5,6 +5,7 @@ import androidx.compose.ui.graphics.painter.ColorPainter
 import com.syrok0010.nextgallery.core.media.MediaAssetRef
 import com.syrok0010.nextgallery.core.media.MediaId
 import com.syrok0010.nextgallery.core.media.MediaItem
+import com.syrok0010.nextgallery.feature.albums.AlbumLocation
 import com.syrok0010.nextgallery.feature.collection.SelectionAction
 import com.syrok0010.nextgallery.feature.collection.SelectionActionDone
 import org.junit.Assert.assertEquals
@@ -18,67 +19,115 @@ class MediaSelectionActionsTest {
     private val both =
         item("both", MediaAssetRef.LocalFirst(localRef(), MediaAssetRef.MemoriesFile(20L)))
 
-    private val factory = MediaActionFactory(
-        downloadAction = SelectionAction(
-            icon = ColorPainter(Color.White),
-            label = "Download",
-            visibleFor = { items -> items.any(::canDownload) },
-        ) { _, _ -> },
-        uploadAction = SelectionAction(
-            icon = ColorPainter(Color.White),
-            label = "Upload",
-            isPrimary = true,
-            visibleFor = { items -> items.any(::canUpload) },
-        ) { _, _ -> },
-        everywhereAction = SelectionAction(
-            icon = ColorPainter(Color.White),
-            label = "Everywhere",
-            visibleFor = { items -> items.any(::hasBothCopies) },
-            done = SelectionActionDone(ColorPainter(Color.White), "Everywhere") { true },
-        ) { _, _ -> },
-        deleteIcon = ColorPainter(Color.Red),
-        deleteLabel = "Delete",
-        albumIcon = ColorPainter(Color.White),
-        albumLabel = "To album",
-        removeFromAlbumIcon = ColorPainter(Color.White),
-        removeFromAlbumLabel = "Remove",
-    )
+    private val download = SelectionAction(
+        icon = ColorPainter(Color.White),
+        label = "Download",
+        visibleFor = { items -> items.any(::canDownload) },
+    ) { _, _ -> }
+    private val upload = SelectionAction(
+        icon = ColorPainter(Color.White),
+        label = "Upload",
+        isPrimary = true,
+        visibleFor = { items -> items.any(::canUpload) },
+    ) { _, _ -> }
+    private val everywhere = SelectionAction(
+        icon = ColorPainter(Color.White),
+        label = "Everywhere",
+        visibleFor = { items -> items.any(::hasBothCopies) },
+        done = SelectionActionDone(ColorPainter(Color.White), "Everywhere") { true },
+    ) { _, _ -> }
+    private val addToAlbum = SelectionAction(ColorPainter(Color.White), "To album") { _, _ -> }
+    private val removeFromAlbum = SelectionAction(ColorPainter(Color.White), "Remove") { _, _ -> }
+    private val delete = SelectionAction(ColorPainter(Color.Red), "Delete") { _, _ -> }
 
-    @Test fun `multi-select shows upload and download only when applicable`() {
-        val actions = factory.selectionCopyActions()
+    @Test fun `timeline multi-select shows upload and download only when applicable`() {
+        val actions = actionsFor(MediaActionContext.Timeline).selectionActions
         assertEquals(
-            listOf("Upload"),
+            listOf("Delete", "To album", "Upload"),
             actions.filter { it.visibleFor(listOf(localOnly)) }.map { it.label },
         )
         assertEquals(
-            listOf("Download"),
+            listOf("Delete", "To album", "Download"),
             actions.filter { it.visibleFor(listOf(cloudOnly)) }.map { it.label },
         )
         assertEquals(
-            listOf("Download", "Upload"),
+            listOf("Delete", "To album", "Download", "Upload"),
             actions.filter { it.visibleFor(listOf(localOnly, cloudOnly)) }.map { it.label },
         )
         assertEquals(
-            emptyList<String>(),
+            listOf("Delete", "To album"),
             actions.filter { it.visibleFor(listOf(both)) }.map { it.label },
         )
     }
 
-    @Test fun `viewer shows exactly one copy-state action per item`() {
-        val actions = factory.viewerCopyActions()
+    @Test fun `timeline viewer shows exactly one copy-state action per item`() {
+        val actions = actionsFor(MediaActionContext.Timeline).viewerActions
 
         val forLocal = actions.filter { it.visibleFor(listOf(localOnly)) }
-        assertEquals(listOf("Upload"), forLocal.map { it.label })
-        assertNull(forLocal.single().done)
+        assertEquals(listOf("To album", "Upload", "Delete"), forLocal.map { it.label })
+        assertNull(forLocal[1].done)
 
         val forCloud = actions.filter { it.visibleFor(listOf(cloudOnly)) }
-        assertEquals(listOf("Download"), forCloud.map { it.label })
-        assertNull(forCloud.single().done)
+        assertEquals(listOf("To album", "Download", "Delete"), forCloud.map { it.label })
+        assertNull(forCloud[1].done)
 
         val forBoth = actions.filter { it.visibleFor(listOf(both)) }
-        assertEquals(listOf("Everywhere"), forBoth.map { it.label })
-        assertNotNull(forBoth.single().done)
+        assertEquals(listOf("To album", "Everywhere", "Delete"), forBoth.map { it.label })
+        assertNotNull(forBoth[1].done)
     }
+
+    @Test fun `remote album and phone folder expose only context-appropriate actions`() {
+        val ownRemote = actionsFor(
+            MediaActionContext.RemoteAlbum(
+                location = AlbumLocation.Remote("1"),
+                title = "Trips",
+                canModify = true,
+                removing = false,
+                onRemove = { true },
+            ),
+        )
+        assertEquals(
+            listOf("Remove", "To album", "Download", "Delete"),
+            ownRemote.selectionActions.filter { it.visibleFor(listOf(cloudOnly)) }.map { it.label },
+        )
+
+        val readOnlyRemote = actionsFor(
+            MediaActionContext.RemoteAlbum(
+                location = AlbumLocation.Remote("2"),
+                title = "Shared",
+                canModify = false,
+                removing = false,
+                onRemove = { false },
+            ),
+        )
+        assertEquals(
+            listOf("Download"),
+            readOnlyRemote.selectionActions
+                .filter { it.visibleFor(listOf(cloudOnly)) }
+                .map { it.label },
+        )
+
+        val folder = actionsFor(
+            MediaActionContext.PhoneFolder(
+                AlbumLocation.Folder("external_primary", "DCIM/Camera/"),
+            ),
+        )
+        assertEquals(
+            listOf("To album", "Upload", "Delete"),
+            folder.selectionActions.filter { it.visibleFor(listOf(localOnly)) }.map { it.label },
+        )
+    }
+
+    private fun actionsFor(context: MediaActionContext) =
+        buildMediaActions(
+            context = context,
+            download = download,
+            upload = upload,
+            everywhere = everywhere,
+            addToAlbum = addToAlbum,
+            removeFromAlbum = removeFromAlbum,
+            delete = delete,
+        )
 
     private fun localRef() =
         MediaAssetRef.LocalContent(
