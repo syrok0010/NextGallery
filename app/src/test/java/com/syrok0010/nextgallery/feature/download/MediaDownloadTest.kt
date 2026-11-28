@@ -57,7 +57,7 @@ class MediaDownloadTest {
                 202L to "video-bytes".encodeToByteArray(),
             )
             val saved = linkedMapOf<DownloadMediaRequest, ByteArray>()
-            val savedUris = linkedMapOf<DownloadDisplayName, LocalMediaUri>()
+            val savedUris = linkedMapOf<DownloadDisplayName, String>()
             val nextId = AtomicInteger(10)
             val refreshed = CountDownLatch(2)
             val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -80,7 +80,7 @@ class MediaDownloadTest {
                             DownloadMediaKind.Image -> "images"
                             DownloadMediaKind.Video -> "video"
                         }
-                        val uri = LocalMediaUri("content://media/external/$collection/media/$id")
+                        val uri = "content://media/external/$collection/media/$id"
                         synchronized(saved) {
                             saved[request] = buffer.readByteArray()
                             savedUris[request.displayName] = uri
@@ -114,8 +114,8 @@ class MediaDownloadTest {
                 // Re-resolving the newly saved local URIs must yield the exact same MediaIds.
                 val photoUri = savedUris.getValue(DownloadDisplayName.sanitize("IMG_101.jpg"))
                 val videoUri = savedUris.getValue(DownloadDisplayName.sanitize("VID_202.mp4"))
-                val photoLocal = MediaSourceIdentity(MediaSourceKind.Local, photoUri.value)
-                val videoLocal = MediaSourceIdentity(MediaSourceKind.Local, videoUri.value)
+                val photoLocal = MediaSourceIdentity(MediaSourceKind.Local, photoUri)
+                val videoLocal = MediaSourceIdentity(MediaSourceKind.Local, videoUri)
                 val localResolution = identities.resolve(
                     listOf(
                         MediaIdentityCandidate(photoLocal, aliases = emptySet()),
@@ -184,7 +184,7 @@ class MediaDownloadTest {
                     },
                     saver = PhoneMediaSaver { _, write ->
                         write(Buffer())
-                        LocalMediaUri("content://media/external/images/media/99")
+                        "content://media/external/images/media/99"
                     },
                     identities = InMemoryMediaIdentityRegistry(),
                     scope = scope,
@@ -245,7 +245,7 @@ class MediaDownloadTest {
                     },
                     saver = PhoneMediaSaver { _, write ->
                         write(Buffer())
-                        LocalMediaUri("content://media/external/images/media/50")
+                        "content://media/external/images/media/50"
                     },
                     identities = InMemoryMediaIdentityRegistry(),
                     scope = scope,
