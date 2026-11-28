@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -17,7 +18,6 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -50,6 +50,7 @@ import com.syrok0010.nextgallery.core.media.MediaItem
 import com.syrok0010.nextgallery.feature.images.MediaAssetImage
 import com.syrok0010.nextgallery.feature.images.MediaImagePurpose
 import com.syrok0010.nextgallery.feature.images.MediaImageRequestFactory
+import org.koin.compose.koinInject
 
 @Composable
 internal fun BoxScope.SelectionActionBar(
@@ -58,7 +59,6 @@ internal fun BoxScope.SelectionActionBar(
     actions: List<SelectionAction>,
     onPerform: (SelectionAction) -> Unit,
     selectedItems: List<MediaItem> = emptyList(),
-    requestFactory: MediaImageRequestFactory? = null,
 ) {
     var expanded by remember { mutableStateOf(false) }
     val expandable = actions.size > MAX_COLLAPSED_SLOTS
@@ -91,11 +91,10 @@ internal fun BoxScope.SelectionActionBar(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                if (selectedItems.isNotEmpty() && requestFactory != null) {
+                if (selectedItems.isNotEmpty()) {
                     SelectedPreviewStack(
                         items = selectedItems.take(MAX_PREVIEW_THUMBS),
                         borderColor = cardColor,
-                        requestFactory = requestFactory,
                     )
                 }
                 Text(
@@ -140,63 +139,63 @@ internal fun BoxScope.SelectionActionBar(
                     add(ActionSlot.More(placement.overflow.size))
                 }
             }
-            val rows = slots.chunked(MAX_COLLAPSED_SLOTS)
-            val columns = if (rows.size > 1) MAX_COLLAPSED_SLOTS else slots.size
+            val trailingSpacers = if (slots.size > MAX_COLLAPSED_SLOTS) {
+                (MAX_COLLAPSED_SLOTS - slots.size % MAX_COLLAPSED_SLOTS) % MAX_COLLAPSED_SLOTS
+            } else {
+                0
+            }
 
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                rows.forEach { row ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        row.forEach { slot ->
-                            when (slot) {
-                                is ActionSlot.Item -> ActionTile(
-                                    icon = slot.action.icon,
-                                    label = slot.action.label,
-                                    enabled = enabled,
-                                    containerColor = when {
-                                        slot.action.isPrimary -> MaterialTheme.colorScheme.primary
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+                maxItemsInEachRow = MAX_COLLAPSED_SLOTS,
+            ) {
+                slots.forEach { slot ->
+                    when (slot) {
+                        is ActionSlot.Item -> ActionTile(
+                            icon = slot.action.icon,
+                            label = slot.action.label,
+                            enabled = enabled,
+                            containerColor = when {
+                                slot.action.isPrimary -> MaterialTheme.colorScheme.primary
 
-                                        slot.action.isDestructive ->
-                                            MaterialTheme.colorScheme.errorContainer
+                                slot.action.isDestructive ->
+                                    MaterialTheme.colorScheme.errorContainer
 
-                                        else -> MaterialTheme.colorScheme.surfaceContainerHighest
-                                    },
-                                    contentColor = when {
-                                        slot.action.isPrimary -> MaterialTheme.colorScheme.onPrimary
+                                else -> MaterialTheme.colorScheme.surfaceContainerHighest
+                            },
+                            contentColor = when {
+                                slot.action.isPrimary -> MaterialTheme.colorScheme.onPrimary
 
-                                        slot.action.isDestructive ->
-                                            MaterialTheme.colorScheme.onErrorContainer
+                                slot.action.isDestructive ->
+                                    MaterialTheme.colorScheme.onErrorContainer
 
-                                        else -> MaterialTheme.colorScheme.onSurface
-                                    },
-                                    onClick = {
-                                        expanded = false
-                                        onPerform(slot.action)
-                                    },
-                                    modifier = Modifier.weight(1f),
-                                )
+                                else -> MaterialTheme.colorScheme.onSurface
+                            },
+                            onClick = {
+                                expanded = false
+                                onPerform(slot.action)
+                            },
+                            modifier = Modifier.weight(1f),
+                        )
 
-                                is ActionSlot.More -> ActionTile(
-                                    icon = painterResource(R.drawable.ic_more),
-                                    label = stringResource(
-                                        R.string.selection_actions_more,
-                                        slot.hiddenCount,
-                                    ),
-                                    enabled = true,
-                                    containerColor =
-                                        MaterialTheme.colorScheme.surfaceContainerHighest,
-                                    contentColor = MaterialTheme.colorScheme.onSurface,
-                                    onClick = { expanded = true },
-                                    modifier = Modifier.weight(1f),
-                                )
-                            }
-                        }
-                        repeat(columns - row.size) {
-                            Spacer(Modifier.weight(1f))
-                        }
+                        is ActionSlot.More -> ActionTile(
+                            icon = painterResource(R.drawable.ic_more),
+                            label = stringResource(
+                                R.string.selection_actions_more,
+                                slot.hiddenCount,
+                            ),
+                            enabled = true,
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                            contentColor = MaterialTheme.colorScheme.onSurface,
+                            onClick = { expanded = true },
+                            modifier = Modifier.weight(1f),
+                        )
                     }
+                }
+                repeat(trailingSpacers) {
+                    Spacer(Modifier.weight(1f))
                 }
             }
         }
@@ -207,7 +206,7 @@ internal fun BoxScope.SelectionActionBar(
 private fun SelectedPreviewStack(
     items: List<MediaItem>,
     borderColor: Color,
-    requestFactory: MediaImageRequestFactory,
+    requestFactory: MediaImageRequestFactory = koinInject(),
 ) {
     val thumbSize = 24.dp
     val step = 17.dp
