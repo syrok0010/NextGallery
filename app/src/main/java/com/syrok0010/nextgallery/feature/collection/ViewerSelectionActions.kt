@@ -40,7 +40,7 @@ internal fun ViewerSelectionActions(actions: List<SelectionAction>, item: MediaI
             val done = action.done?.takeIf { it.appliesTo(item) }
             ViewerActionButton(
                 icon = done?.icon ?: action.icon,
-                label = done?.label ?: action.label,
+                label = done?.label ?: action.viewerLabel,
                 enabled = done == null,
                 // The viewer chrome stays dark in either theme, so the colors are fixed.
                 tint = if (action.isDestructive) ViewerDestructive else Color.White,

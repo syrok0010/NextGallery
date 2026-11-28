@@ -238,9 +238,8 @@
     <string name="uploads_enqueue_rejected">Не удалось поставить файлы в очередь загрузки для «%1$s». Попробуйте снова.</string>
     <string name="uploads_logout_blocked">Есть незавершённые загрузки или действия. Завершите или отмените их на экране «Загрузки» перед выходом.</string>
     <string name="album_remove_action">Убрать из альбома</string>
-    <string name="album_remove_short">Из альбома</string>
-    <string name="album_add_other">Добавить в другой альбом</string>
-    <string name="album_add_other_short">В другой</string>
+    <string name="album_remove_short">Убрать</string>
+    <string name="album_add_other">В другой альбом</string>
     <string name="album_remove_title">Убрать из «%1$s»: %2$d?</string>
     <string name="album_remove_note">Фото и видео останутся на телефоне, в облаке и в других альбомах. Меняется только состав этого альбома.</string>
     <string name="album_remove_running">Убираем из «%1$s»</string>
