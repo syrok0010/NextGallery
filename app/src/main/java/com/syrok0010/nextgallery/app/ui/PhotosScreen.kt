@@ -15,6 +15,7 @@ import com.syrok0010.nextgallery.R
 import com.syrok0010.nextgallery.app.library.MediaLibraryCoordinator
 import com.syrok0010.nextgallery.app.library.TimelineProjectionStore
 import com.syrok0010.nextgallery.core.media.MediaId
+import com.syrok0010.nextgallery.core.media.hasLocalCopy
 import com.syrok0010.nextgallery.core.media.hasRemoteCopy
 import com.syrok0010.nextgallery.feature.albums.AddToAlbumSheet
 import com.syrok0010.nextgallery.feature.albums.AlbumAdditionPreparation
@@ -30,6 +31,7 @@ import com.syrok0010.nextgallery.feature.deletion.DeletionPreparation
 import com.syrok0010.nextgallery.feature.deletion.MediaDeletionRepository
 import com.syrok0010.nextgallery.feature.deletion.NextcloudTrashBin
 import com.syrok0010.nextgallery.feature.deletion.rememberDeleteAction
+import com.syrok0010.nextgallery.feature.download.MediaDownloadRepository
 import com.syrok0010.nextgallery.feature.timeline.daysForSlots
 import com.syrok0010.nextgallery.feature.upload.EnqueueResult
 import com.syrok0010.nextgallery.feature.upload.UploadQueue
@@ -45,6 +47,7 @@ internal fun PhotosScreen(
     coordinator: MediaLibraryCoordinator = koinInject(),
     albums: Albums = koinInject(),
     uploads: UploadQueue = koinInject(),
+    downloads: MediaDownloadRepository = koinInject(),
     deletions: MediaDeletionRepository = koinInject(),
     trashBin: NextcloudTrashBin = koinInject(),
 ) {
@@ -84,6 +87,18 @@ internal fun PhotosScreen(
         label = stringResource(R.string.album_add_action),
     ) { items, onDone ->
         albums.prepareAddition(items.map { it.mediaId })?.let { albumRequest = it to onDone }
+    }
+    val downloadAction = SelectionAction(
+        icon = painterResource(R.drawable.ic_download),
+        label = stringResource(R.string.download_action),
+        done = SelectionActionDone(
+            icon = painterResource(R.drawable.ic_phone),
+            label = stringResource(R.string.viewer_on_phone),
+            appliesTo = { it.hasLocalCopy },
+        ),
+    ) { items, onDone ->
+        downloads.submit(items.map { it.mediaId })
+        onDone()
     }
     val uploadAction = SelectionAction(
         icon = painterResource(R.drawable.ic_cloud_upload),
@@ -133,8 +148,8 @@ internal fun PhotosScreen(
         onViewerVisibilityChanged = onViewerVisibilityChanged,
         onSelectionModeChanged = onSelectionModeChanged,
         selection = selection,
-        selectionActions = listOf(deleteAction, albumAction, uploadAction),
-        viewerActions = listOf(albumAction, uploadAction, deleteAction),
+        selectionActions = listOf(deleteAction, albumAction, downloadAction, uploadAction),
+        viewerActions = listOf(albumAction, downloadAction, uploadAction, deleteAction),
         viewerStatus = { visible ->
             if (operations.active) {
                 OperationStatusPill(

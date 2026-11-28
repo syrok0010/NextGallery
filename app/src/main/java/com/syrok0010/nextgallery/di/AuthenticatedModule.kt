@@ -29,6 +29,11 @@ import com.syrok0010.nextgallery.feature.deletion.CloudTrash
 import com.syrok0010.nextgallery.feature.deletion.MediaDeletionRepository
 import com.syrok0010.nextgallery.feature.deletion.MemoriesCloudTrash
 import com.syrok0010.nextgallery.feature.deletion.NextcloudTrashBin
+import com.syrok0010.nextgallery.feature.download.AndroidPhoneMediaSaver
+import com.syrok0010.nextgallery.feature.download.MediaDownloadRepository
+import com.syrok0010.nextgallery.feature.download.MemoriesRemoteMediaStream
+import com.syrok0010.nextgallery.feature.download.PhoneMediaSaver
+import com.syrok0010.nextgallery.feature.download.RemoteMediaStream
 import com.syrok0010.nextgallery.feature.images.DEFAULT_THUMBNAIL_SIZE
 import com.syrok0010.nextgallery.feature.images.LocalThumbnailPrewarmer
 import com.syrok0010.nextgallery.feature.images.LocalThumbnailRequest
@@ -121,7 +126,13 @@ internal fun authenticatedModule() =
             scoped<MemoriesCloudTrash>() bind CloudTrash::class
             scoped<NextcloudTrashBin>()
             scoped { create(::mediaDeletion) }
+            scoped<MemoriesRemoteMediaStream>() bind RemoteMediaStream::class
+            scoped<PhoneMediaSaver> { AndroidPhoneMediaSaver(get<Context>().contentResolver) }
+            scoped { create(::mediaDownload) }
             scoped<OperationStatusSource>(named<UploadQueue>()) { get<UploadQueue>() }
+            scoped<OperationStatusSource>(named<MediaDownloadRepository>()) {
+                get<MediaDownloadRepository>()
+            }
             scoped<OperationStatusSource>(named<Albums>()) { get<Albums>() }
             scoped<OperationStatusSource>(
                 named<MediaDeletionRepository>(),
@@ -254,6 +265,21 @@ private fun mediaDeletion(
     AndroidPhoneTrash(context.contentResolver),
     scope,
     coordinator,
+)
+private fun mediaDownload(
+    library: MediaLibraryIndex,
+    remote: RemoteMediaStream,
+    saver: PhoneMediaSaver,
+    identities: MediaIdentityRegistry,
+    scope: CoroutineScope,
+    coordinator: MediaLibraryCoordinator,
+) = MediaDownloadRepository(
+    library = library,
+    remote = remote,
+    saver = saver,
+    identities = identities,
+    scope = scope,
+    onDownloaded = coordinator::refreshLocal,
 )
 private fun libraryCoordinator(
     library: MediaLibraryIndex,
