@@ -2,9 +2,9 @@ package com.syrok0010.nextgallery.feature.download
 
 import android.content.ContentResolver
 import android.content.ContentUris
-import android.content.ContentValues
 import android.os.Environment
 import android.provider.MediaStore
+import androidx.core.content.contentValuesOf
 import java.io.IOException
 import java.io.OutputStream
 import kotlinx.coroutines.Dispatchers
@@ -47,13 +47,14 @@ internal class AndroidPhoneMediaSaver(private val contentResolver: ContentResolv
             } else {
                 "${Environment.DIRECTORY_PICTURES}/$DOWNLOAD_SUBDIR"
             }
-            val values = ContentValues().apply {
-                put(MediaStore.MediaColumns.DISPLAY_NAME, sanitizeDisplayName(request.displayName))
+            val values = contentValuesOf(
+                MediaStore.MediaColumns.DISPLAY_NAME to sanitizeDisplayName(request.displayName),
+                MediaStore.MediaColumns.RELATIVE_PATH to relativePath,
+                MediaStore.MediaColumns.IS_PENDING to 1,
+            ).apply {
                 request.mimeType?.takeIf(String::isNotBlank)?.let {
                     put(MediaStore.MediaColumns.MIME_TYPE, it)
                 }
-                put(MediaStore.MediaColumns.RELATIVE_PATH, relativePath)
-                put(MediaStore.MediaColumns.IS_PENDING, 1)
                 request.takenAtEpochSeconds?.takeIf { it > 0L }?.let { epochSeconds ->
                     put(MediaStore.Images.ImageColumns.DATE_TAKEN, epochSeconds * 1_000L)
                 }
@@ -64,10 +65,12 @@ internal class AndroidPhoneMediaSaver(private val contentResolver: ContentResolv
                 val output = contentResolver.openOutputStream(insertedUri)
                     ?: throw IOException("Could not open MediaStore output stream")
                 output.use { write(it) }
-                val publish = ContentValues().apply {
-                    put(MediaStore.MediaColumns.IS_PENDING, 0)
-                }
-                contentResolver.update(insertedUri, publish, null, null)
+                contentResolver.update(
+                    insertedUri,
+                    contentValuesOf(MediaStore.MediaColumns.IS_PENDING to 0),
+                    null,
+                    null,
+                )
                 // Normalize to EXTERNAL_CONTENT_URI so the sourceKey matches AndroidMediaStoreReader.
                 val id = ContentUris.parseId(insertedUri)
                 ContentUris.withAppendedId(collection, id).toString()

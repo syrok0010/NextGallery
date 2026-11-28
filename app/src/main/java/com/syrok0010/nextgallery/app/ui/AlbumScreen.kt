@@ -14,11 +14,9 @@ import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.syrok0010.nextgallery.R
 import com.syrok0010.nextgallery.core.media.MediaId
-import com.syrok0010.nextgallery.core.media.hasLocalCopy
 import com.syrok0010.nextgallery.feature.albums.*
 import com.syrok0010.nextgallery.feature.collection.MediaCollectionScreen
 import com.syrok0010.nextgallery.feature.collection.SelectionAction
-import com.syrok0010.nextgallery.feature.collection.SelectionActionDone
 import com.syrok0010.nextgallery.feature.collection.rememberMediaSelection
 import com.syrok0010.nextgallery.feature.collection.toMediaSlots
 import com.syrok0010.nextgallery.feature.deletion.CloudTrashStatus
@@ -64,18 +62,7 @@ internal fun AlbumScreen(
     }
     val delete = rememberDeleteAction(deletions::delete, onStarted = selection::clear)
     LaunchedEffect(departedIds) { selection.remove(departedIds) }
-    val downloadAction = SelectionAction(
-        icon = painterResource(R.drawable.ic_download),
-        label = stringResource(R.string.download_action),
-        done = SelectionActionDone(
-            icon = painterResource(R.drawable.ic_phone),
-            label = stringResource(R.string.viewer_on_phone),
-            appliesTo = { it.hasLocalCopy },
-        ),
-    ) { items, onDone ->
-        downloads.submit(items.map { it.mediaId })
-        onDone()
-    }
+    val downloadAction = downloadSelectionAction(downloads)
     val actions = buildList {
         if (supported) {
             if (canRemove) {
