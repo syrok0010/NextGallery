@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -44,7 +43,6 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.syrok0010.nextgallery.R
@@ -54,7 +52,6 @@ import com.syrok0010.nextgallery.feature.images.MediaImagePurpose
 import com.syrok0010.nextgallery.feature.images.MediaImageRequestFactory
 import org.koin.compose.koinInject
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun BoxScope.SelectionActionBar(
     selectedCount: Int,
@@ -180,7 +177,7 @@ internal fun BoxScope.SelectionActionBar(
                                 expanded = false
                                 onPerform(slot.action)
                             },
-                            modifier = Modifier.weight(1f).fillMaxRowHeight(),
+                            modifier = Modifier.weight(1f),
                         )
 
                         is ActionSlot.More -> ActionTile(
@@ -193,7 +190,7 @@ internal fun BoxScope.SelectionActionBar(
                             containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
                             contentColor = MaterialTheme.colorScheme.onSurface,
                             onClick = { expanded = true },
-                            modifier = Modifier.weight(1f).fillMaxRowHeight(),
+                            modifier = Modifier.weight(1f),
                         )
                     }
                 }
@@ -257,11 +254,9 @@ private fun ActionTile(
         modifier = modifier.alpha(if (enabled) 1f else 0.45f),
     ) {
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 6.dp, vertical = 9.dp),
+            modifier = Modifier.padding(horizontal = 4.dp, vertical = 9.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Icon(
                 painter = icon,
@@ -272,8 +267,7 @@ private fun ActionTile(
                 text = label,
                 style = MaterialTheme.typography.labelSmall,
                 fontWeight = FontWeight.Medium,
-                textAlign = TextAlign.Center,
-                maxLines = 2,
+                maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
         }
