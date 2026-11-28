@@ -30,12 +30,11 @@ import com.syrok0010.nextgallery.feature.deletion.MediaDeletionRepository
 import com.syrok0010.nextgallery.feature.deletion.MemoriesCloudTrash
 import com.syrok0010.nextgallery.feature.deletion.NextcloudTrashBin
 import com.syrok0010.nextgallery.feature.download.AndroidPhoneMediaSaver
+import com.syrok0010.nextgallery.feature.download.DownloadJobDao
 import com.syrok0010.nextgallery.feature.download.DownloadQueueDatabase
-import com.syrok0010.nextgallery.feature.download.DownloadStore
 import com.syrok0010.nextgallery.feature.download.DownloadWorker
 import com.syrok0010.nextgallery.feature.download.MediaDownloadRepository
 import com.syrok0010.nextgallery.feature.download.PhoneMediaSaver
-import com.syrok0010.nextgallery.feature.download.RoomDownloadStore
 import com.syrok0010.nextgallery.feature.images.DEFAULT_THUMBNAIL_SIZE
 import com.syrok0010.nextgallery.feature.images.LocalThumbnailPrewarmer
 import com.syrok0010.nextgallery.feature.images.LocalThumbnailRequest
@@ -93,7 +92,7 @@ internal fun authenticatedModule() =
             scoped { UploadQueueDatabase.open(get()) } onClose { it?.close() }
             scoped<UploadJournal>()
             scoped { DownloadQueueDatabase.open(get()) } onClose { it?.close() }
-            scoped<DownloadStore> { RoomDownloadStore(get<DownloadQueueDatabase>().jobs()) }
+            scoped<DownloadJobDao> { get<DownloadQueueDatabase>().jobs() }
             scoped<RoomMediaIdentityRegistry>() bind MediaIdentityRegistry::class
             scoped<TimelineCacheRepository>()
             scoped<LocalMediaProjectionRepository>() bind LocalMediaProjectionStore::class
@@ -271,7 +270,7 @@ private fun mediaDeletion(
 )
 private fun mediaDownload(
     library: MediaLibraryIndex,
-    store: DownloadStore,
+    store: DownloadJobDao,
     memories: MemoriesApiClient,
     saver: PhoneMediaSaver,
     identities: MediaIdentityRegistry,
