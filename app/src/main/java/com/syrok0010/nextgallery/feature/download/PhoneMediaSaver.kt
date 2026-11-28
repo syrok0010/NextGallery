@@ -59,7 +59,14 @@ internal class AndroidPhoneMediaSaver(private val contentResolver: ContentResolv
         write: suspend (Sink) -> Unit,
     ): String =
         withContext(Dispatchers.IO) {
-            val collection = when (request.kind) {
+            val insertCollection = when (request.kind) {
+                DownloadMediaKind.Image ->
+                    MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+
+                DownloadMediaKind.Video ->
+                    MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+            }
+            val canonicalCollection = when (request.kind) {
                 DownloadMediaKind.Image -> MediaStore.Images.Media.EXTERNAL_CONTENT_URI
                 DownloadMediaKind.Video -> MediaStore.Video.Media.EXTERNAL_CONTENT_URI
             }
@@ -76,10 +83,10 @@ internal class AndroidPhoneMediaSaver(private val contentResolver: ContentResolv
                     put(MediaStore.MediaColumns.MIME_TYPE, it)
                 }
                 request.takenAtEpochSeconds?.takeIf { it > 0L }?.let { epochSeconds ->
-                    put(MediaStore.Images.ImageColumns.DATE_TAKEN, epochSeconds * 1_000L)
+                    put(MediaStore.MediaColumns.DATE_TAKEN, epochSeconds * 1_000L)
                 }
             }
-            val insertedUri = contentResolver.insert(collection, values)
+            val insertedUri = contentResolver.insert(insertCollection, values)
                 ?: throw IOException("Could not create MediaStore entry")
             try {
                 val output = contentResolver.openOutputStream(insertedUri)
@@ -96,7 +103,7 @@ internal class AndroidPhoneMediaSaver(private val contentResolver: ContentResolv
                 )
                 // Normalize to EXTERNAL_CONTENT_URI so the sourceKey matches AndroidMediaStoreReader.
                 val id = ContentUris.parseId(insertedUri)
-                ContentUris.withAppendedId(collection, id).toString()
+                ContentUris.withAppendedId(canonicalCollection, id).toString()
             } catch (error: Throwable) {
                 runCatching { contentResolver.delete(insertedUri, null, null) }
                 throw error

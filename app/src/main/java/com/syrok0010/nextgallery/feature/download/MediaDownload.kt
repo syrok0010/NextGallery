@@ -7,6 +7,7 @@ import com.syrok0010.nextgallery.core.media.MediaItem
 import com.syrok0010.nextgallery.core.media.MediaSourceIdentity
 import com.syrok0010.nextgallery.core.media.MediaSourceKind
 import com.syrok0010.nextgallery.core.media.hasLocalCopy
+import com.syrok0010.nextgallery.core.network.memories.MediaStreamBody
 import com.syrok0010.nextgallery.core.operation.OperationKind
 import com.syrok0010.nextgallery.core.operation.OperationMediaActivity
 import com.syrok0010.nextgallery.core.operation.OperationStatusSnapshot
@@ -98,7 +99,7 @@ private sealed interface DownloadOutcome {
  */
 internal class MediaDownloadRepository(
     private val library: MediaLibraryIndex,
-    private val remote: RemoteMediaStream,
+    private val streamRemote: suspend (Long, suspend (MediaStreamBody) -> String) -> String,
     private val saver: PhoneMediaSaver,
     private val identities: MediaIdentityRegistry,
     private val scope: CoroutineScope,
@@ -167,7 +168,7 @@ internal class MediaDownloadRepository(
     private suspend fun downloadOne(target: DownloadTarget) {
         val outcome = permits.withPermit {
             try {
-                val localUri = remote.stream(target.fileId) { body ->
+                val localUri = streamRemote(target.fileId) { body ->
                     val request = DownloadMediaRequest(
                         displayName = target.displayName,
                         mimeType = target.mimeType ?: body.mimeType,

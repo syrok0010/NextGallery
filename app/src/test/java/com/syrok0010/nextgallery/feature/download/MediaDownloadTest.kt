@@ -64,7 +64,7 @@ class MediaDownloadTest {
             try {
                 val repository = MediaDownloadRepository(
                     library = library,
-                    remote = remoteStream { fileId ->
+                    streamRemote = remoteStream { fileId ->
                         val bytes = payloads.getValue(fileId)
                         MediaStreamBody(
                             source = Buffer().write(bytes),
@@ -143,7 +143,7 @@ class MediaDownloadTest {
             try {
                 val repository = MediaDownloadRepository(
                     library = library,
-                    remote = remoteStream { error("Should not stream") },
+                    streamRemote = remoteStream { error("Should not stream") },
                     saver = PhoneMediaSaver { _, _ -> error("Should not save") },
                     identities = InMemoryMediaIdentityRegistry(),
                     scope = scope,
@@ -173,7 +173,7 @@ class MediaDownloadTest {
             try {
                 val repository = MediaDownloadRepository(
                     library = library,
-                    remote = remoteStream {
+                    streamRemote = remoteStream {
                         gate.await()
                         val bytes = ByteArray(1024) { 1 }
                         MediaStreamBody(
@@ -234,7 +234,7 @@ class MediaDownloadTest {
             try {
                 val repository = MediaDownloadRepository(
                     library = library,
-                    remote = remoteStream { fileId ->
+                    streamRemote = remoteStream { fileId ->
                         if (fileId == 2L) throw IOException("network error")
                         val bytes = "ok".encodeToByteArray()
                         MediaStreamBody(
@@ -285,15 +285,12 @@ class MediaDownloadTest {
         assertEquals("media", DownloadDisplayName.sanitize("/").value)
     }
 
-    private fun remoteStream(open: suspend (fileId: Long) -> MediaStreamBody): RemoteMediaStream =
-        object : RemoteMediaStream {
-            override suspend fun <T> stream(
-                fileId: Long,
-                read: suspend (MediaStreamBody) -> T,
-            ): T {
-                val body = open(fileId)
-                return body.source.use { read(body) }
-            }
+    private fun remoteStream(
+        open: suspend (fileId: Long) -> MediaStreamBody,
+    ): suspend (Long, suspend (MediaStreamBody) -> String) -> String =
+        { fileId, read ->
+            val body = open(fileId)
+            body.source.use { read(body) }
         }
 
     private fun cloudItem(
