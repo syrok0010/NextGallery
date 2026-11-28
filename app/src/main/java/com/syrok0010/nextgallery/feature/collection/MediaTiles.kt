@@ -1,6 +1,8 @@
 package com.syrok0010.nextgallery.feature.collection
 
 import androidx.annotation.DrawableRes
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -14,6 +16,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -27,6 +30,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInRoot
@@ -92,6 +96,9 @@ internal fun MediaSlotTile(
         val selected by remember(selection, item.mediaId) {
             derivedStateOf { selection?.isSelected(item.mediaId) == true }
         }
+        val selectionActive by remember(selection) {
+            derivedStateOf { selection?.active == true }
+        }
         val activity by remember(tileActivity, item) { derivedStateOf { tileActivity(item) } }
         MediaTile(
             item = item,
@@ -100,6 +107,7 @@ internal fun MediaSlotTile(
             requestFactory = requestFactory,
             registerTimelineTile = registerTimelineTile,
             selected = selected,
+            selectionActive = selectionActive,
             activity = activity,
             onClick = {
                 if (selection?.active == true) {
@@ -138,6 +146,7 @@ private fun MediaTile(
     requestFactory: MediaImageRequestFactory,
     registerTimelineTile: (mediaId: MediaId, boundsProvider: () -> Rect?) -> () -> Unit,
     selected: Boolean,
+    selectionActive: Boolean,
     activity: MediaTileActivity?,
     onClick: () -> Unit,
     onLongPress: (() -> Unit)?,
@@ -149,6 +158,14 @@ private fun MediaTile(
         val unregister = registerTimelineTile(item.mediaId, coordinatesHolder::boundsInRoot)
         onDispose(unregister)
     }
+    val imageScale by animateFloatAsState(
+        targetValue = if (selected) SELECTED_TILE_SCALE else 1f,
+        label = "tileSelectionScale",
+    )
+    val imageCorner by animateDpAsState(
+        targetValue = if (selected) SELECTED_TILE_CORNER else 0.dp,
+        label = "tileSelectionCorner",
+    )
     val activityDescription = activity?.let { activityDescription(it) }
     val copyDescription = activityDescription ?: buildList {
         if (item.hasLocalCopy) add(localCopyDescription)
@@ -188,7 +205,12 @@ private fun MediaTile(
             contentDescription = item.displayName,
             modifier = Modifier
                 .fillMaxSize()
-                .alpha(if (activity?.operation == MediaTileOperation.Delete) 0.55f else 1f),
+                .graphicsLayer {
+                    scaleX = imageScale
+                    scaleY = imageScale
+                    shape = RoundedCornerShape(imageCorner)
+                    clip = imageCorner > 0.dp
+                }.alpha(if (activity?.operation == MediaTileOperation.Delete) 0.55f else 1f),
             contentScale = ContentScale.Crop,
             requestFactory = requestFactory,
         )
@@ -221,17 +243,26 @@ private fun MediaTile(
                 modifier = Modifier
                     .align(Alignment.TopStart)
                     .padding(6.dp)
-                    .size(26.dp)
+                    .size(24.dp)
                     .background(MaterialTheme.colorScheme.primary, CircleShape)
                     .border(2.dp, MaterialTheme.colorScheme.onPrimary, CircleShape),
             ) {
                 Icon(
                     painter = painterResource(R.drawable.ic_check),
                     contentDescription = null,
-                    modifier = Modifier.align(Alignment.Center).size(18.dp),
+                    modifier = Modifier.align(Alignment.Center).size(16.dp),
                     tint = MaterialTheme.colorScheme.onPrimary,
                 )
             }
+        } else if (selectionActive) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(6.dp)
+                    .size(24.dp)
+                    .background(Color.Black.copy(alpha = 0.32f), CircleShape)
+                    .border(1.5.dp, Color.White.copy(alpha = 0.8f), CircleShape),
+            )
         }
 
         if (item.isVideo) {
@@ -328,3 +359,6 @@ private class TimelineTileCoordinates {
             ?.takeIf(LayoutCoordinates::isAttached)
             ?.boundsInRoot()
 }
+
+private const val SELECTED_TILE_SCALE = 0.86f
+private val SELECTED_TILE_CORNER = 10.dp

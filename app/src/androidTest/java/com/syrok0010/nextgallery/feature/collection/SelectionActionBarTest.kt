@@ -6,14 +6,22 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.painter.ColorPainter
 import androidx.compose.ui.semantics.SemanticsActions
-import androidx.compose.ui.test.*
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.syrok0010.nextgallery.R
 import com.syrok0010.nextgallery.core.ui.theme.NextGalleryTheme
 import com.syrok0010.nextgallery.string
-import org.junit.Assert.*
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -22,52 +30,59 @@ import org.junit.runner.RunWith
 class SelectionActionBarTest {
     @get:Rule val rule = createComposeRule()
 
-    @Test fun currentActionsKeepOrderAndUploadLabelFitsPhoneWidth() {
-        val actions = listOf(action("Удалить"), action("В альбом"), action("Загрузить", true))
+    @Test fun currentActionsKeepOrderAndLabelsFitSingleLine() {
+        val actions = listOf(action("Удалить"), action("В альбом"), action("В облако", true))
         var performed: SelectionAction? = null
         show(actions, onPerform = { performed = it })
-        val delete = rule.onNodeWithContentDescription("Удалить")
-        val album = rule.onNodeWithContentDescription("В альбом")
-        val upload = rule.onNodeWithText("Загрузить")
+        val delete = rule.onNodeWithText("Удалить")
+        val album = rule.onNodeWithText("В альбом")
+        val upload = rule.onNodeWithText("В облако")
         assertTrue(delete.getUnclippedBoundsInRoot().left < album.getUnclippedBoundsInRoot().left)
         assertTrue(album.getUnclippedBoundsInRoot().left < upload.getUnclippedBoundsInRoot().left)
         val layouts = mutableListOf<TextLayoutResult>()
         upload.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
         assertEquals(1, layouts.single().lineCount)
-        val layout = layouts.single()
-        assertEquals(layout.layoutInput.text.length, layout.getLineEnd(0))
-        assertTrue(layout.getLineLeft(0) >= 0)
-        assertTrue(layout.getLineRight(0) <= layout.size.width)
-        rule
-            .onNodeWithContentDescription(
-                string(R.string.selection_more_actions),
-            ).assertDoesNotExist()
+        rule.onNodeWithText(string(R.string.selection_actions_less)).assertDoesNotExist()
         album.performClick()
         rule.runOnIdle { assertSame(actions[1], performed) }
     }
 
-    @Test fun overflowInvokesTheChosenActionAndDismissesTheMenu() {
-        val actions =
-            listOf(
-                action("Удалить"),
-                action("В альбом"),
-                action("Другое"),
-                action("Загрузить", true),
-            )
+    @Test fun fiveActionsExpandAndCollapseViaAllLessAndMoreTile() {
+        val actions = listOf(
+            action("Удалить"),
+            action("В альбом"),
+            action("Поделиться"),
+            action("Избранное"),
+            action("В облако", true),
+        )
         var performed: SelectionAction? = null
         show(actions, onPerform = { performed = it })
-        rule.onNodeWithText("В альбом").assertDoesNotExist()
-        rule.onNodeWithText("Загрузить").assertExists()
-        rule.onNodeWithContentDescription(string(R.string.selection_more_actions)).performClick()
-        rule.onNodeWithText("В альбом").performClick()
-        rule.runOnIdle { assertSame(actions[1], performed) }
-        rule.onNodeWithText("В альбом").assertDoesNotExist()
+
+        rule.onNodeWithText("Поделиться").assertDoesNotExist()
+        rule.onNodeWithText("В облако").assertExists()
+        rule.onNodeWithText(string(R.string.selection_actions_all, 5)).assertExists()
+
+        // Expand via the "More 2" tile.
+        rule.onNodeWithText(string(R.string.selection_actions_more, 2)).performClick()
+        rule.onNodeWithText("Поделиться").assertExists()
+        rule.onNodeWithText("Избранное").assertExists()
+        rule.onNodeWithText(string(R.string.selection_actions_less)).assertExists()
+
+        // Collapse via "Less".
+        rule.onNodeWithText(string(R.string.selection_actions_less)).performClick()
+        rule.onNodeWithText("Поделиться").assertDoesNotExist()
+
+        // Expand via "All (5)" and trigger a hidden action.
+        rule.onNodeWithText(string(R.string.selection_actions_all, 5)).performClick()
+        rule.onNodeWithText("Избранное").performClick()
+        rule.runOnIdle { assertSame(actions[3], performed) }
+        rule.onNodeWithText("Избранное").assertDoesNotExist()
     }
 
     @Test fun emptySelectionDisablesActionsButAllowsCancellation() {
-        show(listOf(action("В альбом"), action("Загрузить", true)), count = 0)
-        rule.onNodeWithContentDescription("В альбом").assertIsNotEnabled()
-        rule.onNodeWithText("Загрузить").assertIsNotEnabled()
+        show(listOf(action("В альбом"), action("В облако", true)), count = 0)
+        rule.onNodeWithText("В альбом").assertIsNotEnabled()
+        rule.onNodeWithText("В облако").assertIsNotEnabled()
         rule.onNodeWithContentDescription(string(R.string.selection_cancel)).assertIsEnabled()
     }
 

@@ -134,6 +134,9 @@
     <string name="album_add_failed_network">Не удалось добавить в «%1$s». Проверьте подключение.</string>
     <string name="album_add_failed_not_writable">Нет прав на изменение альбома «%1$s»</string>
     <string name="selection_more_actions">Ещё действия</string>
+    <string name="selection_actions_all">Все (%1$d)</string>
+    <string name="selection_actions_less">Меньше</string>
+    <string name="selection_actions_more">Ещё %1$d</string>
     <string name="selection_cancel">Отменить выбор</string>
     <string name="selection_count">Выбрано: %1$d</string>
     <string name="upload_action">В облако</string>
