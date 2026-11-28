@@ -7,6 +7,7 @@ import kotlinx.coroutines.flow.StateFlow
 /** The operation kinds that can be shown in the library status surface. */
 internal enum class OperationKind {
     Upload,
+    Download,
     AddToAlbum,
     RemoveFromAlbum,
     Delete,
