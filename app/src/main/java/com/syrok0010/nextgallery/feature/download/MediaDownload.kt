@@ -86,7 +86,7 @@ private data class DownloadTarget(
 )
 
 private sealed interface DownloadOutcome {
-    data class Saved(val localUri: LocalMediaUri) : DownloadOutcome
+    data object Saved : DownloadOutcome
 
     data object Failed : DownloadOutcome
 }
@@ -192,9 +192,9 @@ internal class MediaDownloadRepository(
                         MediaSourceKind.Memories,
                         target.fileId.toString(),
                     ),
-                    linked = MediaSourceIdentity(MediaSourceKind.Local, localUri.value),
+                    linked = MediaSourceIdentity(MediaSourceKind.Local, localUri),
                 )
-                DownloadOutcome.Saved(localUri)
+                DownloadOutcome.Saved
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
@@ -202,7 +202,7 @@ internal class MediaDownloadRepository(
             }
         }
         val singleResult = when (outcome) {
-            is DownloadOutcome.Saved -> DownloadResult(downloaded = 1, failed = 0)
+            DownloadOutcome.Saved -> DownloadResult(downloaded = 1, failed = 0)
             DownloadOutcome.Failed -> DownloadResult(downloaded = 0, failed = 1)
         }
         mutableState.update { current ->
@@ -219,7 +219,7 @@ internal class MediaDownloadRepository(
                 unseen = current.unseen?.plus(singleResult) ?: singleResult,
             )
         }
-        if (outcome is DownloadOutcome.Saved) onDownloaded()
+        if (outcome == DownloadOutcome.Saved) onDownloaded()
     }
 
     private fun updateFileProgress(mediaId: MediaId, progress: DownloadItemProgress) {
