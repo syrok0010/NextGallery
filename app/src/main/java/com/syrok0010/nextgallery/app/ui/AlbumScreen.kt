@@ -68,7 +68,8 @@ internal fun AlbumScreen(
                 add(
                     SelectionAction(
                         icon = painterResource(R.drawable.ic_album_remove),
-                        label = stringResource(R.string.album_remove_short),
+                        label = stringResource(R.string.album_remove_action),
+                        viewerLabel = stringResource(R.string.album_remove_short),
                         isPrimary = true,
                     ) { items, onDone ->
                         items
@@ -82,8 +83,9 @@ internal fun AlbumScreen(
                 SelectionAction(
                     icon = painterResource(R.drawable.ic_albums),
                     label = stringResource(
-                        if (canRemove) R.string.album_add_other_short else R.string.album_add_action,
+                        if (canRemove) R.string.album_add_other else R.string.album_add_action,
                     ),
+                    viewerLabel = stringResource(R.string.album_add_action),
                 ) { items, onDone ->
                     viewModel.prepareAddition(items.map { it.mediaId })?.let {
                         albumRequest = PendingAlbumAddition(it, onDone)
