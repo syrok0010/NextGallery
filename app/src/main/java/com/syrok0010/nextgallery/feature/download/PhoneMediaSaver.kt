@@ -6,23 +6,53 @@ import android.os.Environment
 import android.provider.MediaStore
 import androidx.core.content.contentValuesOf
 import java.io.IOException
-import java.io.OutputStream
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okio.Sink
+import okio.sink
+
+internal enum class DownloadMediaKind {
+    Image,
+    Video,
+}
+
+/** Validated display name without path separators or traversal segments. */
+@JvmInline
+internal value class DownloadDisplayName private constructor(val value: String) {
+    companion object {
+        fun sanitize(raw: String, fallback: String = "media"): DownloadDisplayName =
+            DownloadDisplayName(
+                raw
+                    .substringAfterLast('/')
+                    .substringAfterLast('\\')
+                    .trim()
+                    .takeIf { it.isNotEmpty() && it != "." && it != ".." }
+                    ?: fallback,
+            )
+    }
+}
+
+/** Canonical MediaStore content URI (`content://media/external/.../<id>`). */
+@JvmInline
+internal value class LocalMediaUri(val value: String) {
+    init {
+        require(value.isNotBlank()) { "Local media URI must not be blank" }
+    }
+}
 
 internal data class DownloadMediaRequest(
-    val displayName: String,
+    val displayName: DownloadDisplayName,
     val mimeType: String?,
-    val isVideo: Boolean,
+    val kind: DownloadMediaKind,
     val takenAtEpochSeconds: Long?,
 )
 
 /**
- * Persists downloaded bytes into the device media library and returns the canonical MediaStore
- * content URI (`content://media/external/.../<id>`) matching the local media indexer.
+ * Persists downloaded bytes into the device media library and returns the canonical [LocalMediaUri]
+ * matching the local media indexer.
  */
 internal fun interface PhoneMediaSaver {
-    suspend fun save(request: DownloadMediaRequest, write: suspend (OutputStream) -> Unit): String
+    suspend fun save(request: DownloadMediaRequest, write: suspend (Sink) -> Unit): LocalMediaUri
 }
 
 /**
@@ -34,21 +64,19 @@ internal class AndroidPhoneMediaSaver(private val contentResolver: ContentResolv
     PhoneMediaSaver {
     override suspend fun save(
         request: DownloadMediaRequest,
-        write: suspend (OutputStream) -> Unit,
-    ): String =
+        write: suspend (Sink) -> Unit,
+    ): LocalMediaUri =
         withContext(Dispatchers.IO) {
-            val collection = if (request.isVideo) {
-                MediaStore.Video.Media.EXTERNAL_CONTENT_URI
-            } else {
-                MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+            val collection = when (request.kind) {
+                DownloadMediaKind.Image -> MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+                DownloadMediaKind.Video -> MediaStore.Video.Media.EXTERNAL_CONTENT_URI
             }
-            val relativePath = if (request.isVideo) {
-                "${Environment.DIRECTORY_MOVIES}/$DOWNLOAD_SUBDIR"
-            } else {
-                "${Environment.DIRECTORY_PICTURES}/$DOWNLOAD_SUBDIR"
+            val relativePath = when (request.kind) {
+                DownloadMediaKind.Image -> "${Environment.DIRECTORY_PICTURES}/$DOWNLOAD_SUBDIR"
+                DownloadMediaKind.Video -> "${Environment.DIRECTORY_MOVIES}/$DOWNLOAD_SUBDIR"
             }
             val values = contentValuesOf(
-                MediaStore.MediaColumns.DISPLAY_NAME to sanitizeDisplayName(request.displayName),
+                MediaStore.MediaColumns.DISPLAY_NAME to request.displayName.value,
                 MediaStore.MediaColumns.RELATIVE_PATH to relativePath,
                 MediaStore.MediaColumns.IS_PENDING to 1,
             ).apply {
@@ -64,7 +92,10 @@ internal class AndroidPhoneMediaSaver(private val contentResolver: ContentResolv
             try {
                 val output = contentResolver.openOutputStream(insertedUri)
                     ?: throw IOException("Could not open MediaStore output stream")
-                output.use { write(it) }
+                output.sink().use { sink ->
+                    write(sink)
+                    sink.flush()
+                }
                 contentResolver.update(
                     insertedUri,
                     contentValuesOf(MediaStore.MediaColumns.IS_PENDING to 0),
@@ -73,7 +104,7 @@ internal class AndroidPhoneMediaSaver(private val contentResolver: ContentResolv
                 )
                 // Normalize to EXTERNAL_CONTENT_URI so the sourceKey matches AndroidMediaStoreReader.
                 val id = ContentUris.parseId(insertedUri)
-                ContentUris.withAppendedId(collection, id).toString()
+                LocalMediaUri(ContentUris.withAppendedId(collection, id).toString())
             } catch (error: Throwable) {
                 runCatching { contentResolver.delete(insertedUri, null, null) }
                 throw error
@@ -84,11 +115,3 @@ internal class AndroidPhoneMediaSaver(private val contentResolver: ContentResolv
         const val DOWNLOAD_SUBDIR = "NextGallery"
     }
 }
-
-internal fun sanitizeDisplayName(name: String, fallback: String = "media"): String =
-    name
-        .substringAfterLast('/')
-        .substringAfterLast('\\')
-        .trim()
-        .takeIf { it.isNotEmpty() && it != "." && it != ".." }
-        ?: fallback

@@ -6,12 +6,13 @@ import com.syrok0010.nextgallery.core.media.MediaIdentityCandidate
 import com.syrok0010.nextgallery.core.media.MediaItem
 import com.syrok0010.nextgallery.core.media.MediaSourceIdentity
 import com.syrok0010.nextgallery.core.media.MediaSourceKind
+import com.syrok0010.nextgallery.core.network.memories.MediaStreamBody
 import com.syrok0010.nextgallery.core.operation.OperationKind
 import com.syrok0010.nextgallery.feature.library.MediaLibraryIndex
 import com.syrok0010.nextgallery.feature.timeline.remote.InMemoryMediaIdentityRegistry
-import java.io.ByteArrayInputStream
-import java.io.ByteArrayOutputStream
 import java.io.IOException
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -21,6 +22,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import okio.Buffer
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -55,25 +57,32 @@ class MediaDownloadTest {
                 202L to "video-bytes".encodeToByteArray(),
             )
             val saved = linkedMapOf<DownloadMediaRequest, ByteArray>()
-            val savedUris = linkedMapOf<String, String>()
+            val savedUris = linkedMapOf<DownloadDisplayName, LocalMediaUri>()
             val nextId = AtomicInteger(10)
-            val refreshed = java.util.concurrent.CountDownLatch(2)
+            val refreshed = CountDownLatch(2)
             val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
             try {
                 val repository = MediaDownloadRepository(
                     library = library,
                     remote = remoteStream { fileId ->
                         val bytes = payloads.getValue(fileId)
-                        Triple(ByteArrayInputStream(bytes), bytes.size.toLong(), null)
+                        MediaStreamBody(
+                            source = Buffer().write(bytes),
+                            contentLengthBytes = bytes.size.toLong(),
+                            mimeType = null,
+                        )
                     },
                     saver = PhoneMediaSaver { request, write ->
-                        val buffer = ByteArrayOutputStream()
+                        val buffer = Buffer()
                         write(buffer)
                         val id = nextId.incrementAndGet()
-                        val collection = if (request.isVideo) "video" else "images"
-                        val uri = "content://media/external/$collection/media/$id"
+                        val collection = when (request.kind) {
+                            DownloadMediaKind.Image -> "images"
+                            DownloadMediaKind.Video -> "video"
+                        }
+                        val uri = LocalMediaUri("content://media/external/$collection/media/$id")
                         synchronized(saved) {
-                            saved[request] = buffer.toByteArray()
+                            saved[request] = buffer.readByteArray()
                             savedUris[request.displayName] = uri
                         }
                         uri
@@ -91,22 +100,22 @@ class MediaDownloadTest {
                     repository.state.first { it.running == null && it.unseen != null }
                 }
                 assertEquals(DownloadResult(downloaded = 2, failed = 0), done.unseen)
-                assertTrue(refreshed.await(5, java.util.concurrent.TimeUnit.SECONDS))
+                assertTrue(refreshed.await(5, TimeUnit.SECONDS))
                 assertEquals(2, saved.size)
                 assertArrayEquals(
                     payloads.getValue(101L),
-                    saved.entries.single { it.key.displayName == "IMG_101.jpg" }.value,
+                    saved.entries.single { it.key.displayName.value == "IMG_101.jpg" }.value,
                 )
                 assertArrayEquals(
                     payloads.getValue(202L),
-                    saved.entries.single { it.key.displayName == "VID_202.mp4" }.value,
+                    saved.entries.single { it.key.displayName.value == "VID_202.mp4" }.value,
                 )
 
                 // Re-resolving the newly saved local URIs must yield the exact same MediaIds.
-                val photoUri = savedUris.getValue("IMG_101.jpg")
-                val videoUri = savedUris.getValue("VID_202.mp4")
-                val photoLocal = MediaSourceIdentity(MediaSourceKind.Local, photoUri)
-                val videoLocal = MediaSourceIdentity(MediaSourceKind.Local, videoUri)
+                val photoUri = savedUris.getValue(DownloadDisplayName.sanitize("IMG_101.jpg"))
+                val videoUri = savedUris.getValue(DownloadDisplayName.sanitize("VID_202.mp4"))
+                val photoLocal = MediaSourceIdentity(MediaSourceKind.Local, photoUri.value)
+                val videoLocal = MediaSourceIdentity(MediaSourceKind.Local, videoUri.value)
                 val localResolution = identities.resolve(
                     listOf(
                         MediaIdentityCandidate(photoLocal, aliases = emptySet()),
@@ -167,11 +176,15 @@ class MediaDownloadTest {
                     remote = remoteStream {
                         gate.await()
                         val bytes = ByteArray(1024) { 1 }
-                        Triple(ByteArrayInputStream(bytes), bytes.size.toLong(), "image/jpeg")
+                        MediaStreamBody(
+                            source = Buffer().write(bytes),
+                            contentLengthBytes = bytes.size.toLong(),
+                            mimeType = "image/jpeg",
+                        )
                     },
                     saver = PhoneMediaSaver { _, write ->
-                        write(ByteArrayOutputStream())
-                        "content://media/external/images/media/99"
+                        write(Buffer())
+                        LocalMediaUri("content://media/external/images/media/99")
                     },
                     identities = InMemoryMediaIdentityRegistry(),
                     scope = scope,
@@ -224,11 +237,15 @@ class MediaDownloadTest {
                     remote = remoteStream { fileId ->
                         if (fileId == 2L) throw IOException("network error")
                         val bytes = "ok".encodeToByteArray()
-                        Triple(ByteArrayInputStream(bytes), bytes.size.toLong(), "image/jpeg")
+                        MediaStreamBody(
+                            source = Buffer().write(bytes),
+                            contentLengthBytes = bytes.size.toLong(),
+                            mimeType = "image/jpeg",
+                        )
                     },
                     saver = PhoneMediaSaver { _, write ->
-                        write(ByteArrayOutputStream())
-                        "content://media/external/images/media/50"
+                        write(Buffer())
+                        LocalMediaUri("content://media/external/images/media/50")
                     },
                     identities = InMemoryMediaIdentityRegistry(),
                     scope = scope,
@@ -259,29 +276,23 @@ class MediaDownloadTest {
             }
         }
 
-    @Test fun `sanitizeDisplayName strips paths and handles blank names`() {
-        assertEquals("photo.jpg", sanitizeDisplayName("photo.jpg"))
-        assertEquals("photo.jpg", sanitizeDisplayName("folder/sub/photo.jpg"))
-        assertEquals("photo.jpg", sanitizeDisplayName("folder\\photo.jpg"))
-        assertEquals("media", sanitizeDisplayName("   "))
-        assertEquals("media", sanitizeDisplayName(".."))
-        assertEquals("media", sanitizeDisplayName("/"))
+    @Test fun `DownloadDisplayName sanitize strips paths and handles blank names`() {
+        assertEquals("photo.jpg", DownloadDisplayName.sanitize("photo.jpg").value)
+        assertEquals("photo.jpg", DownloadDisplayName.sanitize("folder/sub/photo.jpg").value)
+        assertEquals("photo.jpg", DownloadDisplayName.sanitize("folder\\photo.jpg").value)
+        assertEquals("media", DownloadDisplayName.sanitize("   ").value)
+        assertEquals("media", DownloadDisplayName.sanitize("..").value)
+        assertEquals("media", DownloadDisplayName.sanitize("/").value)
     }
 
-    private fun remoteStream(
-        open: suspend (fileId: Long) -> Triple<java.io.InputStream, Long, String?>,
-    ): RemoteMediaStream =
+    private fun remoteStream(open: suspend (fileId: Long) -> MediaStreamBody): RemoteMediaStream =
         object : RemoteMediaStream {
             override suspend fun <T> stream(
                 fileId: Long,
-                read: suspend (
-                    body: java.io.InputStream,
-                    contentLength: Long,
-                    contentType: String?,
-                ) -> T,
+                read: suspend (MediaStreamBody) -> T,
             ): T {
-                val (body, length, type) = open(fileId)
-                return body.use { read(it, length, type) }
+                val body = open(fileId)
+                return body.source.use { read(body) }
             }
         }
 
