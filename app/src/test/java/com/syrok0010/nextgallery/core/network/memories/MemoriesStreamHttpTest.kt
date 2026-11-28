@@ -24,7 +24,7 @@ class MemoriesStreamHttpTest {
                     MockResponse
                         .Builder()
                         .code(200)
-                        .addHeader("Content-Type", "image/jpeg")
+                        .addHeader("Content-Type", "image/jpeg; charset=utf-8")
                         .body(payload.decodeToString())
                         .build(),
                 )
@@ -36,17 +36,17 @@ class MemoriesStreamHttpTest {
                 )
                 val client = MemoriesApiClient(NextcloudTransport(Json)) { credentials }
 
-                var observedLength = -1L
-                var observedType: String? = null
-                val bytes = client.stream(42L) { body, length, contentType ->
-                    observedLength = length
-                    observedType = contentType
-                    body.readBytes()
+                var observedLength: Long? = null
+                var observedMimeType: String? = null
+                val bytes = client.stream(42L) { body ->
+                    observedLength = body.contentLengthBytes
+                    observedMimeType = body.mimeType
+                    body.source.readByteArray()
                 }
 
                 assertArrayEquals(payload, bytes)
                 assertEquals(payload.size.toLong(), observedLength)
-                assertTrue(observedType?.startsWith("image/jpeg") == true)
+                assertEquals("image/jpeg", observedMimeType)
                 val request = server.takeRequest()
                 assertEquals("GET", request.method)
                 assertEquals("/nextcloud/apps/memories/api/stream/42", request.target)
@@ -73,7 +73,7 @@ class MemoriesStreamHttpTest {
                 )
                 val client = MemoriesApiClient(NextcloudTransport(Json)) { credentials }
                 try {
-                    client.stream(99L) { body, _, _ -> body.readBytes() }
+                    client.stream(99L) { body -> body.source.readByteArray() }
                     fail("Expected IOException")
                 } catch (expected: IOException) {
                     assertTrue(expected.message.orEmpty().contains("404"))
