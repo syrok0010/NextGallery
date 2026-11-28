@@ -88,18 +88,7 @@ internal fun PhotosScreen(
     ) { items, onDone ->
         albums.prepareAddition(items.map { it.mediaId })?.let { albumRequest = it to onDone }
     }
-    val downloadAction = SelectionAction(
-        icon = painterResource(R.drawable.ic_download),
-        label = stringResource(R.string.download_action),
-        done = SelectionActionDone(
-            icon = painterResource(R.drawable.ic_phone),
-            label = stringResource(R.string.viewer_on_phone),
-            appliesTo = { it.hasLocalCopy },
-        ),
-    ) { items, onDone ->
-        downloads.submit(items.map { it.mediaId })
-        onDone()
-    }
+    val downloadAction = downloadSelectionAction(downloads)
     val uploadAction = SelectionAction(
         icon = painterResource(R.drawable.ic_cloud_upload),
         label = stringResource(R.string.upload_action),
@@ -197,3 +186,18 @@ internal fun PhotosScreen(
         )
     }
 }
+
+@Composable
+internal fun downloadSelectionAction(downloads: MediaDownloadRepository): SelectionAction =
+    SelectionAction(
+        icon = painterResource(R.drawable.ic_download),
+        label = stringResource(R.string.download_action),
+        done = SelectionActionDone(
+            icon = painterResource(R.drawable.ic_phone),
+            label = stringResource(R.string.viewer_on_phone),
+            appliesTo = { it.hasLocalCopy },
+        ),
+    ) { items, onDone ->
+        downloads.submit(items.map { it.mediaId })
+        onDone()
+    }

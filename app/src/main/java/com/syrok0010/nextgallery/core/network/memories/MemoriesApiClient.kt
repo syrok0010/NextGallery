@@ -1,6 +1,7 @@
 package com.syrok0010.nextgallery.core.network.memories
 
 import com.syrok0010.nextgallery.core.network.NextcloudTransport
+import com.syrok0010.nextgallery.core.network.awaitUse
 import com.syrok0010.nextgallery.core.session.AccountCredentials
 import java.io.IOException
 import java.io.InputStream
@@ -121,11 +122,11 @@ class MemoriesApiClient(
                     accept = "*/*",
                 ).get()
                 .build()
-            transport.baseClient.newCall(httpRequest).executeAsync().use { response ->
+            transport.baseClient.newCall(httpRequest).awaitUse { response ->
                 if (!response.isSuccessful) {
                     throw IOException("Stream failed with HTTP ${response.code}")
                 }
-                val body = checkNotNull(response.body) { "Empty stream response" }
+                val body = response.body
                 body.byteStream().use { input ->
                     read(input, body.contentLength(), body.contentType()?.toString())
                 }

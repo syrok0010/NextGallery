@@ -235,7 +235,6 @@
     <string name="download_progress">Downloading: %1$d of %2$d</string>
     <string name="download_done">Saved to phone: %1$d</string>
     <string name="download_done_with_errors">Not everything was downloaded</string>
-    <string name="download_done_saved">Saved to phone: %1$d</string>
     <string name="download_done_failed">Couldn\'t download: %1$d</string>
     <string name="media_activity_download">Downloading</string>
 </resources>
