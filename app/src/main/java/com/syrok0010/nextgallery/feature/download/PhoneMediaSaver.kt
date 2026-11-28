@@ -32,14 +32,6 @@ internal value class DownloadDisplayName private constructor(val value: String) 
     }
 }
 
-/** Canonical MediaStore content URI (`content://media/external/.../<id>`). */
-@JvmInline
-internal value class LocalMediaUri(val value: String) {
-    init {
-        require(value.isNotBlank()) { "Local media URI must not be blank" }
-    }
-}
-
 internal data class DownloadMediaRequest(
     val displayName: DownloadDisplayName,
     val mimeType: String?,
@@ -48,11 +40,11 @@ internal data class DownloadMediaRequest(
 )
 
 /**
- * Persists downloaded bytes into the device media library and returns the canonical [LocalMediaUri]
- * matching the local media indexer.
+ * Persists downloaded bytes into the device media library and returns the canonical MediaStore
+ * content URI (`content://media/external/.../<id>`) matching the local media indexer.
  */
 internal fun interface PhoneMediaSaver {
-    suspend fun save(request: DownloadMediaRequest, write: suspend (Sink) -> Unit): LocalMediaUri
+    suspend fun save(request: DownloadMediaRequest, write: suspend (Sink) -> Unit): String
 }
 
 /**
@@ -65,7 +57,7 @@ internal class AndroidPhoneMediaSaver(private val contentResolver: ContentResolv
     override suspend fun save(
         request: DownloadMediaRequest,
         write: suspend (Sink) -> Unit,
-    ): LocalMediaUri =
+    ): String =
         withContext(Dispatchers.IO) {
             val collection = when (request.kind) {
                 DownloadMediaKind.Image -> MediaStore.Images.Media.EXTERNAL_CONTENT_URI
@@ -104,7 +96,7 @@ internal class AndroidPhoneMediaSaver(private val contentResolver: ContentResolv
                 )
                 // Normalize to EXTERNAL_CONTENT_URI so the sourceKey matches AndroidMediaStoreReader.
                 val id = ContentUris.parseId(insertedUri)
-                LocalMediaUri(ContentUris.withAppendedId(collection, id).toString())
+                ContentUris.withAppendedId(collection, id).toString()
             } catch (error: Throwable) {
                 runCatching { contentResolver.delete(insertedUri, null, null) }
                 throw error
