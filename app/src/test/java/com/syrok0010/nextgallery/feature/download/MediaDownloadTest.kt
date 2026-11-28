@@ -406,7 +406,7 @@ class MediaDownloadTest {
 }
 
 private class InMemoryDownloadStore(initial: List<DownloadJobEntity> = emptyList()) :
-    DownloadStore {
+    DownloadJobDao {
     private val state = MutableStateFlow(initial)
 
     override suspend fun jobs(): List<DownloadJobEntity> = state.value

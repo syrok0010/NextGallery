@@ -103,7 +103,7 @@ private sealed interface DownloadAttempt {
  */
 internal class MediaDownloadRepository(
     private val library: MediaLibraryIndex,
-    private val store: DownloadStore,
+    private val store: DownloadJobDao,
     private val streamRemote: suspend (Long, suspend (MediaStreamBody) -> String) -> String,
     private val saver: PhoneMediaSaver,
     private val identities: MediaIdentityRegistry,

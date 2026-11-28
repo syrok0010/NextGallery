@@ -70,31 +70,3 @@ internal abstract class DownloadQueueDatabase : RoomDatabase() {
                 .build()
     }
 }
-
-internal interface DownloadStore {
-    suspend fun jobs(): List<DownloadJobEntity>
-
-    fun observe(): Flow<List<DownloadJobEntity>>
-
-    suspend fun insert(jobs: List<DownloadJobEntity>)
-
-    suspend fun update(job: DownloadJobEntity)
-
-    suspend fun update(jobs: List<DownloadJobEntity>)
-
-    suspend fun deleteSeenFinished()
-}
-
-internal class RoomDownloadStore(private val dao: DownloadJobDao) : DownloadStore {
-    override suspend fun jobs(): List<DownloadJobEntity> = dao.jobs()
-
-    override fun observe(): Flow<List<DownloadJobEntity>> = dao.observe()
-
-    override suspend fun insert(jobs: List<DownloadJobEntity>) = dao.insert(jobs)
-
-    override suspend fun update(job: DownloadJobEntity) = dao.update(job)
-
-    override suspend fun update(jobs: List<DownloadJobEntity>) = dao.update(jobs)
-
-    override suspend fun deleteSeenFinished() = dao.deleteSeenFinished()
-}
