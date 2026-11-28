@@ -1,29 +1,19 @@
 package com.syrok0010.nextgallery.app.ui
 
-import android.widget.Toast
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.ui.graphics.vector.rememberVectorPainter
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.syrok0010.nextgallery.R
 import com.syrok0010.nextgallery.app.library.MediaLibraryCoordinator
 import com.syrok0010.nextgallery.app.library.TimelineProjectionStore
 import com.syrok0010.nextgallery.core.media.MediaId
-import com.syrok0010.nextgallery.core.media.hasLocalCopy
-import com.syrok0010.nextgallery.core.media.hasRemoteCopy
 import com.syrok0010.nextgallery.feature.albums.AddToAlbumSheet
 import com.syrok0010.nextgallery.feature.albums.AlbumAdditionPreparation
 import com.syrok0010.nextgallery.feature.albums.Albums
 import com.syrok0010.nextgallery.feature.collection.MediaCollectionScreen
 import com.syrok0010.nextgallery.feature.collection.MediaViewportLoadingMode
-import com.syrok0010.nextgallery.feature.collection.SelectionAction
-import com.syrok0010.nextgallery.feature.collection.SelectionActionDone
 import com.syrok0010.nextgallery.feature.collection.rememberMediaSelection
 import com.syrok0010.nextgallery.feature.deletion.CloudTrashStatus
 import com.syrok0010.nextgallery.feature.deletion.DeleteSelectionDialog
@@ -33,7 +23,6 @@ import com.syrok0010.nextgallery.feature.deletion.NextcloudTrashBin
 import com.syrok0010.nextgallery.feature.deletion.rememberDeleteAction
 import com.syrok0010.nextgallery.feature.download.MediaDownloadRepository
 import com.syrok0010.nextgallery.feature.timeline.daysForSlots
-import com.syrok0010.nextgallery.feature.upload.EnqueueResult
 import com.syrok0010.nextgallery.feature.upload.UploadQueue
 import com.syrok0010.nextgallery.feature.upload.rememberUploadNotificationRequest
 import kotlinx.coroutines.launch
@@ -55,7 +44,6 @@ internal fun PhotosScreen(
     val operations = rememberOperationStatus()
     val tileActivity = remember(operations) { operations::tileActivity }
     val scope = rememberCoroutineScope()
-    val context = LocalContext.current
     val askForNotifications = rememberUploadNotificationRequest()
     var albumRequest by remember {
         mutableStateOf<Pair<AlbumAdditionPreparation, () -> Unit>?>(
@@ -74,50 +62,17 @@ internal fun PhotosScreen(
     // it leaves the library. One that keeps a copy stays in the library, so it is never released.
     var deletedIds by rememberSaveable { mutableStateOf(emptyList<String>()) }
     val deletedMediaIds = remember(deletedIds) { deletedIds.mapTo(HashSet(), ::MediaId) }
-    val deleteAction = SelectionAction(
-        icon = rememberVectorPainter(Icons.Default.Delete),
-        label = stringResource(R.string.delete_action),
-        isDestructive = true,
-    ) { items, _ ->
+    val actionFactory = rememberMediaActionFactory(
+        downloads = downloads,
+        uploads = uploads,
+        onUploadAccepted = { scope.launch { askForNotifications() } },
+    )
+    val deleteAction = actionFactory.delete { items, _ ->
         deletedIds = items.map { it.mediaId.value }
         deletions.prepare(items.map { it.mediaId })?.let { deleteRequest = it }
     }
-    val albumAction = SelectionAction(
-        icon = painterResource(R.drawable.ic_albums),
-        label = stringResource(R.string.album_add_action),
-    ) { items, onDone ->
+    val albumAction = actionFactory.addToAlbum { items, onDone ->
         albums.prepareAddition(items.map { it.mediaId })?.let { albumRequest = it to onDone }
-    }
-    val downloadAction = downloadSelectionAction(downloads)
-    val uploadAction = SelectionAction(
-        icon = painterResource(R.drawable.ic_cloud_upload),
-        label = stringResource(R.string.upload_action),
-        isPrimary = true,
-        done = SelectionActionDone(
-            icon = painterResource(R.drawable.ic_cloud_done),
-            label = stringResource(R.string.viewer_in_cloud),
-            appliesTo = { it.hasRemoteCopy },
-        ),
-    ) { items, onDone ->
-        // A queue that could not be saved keeps the selection, so the user can try again.
-        scope.launch {
-            when (uploads.submit(items.map { it.mediaId })) {
-                is EnqueueResult.Accepted -> {
-                    onDone()
-                    askForNotifications()
-                }
-
-                EnqueueResult.NothingToUpload -> onDone()
-
-                EnqueueResult.Rejected ->
-                    Toast
-                        .makeText(
-                            context,
-                            R.string.upload_enqueue_rejected,
-                            Toast.LENGTH_SHORT,
-                        ).show()
-            }
-        }
     }
     MediaCollectionScreen(
         slots = state.snapshot?.slots.orEmpty(),
@@ -137,8 +92,8 @@ internal fun PhotosScreen(
         onViewerVisibilityChanged = onViewerVisibilityChanged,
         onSelectionModeChanged = onSelectionModeChanged,
         selection = selection,
-        selectionActions = listOf(deleteAction, albumAction, downloadAction, uploadAction),
-        viewerActions = listOf(albumAction, downloadAction, uploadAction, deleteAction),
+        selectionActions = listOf(deleteAction, albumAction) + actionFactory.selectionCopyActions(),
+        viewerActions = listOf(albumAction) + actionFactory.viewerCopyActions() + deleteAction,
         viewerStatus = { visible ->
             if (operations.active) {
                 OperationStatusPill(
@@ -187,18 +142,3 @@ internal fun PhotosScreen(
         )
     }
 }
-
-@Composable
-internal fun downloadSelectionAction(downloads: MediaDownloadRepository): SelectionAction =
-    SelectionAction(
-        icon = painterResource(R.drawable.ic_download),
-        label = stringResource(R.string.download_action),
-        done = SelectionActionDone(
-            icon = painterResource(R.drawable.ic_phone),
-            label = stringResource(R.string.viewer_on_phone),
-            appliesTo = { it.hasLocalCopy },
-        ),
-    ) { items, onDone ->
-        downloads.submit(items.map { it.mediaId })
-        onDone()
-    }
