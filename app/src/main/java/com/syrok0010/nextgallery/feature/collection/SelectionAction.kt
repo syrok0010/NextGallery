@@ -10,8 +10,6 @@ import com.syrok0010.nextgallery.core.media.MediaItem
 internal class SelectionAction(
     val icon: Painter,
     val label: String,
-    /** Short single-line label for the viewer action bar; defaults to [label]. */
-    val viewerLabel: String = label,
     val isPrimary: Boolean = false,
     val isDestructive: Boolean = false,
     /** The viewer shows this disabled instead when the action has nothing left to do. */
