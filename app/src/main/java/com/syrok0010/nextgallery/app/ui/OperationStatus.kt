@@ -151,13 +151,15 @@ private val OperationKind.priority: Int
     get() = when (this) {
         OperationKind.Delete -> 0
         OperationKind.Upload -> 1
-        OperationKind.AddToAlbum -> 2
-        OperationKind.RemoveFromAlbum -> 3
+        OperationKind.Download -> 2
+        OperationKind.AddToAlbum -> 3
+        OperationKind.RemoveFromAlbum -> 4
     }
 
 private fun OperationKind.toTileOperation(): MediaTileOperation =
     when (this) {
         OperationKind.Upload -> MediaTileOperation.Upload
+        OperationKind.Download -> MediaTileOperation.Download
         OperationKind.AddToAlbum -> MediaTileOperation.AddToAlbum
         OperationKind.RemoveFromAlbum -> MediaTileOperation.RemoveFromAlbum
         OperationKind.Delete -> MediaTileOperation.Delete
