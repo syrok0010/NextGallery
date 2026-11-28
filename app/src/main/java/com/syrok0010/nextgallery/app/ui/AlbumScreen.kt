@@ -14,9 +14,11 @@ import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.syrok0010.nextgallery.R
 import com.syrok0010.nextgallery.core.media.MediaId
+import com.syrok0010.nextgallery.core.media.hasLocalCopy
 import com.syrok0010.nextgallery.feature.albums.*
 import com.syrok0010.nextgallery.feature.collection.MediaCollectionScreen
 import com.syrok0010.nextgallery.feature.collection.SelectionAction
+import com.syrok0010.nextgallery.feature.collection.SelectionActionDone
 import com.syrok0010.nextgallery.feature.collection.rememberMediaSelection
 import com.syrok0010.nextgallery.feature.collection.toMediaSlots
 import com.syrok0010.nextgallery.feature.deletion.CloudTrashStatus
@@ -25,6 +27,7 @@ import com.syrok0010.nextgallery.feature.deletion.DeletionPreparation
 import com.syrok0010.nextgallery.feature.deletion.MediaDeletionRepository
 import com.syrok0010.nextgallery.feature.deletion.NextcloudTrashBin
 import com.syrok0010.nextgallery.feature.deletion.rememberDeleteAction
+import com.syrok0010.nextgallery.feature.download.MediaDownloadRepository
 import com.syrok0010.nextgallery.feature.upload.rememberUploadNotificationRequest
 import com.syrok0010.nextgallery.router.NextGalleryRoute
 import kotlinx.coroutines.launch
@@ -36,6 +39,7 @@ import org.koin.core.parameter.parametersOf
 internal fun AlbumScreen(
     album: NextGalleryRoute.Album,
     viewModel: AlbumContentsViewModel = koinViewModel { parametersOf(album.location) },
+    downloads: MediaDownloadRepository = koinInject(),
     deletions: MediaDeletionRepository = koinInject(),
     trashBin: NextcloudTrashBin = koinInject(),
 ) {
@@ -60,10 +64,20 @@ internal fun AlbumScreen(
     }
     val delete = rememberDeleteAction(deletions::delete, onStarted = selection::clear)
     LaunchedEffect(departedIds) { selection.remove(departedIds) }
-    val actions = if (!supported) {
-        emptyList()
-    } else {
-        buildList {
+    val downloadAction = SelectionAction(
+        icon = painterResource(R.drawable.ic_download),
+        label = stringResource(R.string.download_action),
+        done = SelectionActionDone(
+            icon = painterResource(R.drawable.ic_phone),
+            label = stringResource(R.string.viewer_on_phone),
+            appliesTo = { it.hasLocalCopy },
+        ),
+    ) { items, onDone ->
+        downloads.submit(items.map { it.mediaId })
+        onDone()
+    }
+    val actions = buildList {
+        if (supported) {
             if (canRemove) {
                 add(
                     SelectionAction(
@@ -88,6 +102,9 @@ internal fun AlbumScreen(
                     }
                 },
             )
+            if (album.location is AlbumLocation.Remote) {
+                add(downloadAction)
+            }
             add(
                 SelectionAction(
                     icon = rememberVectorPainter(Icons.Default.Delete),
@@ -97,13 +114,15 @@ internal fun AlbumScreen(
                     deleteRequest = deletions.prepare(items.map { it.mediaId })
                 },
             )
+        } else if (album.location is AlbumLocation.Remote) {
+            add(downloadAction)
         }
     }
     MediaCollectionScreen(
         slots = slots,
         emptyContent = { AlbumContentsStatus(contents, viewModel::refresh) },
         tileActivity = tileActivity,
-        selection = selection.takeIf { supported },
+        selection = selection.takeIf { actions.isNotEmpty() },
         selectionActions = actions,
         viewerActions = actions,
         // Members that left the album after a full refresh: the viewer stops holding them.
