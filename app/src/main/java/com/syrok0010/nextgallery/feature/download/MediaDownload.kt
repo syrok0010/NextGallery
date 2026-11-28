@@ -264,7 +264,7 @@ private fun toDownloadTarget(item: MediaItem): DownloadTarget? {
 private fun downloadOperationSnapshots(state: DownloadState): List<OperationStatusSnapshot> =
     buildList {
         state.running?.let { running ->
-            val activeSum = running.activeProgress.values.sumOf { (it ?: 0f).toDouble() }.toFloat()
+            val activeSum = running.activeProgress.values.filterNotNull().sum()
             val overallProgress = if (running.total > 0) {
                 ((running.processed + activeSum) / running.total).coerceIn(0f, 1f)
             } else {
@@ -303,6 +303,6 @@ private fun downloadOperationSnapshots(state: DownloadState): List<OperationStat
 
 internal fun mediaDownloadDetails(result: DownloadResult): List<UiText> =
     buildList {
-        if (result.downloaded > 0) add(uiText(R.string.download_done_saved, result.downloaded))
+        if (result.downloaded > 0) add(uiText(R.string.download_done, result.downloaded))
         if (result.failed > 0) add(uiText(R.string.download_done_failed, result.failed))
     }
