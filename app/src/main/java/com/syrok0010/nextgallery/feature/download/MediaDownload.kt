@@ -8,6 +8,7 @@ import com.syrok0010.nextgallery.core.media.MediaSourceIdentity
 import com.syrok0010.nextgallery.core.media.MediaSourceKind
 import com.syrok0010.nextgallery.core.media.hasLocalCopy
 import com.syrok0010.nextgallery.core.network.memories.MediaStreamBody
+import com.syrok0010.nextgallery.core.network.memories.MemoriesStreamHttpException
 import com.syrok0010.nextgallery.core.operation.OperationKind
 import com.syrok0010.nextgallery.core.operation.OperationMediaActivity
 import com.syrok0010.nextgallery.core.operation.OperationStatusSnapshot
@@ -15,23 +16,25 @@ import com.syrok0010.nextgallery.core.operation.OperationStatusSource
 import com.syrok0010.nextgallery.core.ui.UiText
 import com.syrok0010.nextgallery.core.ui.uiText
 import com.syrok0010.nextgallery.feature.library.MediaLibraryIndex
+import java.io.IOException
+import java.util.UUID
 import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.runningFold
+import kotlinx.coroutines.flow.sample
 import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import okio.Buffer
 import okio.ForwardingSink
 import okio.Sink
@@ -53,191 +56,258 @@ internal sealed interface DownloadItemProgress {
     }
 }
 
-internal data class DownloadProgress(
-    val queued: List<MediaId>,
-    val total: Int,
+internal data class DownloadActivity(
     val processed: Int,
-    val activeProgress: Map<MediaId, DownloadItemProgress> = emptyMap(),
+    val total: Int,
+    val activeMediaIds: List<MediaId>,
+    val currentMediaId: MediaId?,
+    val currentProgress: DownloadItemProgress?,
+    val copiedBytes: Long?,
+    val totalBytes: Long?,
 ) {
-    val mediaIds: Set<MediaId> get() = queued.toSet()
+    val overallProgress: Float?
+        get() = if (total > 0) {
+            val activeFraction = (currentProgress as? DownloadItemProgress.Fraction)?.value ?: 0f
+            ((processed + activeFraction) / total).coerceIn(0f, 1f)
+        } else {
+            null
+        }
+
+    val percent: Int?
+        get() = overallProgress?.let { (it * 100f).toInt().coerceIn(0, 100) }
 }
 
 internal data class DownloadResult(val downloaded: Int, val failed: Int) {
     val hasErrors: Boolean get() = failed > 0
-
-    operator fun plus(other: DownloadResult) =
-        DownloadResult(
-            downloaded = downloaded + other.downloaded,
-            failed = failed + other.failed,
-        )
 }
 
-internal data class DownloadState(
-    val running: DownloadProgress? = null,
-    val unseen: DownloadResult? = null,
-)
-
-private data class DownloadTarget(
+private data class ByteTransferProgress(
     val mediaId: MediaId,
-    val fileId: Long,
-    val displayName: DownloadDisplayName,
-    val mimeType: String?,
-    val kind: DownloadMediaKind,
-    val takenAtEpochSeconds: Long?,
+    val progress: DownloadItemProgress,
+    val copiedBytes: Long,
+    val totalBytes: Long?,
 )
 
-private sealed interface DownloadOutcome {
-    data object Saved : DownloadOutcome
+private sealed interface DownloadAttempt {
+    data object Saved : DownloadAttempt
 
-    data object Failed : DownloadOutcome
+    data object RetryLater : DownloadAttempt
+
+    data object Failed : DownloadAttempt
 }
 
 /**
- * Downloads cloud-only media copies into the device MediaStore in a session-scoped coroutine,
- * links each saved file to its cloud copy in [identities], and publishes live status for the
- * library header and tiles.
+ * Persistent queue of remote-to-phone downloads. Room keeps every job across process death;
+ * [DownloadWorker] drains the queue in the background with a foreground notification, while the
+ * library header pill, tile indicators, and notification all project the same queue state.
  */
 internal class MediaDownloadRepository(
     private val library: MediaLibraryIndex,
+    private val store: DownloadStore,
     private val streamRemote: suspend (Long, suspend (MediaStreamBody) -> String) -> String,
     private val saver: PhoneMediaSaver,
     private val identities: MediaIdentityRegistry,
     private val scope: CoroutineScope,
     private val onDownloaded: () -> Unit,
+    private val processId: String = UUID.randomUUID().toString(),
+    private val schedule: suspend () -> Unit = {},
 ) : OperationStatusSource {
-    private val mutableState = MutableStateFlow(DownloadState())
-    val state: StateFlow<DownloadState> = mutableState.asStateFlow()
-    override val operations: StateFlow<List<OperationStatusSnapshot>> = state
-        .map(::downloadOperationSnapshots)
-        .stateIn(scope, SharingStarted.Eagerly, emptyList())
+    private val commands = Mutex()
+    private val passes = Mutex()
+    private val rows = MutableStateFlow<List<DownloadJobEntity>>(emptyList())
+    private val transfer = MutableStateFlow<ByteTransferProgress?>(null)
 
-    private val operationParent = SupervisorJob(scope.coroutineContext[Job])
-    private val permits = Semaphore(PARALLEL_DOWNLOADS)
+    @OptIn(FlowPreview::class)
+    private val displayedTransfer =
+        transfer.sample(100L).stateIn(scope, SharingStarted.Eagerly, null)
 
-    /**
-     * Queues cloud-only items from [mediaIds] that are not already downloading. Items that already
-     * have a local copy or have no cloud copy are skipped.
-     */
-    fun submit(mediaIds: Collection<MediaId>): DownloadEnqueueResult {
-        val catalog = library.state.value
-        val candidates = mediaIds
-            .distinct()
-            .mapNotNull { catalog[it] }
-            .mapNotNull(::toDownloadTarget)
-        if (candidates.isEmpty()) return DownloadEnqueueResult.NothingToDownload
-
-        var accepted = emptyList<DownloadTarget>()
-        mutableState.update { current ->
-            val inFlight = current.running?.mediaIds.orEmpty()
-            val fresh = candidates.filterNot { it.mediaId in inFlight }
-            accepted = fresh
-            if (fresh.isEmpty()) {
-                current
-            } else {
-                val running = current.running
-                current.copy(
-                    running = DownloadProgress(
-                        queued = running?.queued.orEmpty() + fresh.map { it.mediaId },
-                        total = (running?.total ?: 0) + fresh.size,
-                        processed = running?.processed ?: 0,
-                        activeProgress = running?.activeProgress.orEmpty(),
-                    ),
-                )
-            }
+    /** Ids belonging to the current pass: stays intact until no active job remains. */
+    private val pass =
+        rows.runningFold(emptyList<DownloadJobEntity>() to emptySet<String>()) { (_, ids), jobs ->
+            val active = jobs.filter { it.active }.mapTo(HashSet()) { it.id }
+            jobs to if (active.isEmpty()) emptySet() else ids + active
         }
-        if (accepted.isEmpty()) return DownloadEnqueueResult.NothingToDownload
 
-        accepted.forEach { target ->
-            scope.launch(operationParent) {
-                downloadOne(target)
+    val activity: StateFlow<DownloadActivity?> =
+        combine(pass, displayedTransfer) { (jobs, passIds), progress ->
+            downloadActivity(jobs, passIds, progress)
+        }.stateIn(scope, SharingStarted.Eagerly, null)
+
+    val result: StateFlow<DownloadResult?> =
+        rows.map(::downloadResult).stateIn(scope, SharingStarted.Eagerly, null)
+
+    override val operations: StateFlow<List<OperationStatusSnapshot>> =
+        combine(activity, result, ::downloadOperationSnapshots)
+            .stateIn(scope, SharingStarted.Eagerly, emptyList())
+
+    init {
+        scope.launch {
+            commands.withLock {
+                // Claims of an earlier process died with it; reset them so the worker resumes.
+                val stale = store.jobs().filter {
+                    it.state == DownloadJobState.Downloading && it.claim != processId
+                }
+                if (stale.isNotEmpty()) {
+                    store.update(
+                        stale.map { it.copy(state = DownloadJobState.Queued, claim = null) },
+                    )
+                }
+                if (store.jobs().any { it.state == DownloadJobState.Queued }) {
+                    schedule()
+                }
             }
+            store.observe().collect { rows.value = it }
         }
-        return DownloadEnqueueResult.Accepted(accepted.size)
     }
 
-    override fun consumeSucceeded() {
-        mutableState.update { state ->
-            if (state.unseen?.hasErrors == false) state.copy(unseen = null) else state
+    /**
+     * Queues cloud-only items from [mediaIds] that are not already queued or downloading, and
+     * schedules [DownloadWorker].
+     */
+    suspend fun submit(mediaIds: Collection<MediaId>): DownloadEnqueueResult =
+        commands.withLock {
+            val catalog = library.state.value
+            val existingActive = store
+                .jobs()
+                .filter { it.active }
+                .mapTo(HashSet()) { it.mediaId }
+            val jobs = mediaIds
+                .distinct()
+                .filterNot { it.value in existingActive }
+                .mapNotNull { catalog[it] }
+                .mapNotNull(::toDownloadJob)
+            if (jobs.isEmpty()) return@withLock DownloadEnqueueResult.NothingToDownload
+            store.insert(jobs)
+            schedule()
+            DownloadEnqueueResult.Accepted(jobs.size)
         }
+
+    /**
+     * Drains all currently queued jobs one by one. Returns true when at least one job failed
+     * temporarily and should be retried by WorkManager with backoff.
+     */
+    suspend fun drain(): Boolean =
+        passes.withLock {
+            var retry = false
+            val attempted = HashSet<String>()
+            while (true) {
+                val job = claimNext(attempted) ?: break
+                attempted += job.id
+                val attempt = try {
+                    downloadOne(job)
+                } catch (cancelled: CancellationException) {
+                    releaseClaim(job)
+                    throw cancelled
+                } finally {
+                    transfer.value = null
+                }
+                when (attempt) {
+                    DownloadAttempt.Saved -> {
+                        finishJob(job, DownloadJobState.Done)
+                        onDownloaded()
+                    }
+
+                    DownloadAttempt.Failed -> {
+                        finishJob(job, DownloadJobState.Failed)
+                    }
+
+                    DownloadAttempt.RetryLater -> {
+                        releaseClaim(job)
+                        retry = true
+                    }
+                }
+            }
+            retry
+        }
+
+    suspend fun unseenResult(): DownloadResult? = downloadResult(store.jobs())
+
+    override fun consumeSucceeded() {
+        if (result.value?.hasErrors == false) consumeAll()
     }
 
     override fun consumeAll() {
-        mutableState.update { it.copy(unseen = null) }
-    }
-
-    private suspend fun downloadOne(target: DownloadTarget) {
-        val outcome = permits.withPermit {
-            try {
-                val localUri = streamRemote(target.fileId) { body ->
-                    val request = DownloadMediaRequest(
-                        displayName = target.displayName,
-                        mimeType = target.mimeType ?: body.mimeType,
-                        kind = target.kind,
-                        takenAtEpochSeconds = target.takenAtEpochSeconds,
-                    )
-                    val context = currentCoroutineContext()
-                    saver.save(request) { sink ->
-                        val progressSink = ProgressSink(
-                            delegate = sink,
-                            context = context,
-                            contentLengthBytes = body.contentLengthBytes,
-                            onProgress = { progress ->
-                                updateFileProgress(target.mediaId, progress)
-                            },
-                        )
-                        body.source.readAll(progressSink)
-                    }
+        scope.launch {
+            commands.withLock {
+                val unseen = store.jobs().filter { !it.active && !it.seen }
+                if (unseen.isNotEmpty()) {
+                    store.update(unseen.map { it.copy(seen = true) })
                 }
-                identities.link(
-                    existing = MediaSourceIdentity(
-                        MediaSourceKind.Memories,
-                        target.fileId.toString(),
-                    ),
-                    linked = MediaSourceIdentity(MediaSourceKind.Local, localUri),
-                )
-                DownloadOutcome.Saved
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                DownloadOutcome.Failed
+                store.deleteSeenFinished()
             }
         }
-        val singleResult = when (outcome) {
-            DownloadOutcome.Saved -> DownloadResult(downloaded = 1, failed = 0)
-            DownloadOutcome.Failed -> DownloadResult(downloaded = 0, failed = 1)
-        }
-        mutableState.update { current ->
-            val running = current.running
-            val remaining = running?.queued.orEmpty().filterNot { it == target.mediaId }
-            val nextRunning = running
-                ?.copy(
-                    queued = remaining,
-                    processed = running.processed + 1,
-                    activeProgress = running.activeProgress - target.mediaId,
-                )?.takeIf { it.queued.isNotEmpty() }
-            current.copy(
-                running = nextRunning,
-                unseen = current.unseen?.plus(singleResult) ?: singleResult,
-            )
-        }
-        if (outcome == DownloadOutcome.Saved) onDownloaded()
     }
 
-    private fun updateFileProgress(mediaId: MediaId, progress: DownloadItemProgress) {
-        mutableState.update { current ->
-            val running = current.running ?: return@update current
-            if (mediaId !in running.mediaIds) return@update current
-            if (running.activeProgress[mediaId] == progress) return@update current
-            current.copy(
-                running = running.copy(
-                    activeProgress = running.activeProgress + (mediaId to progress),
-                ),
+    private suspend fun claimNext(attempted: Set<String>): DownloadJobEntity? =
+        commands.withLock {
+            val next = store.jobs().firstOrNull {
+                it.state == DownloadJobState.Queued && it.id !in attempted
+            } ?: return@withLock null
+            val claimed = next.copy(state = DownloadJobState.Downloading, claim = processId)
+            store.update(claimed)
+            claimed
+        }
+
+    private suspend fun releaseClaim(job: DownloadJobEntity) =
+        commands.withLock {
+            store.update(job.copy(state = DownloadJobState.Queued, claim = null))
+        }
+
+    private suspend fun finishJob(job: DownloadJobEntity, state: DownloadJobState) =
+        commands.withLock {
+            store.update(job.copy(state = state, claim = null, seen = false))
+        }
+
+    private suspend fun downloadOne(job: DownloadJobEntity): DownloadAttempt {
+        val mediaId = MediaId(job.mediaId)
+        val displayName = DownloadDisplayName.sanitize(job.displayName)
+        return try {
+            val localUri = streamRemote(job.fileId) { body ->
+                val request = DownloadMediaRequest(
+                    displayName = displayName,
+                    mimeType = job.mimeType ?: body.mimeType,
+                    kind = job.kind,
+                    takenAtEpochSeconds = job.takenAtEpochSeconds,
+                )
+                val context = currentCoroutineContext()
+                saver.save(request) { sink ->
+                    val progressSink = ProgressSink(
+                        delegate = sink,
+                        context = context,
+                        contentLengthBytes = body.contentLengthBytes,
+                        onProgress = { progress, copied ->
+                            transfer.value = ByteTransferProgress(
+                                mediaId = mediaId,
+                                progress = progress,
+                                copiedBytes = copied,
+                                totalBytes = body.contentLengthBytes,
+                            )
+                        },
+                    )
+                    body.source.readAll(progressSink)
+                }
+            }
+            identities.link(
+                existing = MediaSourceIdentity(MediaSourceKind.Memories, job.fileId.toString()),
+                linked = MediaSourceIdentity(MediaSourceKind.Local, localUri),
             )
+            DownloadAttempt.Saved
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (http: MemoriesStreamHttpException) {
+            if (http.code in 400..499 && http.code != 408 && http.code != 429) {
+                DownloadAttempt.Failed
+            } else {
+                DownloadAttempt.RetryLater
+            }
+        } catch (_: IOException) {
+            DownloadAttempt.RetryLater
+        } catch (_: Exception) {
+            DownloadAttempt.Failed
         }
     }
 
     private companion object {
-        const val PARALLEL_DOWNLOADS = 2
         const val MIN_PROGRESS_STEP = 0.02f
     }
 
@@ -245,17 +315,17 @@ internal class MediaDownloadRepository(
         delegate: Sink,
         private val context: CoroutineContext,
         private val contentLengthBytes: Long?,
-        private val onProgress: (DownloadItemProgress) -> Unit,
+        private val onProgress: (DownloadItemProgress, Long) -> Unit,
     ) : ForwardingSink(delegate) {
         private var copiedBytes = 0L
         private var lastReportedFraction = -1f
 
         init {
             if (contentLengthBytes != null) {
-                onProgress(DownloadItemProgress.Fraction(0f))
+                onProgress(DownloadItemProgress.Fraction(0f), 0L)
                 lastReportedFraction = 0f
             } else {
-                onProgress(DownloadItemProgress.Indeterminate)
+                onProgress(DownloadItemProgress.Indeterminate, 0L)
             }
         }
 
@@ -263,71 +333,100 @@ internal class MediaDownloadRepository(
             context.ensureActive()
             super.write(source, byteCount)
             copiedBytes += byteCount
-            val total = contentLengthBytes ?: return
+            val total = contentLengthBytes ?: run {
+                onProgress(DownloadItemProgress.Indeterminate, copiedBytes)
+                return
+            }
             val fraction = (copiedBytes.toFloat() / total.toFloat()).coerceIn(0f, 1f)
             if (fraction >= 1f || fraction - lastReportedFraction >= MIN_PROGRESS_STEP) {
-                onProgress(DownloadItemProgress.Fraction(fraction))
+                onProgress(DownloadItemProgress.Fraction(fraction), copiedBytes)
                 lastReportedFraction = fraction
             }
         }
     }
 }
 
-private fun toDownloadTarget(item: MediaItem): DownloadTarget? {
+private fun toDownloadJob(item: MediaItem): DownloadJobEntity? {
     if (item.hasLocalCopy) return null
     val fileId = item.remoteFileId ?: return null
-    return DownloadTarget(
-        mediaId = item.mediaId,
+    return DownloadJobEntity(
+        id = UUID.randomUUID().toString(),
+        mediaId = item.mediaId.value,
         fileId = fileId,
-        displayName = DownloadDisplayName.sanitize(item.displayName),
+        displayName = DownloadDisplayName.sanitize(item.displayName).value,
         mimeType = item.mimeType,
         kind = if (item.isVideo) DownloadMediaKind.Video else DownloadMediaKind.Image,
         takenAtEpochSeconds = item.takenAtEpochSeconds,
     )
 }
 
-private fun downloadOperationSnapshots(state: DownloadState): List<OperationStatusSnapshot> =
+private fun downloadActivity(
+    jobs: List<DownloadJobEntity>,
+    passIds: Set<String>,
+    transfer: ByteTransferProgress?,
+): DownloadActivity? {
+    val active = jobs.filter { it.active }
+    if (active.isEmpty()) return null
+    val inPass = jobs.filter { it.id in passIds || it.active }
+    val processed = inPass.count { !it.active }
+    val downloading = active.firstOrNull { it.state == DownloadJobState.Downloading }
+    val currentMediaId = downloading?.let { MediaId(it.mediaId) }
+    val matchingTransfer = transfer?.takeIf { it.mediaId == currentMediaId }
+    return DownloadActivity(
+        processed = processed,
+        total = inPass.size,
+        activeMediaIds = active.map { MediaId(it.mediaId) },
+        currentMediaId = currentMediaId,
+        currentProgress = matchingTransfer?.progress,
+        copiedBytes = matchingTransfer?.copiedBytes,
+        totalBytes = matchingTransfer?.totalBytes,
+    )
+}
+
+private fun downloadResult(jobs: List<DownloadJobEntity>): DownloadResult? {
+    val unseen = jobs.filter { !it.active && !it.seen }
+    if (unseen.isEmpty()) return null
+    val downloaded = unseen.count { it.state == DownloadJobState.Done }
+    val failed = unseen.count { it.state == DownloadJobState.Failed }
+    return DownloadResult(downloaded, failed).takeIf { it.downloaded > 0 || it.failed > 0 }
+}
+
+private fun downloadOperationSnapshots(
+    activity: DownloadActivity?,
+    result: DownloadResult?,
+): List<OperationStatusSnapshot> =
     buildList {
-        state.running?.let { running ->
-            val activeSum = running.activeProgress.values
-                .filterIsInstance<DownloadItemProgress.Fraction>()
-                .sumOf { it.value.toDouble() }
-                .toFloat()
-            val overallProgress = if (running.total > 0) {
-                ((running.processed + activeSum) / running.total).coerceIn(0f, 1f)
-            } else {
-                null
-            }
+        activity?.let { running ->
             add(
                 OperationStatusSnapshot(
                     kind = OperationKind.Download,
                     title = uiText(R.string.download_progress, running.processed, running.total),
                     running = true,
-                    progress = overallProgress,
-                    media = running.queued.map { id ->
-                        val itemProgress =
-                            (running.activeProgress[id] as? DownloadItemProgress.Fraction)?.value
+                    progress = running.overallProgress,
+                    media = running.activeMediaIds.map { id ->
+                        val itemProgress = if (id == running.currentMediaId) {
+                            (running.currentProgress as? DownloadItemProgress.Fraction)?.value
+                        } else {
+                            null
+                        }
                         OperationMediaActivity(id, itemProgress)
                     },
                 ),
             )
         }
-        state.unseen?.let { result ->
-            val details = mediaDownloadDetails(result)
-            if (result.downloaded > 0 || result.failed > 0) {
-                add(
-                    OperationStatusSnapshot(
-                        kind = OperationKind.Download,
-                        title = if (result.hasErrors) {
-                            uiText(R.string.download_done_with_errors)
-                        } else {
-                            uiText(R.string.download_done, result.downloaded)
-                        },
-                        details = if (result.hasErrors) details else emptyList(),
-                        failed = result.hasErrors,
-                    ),
-                )
-            }
+        result?.let { done ->
+            add(
+                OperationStatusSnapshot(
+                    kind = OperationKind.Download,
+                    title = if (done.hasErrors) {
+                        uiText(R.string.download_done_with_errors)
+                    } else {
+                        uiText(R.string.download_done, done.downloaded)
+                    },
+                    details = if (done.hasErrors) mediaDownloadDetails(done) else emptyList(),
+                    failed = done.hasErrors,
+                ),
+            )
         }
     }
 

@@ -252,6 +252,8 @@
     <string name="album_remove_busy">Дождитесь завершения предыдущего удаления из альбома.</string>
     <string name="delete_album_note">Удаление облачной копии уберёт её из всех серверных альбомов, в которые она входит.</string>
     <string name="download_action">Скачать</string>
+    <string name="download_channel">Скачивание на телефон</string>
+    <string name="download_preparing">Подготовка скачивания</string>
     <string name="viewer_everywhere">Везде</string>
     <string name="download_progress">Скачивание: %1$d из %2$d</string>
     <string name="download_done">Сохранено на телефон: %1$d</string>

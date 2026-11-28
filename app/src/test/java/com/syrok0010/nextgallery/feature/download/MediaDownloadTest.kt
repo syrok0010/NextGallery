@@ -7,18 +7,20 @@ import com.syrok0010.nextgallery.core.media.MediaItem
 import com.syrok0010.nextgallery.core.media.MediaSourceIdentity
 import com.syrok0010.nextgallery.core.media.MediaSourceKind
 import com.syrok0010.nextgallery.core.network.memories.MediaStreamBody
+import com.syrok0010.nextgallery.core.network.memories.MemoriesStreamHttpException
 import com.syrok0010.nextgallery.core.operation.OperationKind
 import com.syrok0010.nextgallery.feature.library.MediaLibraryIndex
 import com.syrok0010.nextgallery.feature.timeline.remote.InMemoryMediaIdentityRegistry
 import java.io.IOException
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -31,7 +33,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class MediaDownloadTest {
-    @Test fun `downloads cloud-only photo and video, writes bytes, and links local copies`() =
+    @Test fun `drains cloud-only photo and video, writes bytes, and links local copies`() =
         runBlocking {
             val identities = InMemoryMediaIdentityRegistry()
             val photoSource = MediaSourceIdentity(MediaSourceKind.Memories, "101")
@@ -59,11 +61,13 @@ class MediaDownloadTest {
             val saved = linkedMapOf<DownloadMediaRequest, ByteArray>()
             val savedUris = linkedMapOf<DownloadDisplayName, String>()
             val nextId = AtomicInteger(10)
-            val refreshed = CountDownLatch(2)
+            val refreshed = AtomicInteger(0)
+            val scheduled = AtomicInteger(0)
             val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
             try {
                 val repository = MediaDownloadRepository(
                     library = library,
+                    store = InMemoryDownloadStore(),
                     streamRemote = remoteStream { fileId ->
                         val bytes = payloads.getValue(fileId)
                         MediaStreamBody(
@@ -81,26 +85,25 @@ class MediaDownloadTest {
                             DownloadMediaKind.Video -> "video"
                         }
                         val uri = "content://media/external/$collection/media/$id"
-                        synchronized(saved) {
-                            saved[request] = buffer.readByteArray()
-                            savedUris[request.displayName] = uri
-                        }
+                        saved[request] = buffer.readByteArray()
+                        savedUris[request.displayName] = uri
                         uri
                     },
                     identities = identities,
                     scope = scope,
-                    onDownloaded = { refreshed.countDown() },
+                    onDownloaded = { refreshed.incrementAndGet() },
+                    schedule = { scheduled.incrementAndGet() },
                 )
 
                 assertEquals(
                     DownloadEnqueueResult.Accepted(2),
                     repository.submit(listOf(photoId, videoId)),
                 )
-                val done = withTimeout(5_000) {
-                    repository.state.first { it.running == null && it.unseen != null }
-                }
-                assertEquals(DownloadResult(downloaded = 2, failed = 0), done.unseen)
-                assertTrue(refreshed.await(5, TimeUnit.SECONDS))
+                assertEquals(1, scheduled.get())
+                assertFalse(repository.drain())
+
+                assertEquals(DownloadResult(downloaded = 2, failed = 0), repository.unseenResult())
+                assertEquals(2, refreshed.get())
                 assertEquals(2, saved.size)
                 assertArrayEquals(
                     payloads.getValue(101L),
@@ -111,7 +114,6 @@ class MediaDownloadTest {
                     saved.entries.single { it.key.displayName.value == "VID_202.mp4" }.value,
                 )
 
-                // Re-resolving the newly saved local URIs must yield the exact same MediaIds.
                 val photoUri = savedUris.getValue(DownloadDisplayName.sanitize("IMG_101.jpg"))
                 val videoUri = savedUris.getValue(DownloadDisplayName.sanitize("VID_202.mp4"))
                 val photoLocal = MediaSourceIdentity(MediaSourceKind.Local, photoUri)
@@ -143,24 +145,25 @@ class MediaDownloadTest {
             try {
                 val repository = MediaDownloadRepository(
                     library = library,
+                    store = InMemoryDownloadStore(),
                     streamRemote = remoteStream { error("Should not stream") },
                     saver = PhoneMediaSaver { _, _ -> error("Should not save") },
                     identities = InMemoryMediaIdentityRegistry(),
                     scope = scope,
                     onDownloaded = { error("Should not refresh") },
+                    schedule = { error("Should not schedule") },
                 )
                 assertEquals(
                     DownloadEnqueueResult.NothingToDownload,
                     repository.submit(listOf(MediaId("local-only"), MediaId("merged"))),
                 )
-                assertNull(repository.state.value.running)
-                assertNull(repository.state.value.unseen)
+                assertNull(repository.unseenResult())
             } finally {
                 scope.cancel()
             }
         }
 
-    @Test fun `deduplicates in-flight downloads and reports operation status`() =
+    @Test fun `deduplicates active downloads and publishes operation status`() =
         runBlocking {
             val gate = CompletableDeferred<Unit>()
             val mediaId = MediaId("cloud-1")
@@ -173,6 +176,7 @@ class MediaDownloadTest {
             try {
                 val repository = MediaDownloadRepository(
                     library = library,
+                    store = InMemoryDownloadStore(),
                     streamRemote = remoteStream {
                         gate.await()
                         val bytes = ByteArray(1024) { 1 }
@@ -196,6 +200,7 @@ class MediaDownloadTest {
                     DownloadEnqueueResult.NothingToDownload,
                     repository.submit(listOf(mediaId)),
                 )
+                val drainJob = async(Dispatchers.Default) { repository.drain() }
                 val runningSnapshots = withTimeout(5_000) {
                     repository.operations.first { list -> list.any { it.running } }
                 }
@@ -203,6 +208,7 @@ class MediaDownloadTest {
                 assertEquals(listOf(mediaId), runningSnapshots.single().media.map { it.mediaId })
 
                 gate.complete(Unit)
+                assertFalse(drainJob.await())
                 val doneSnapshots = withTimeout(5_000) {
                     repository.operations.first { list ->
                         list.isNotEmpty() && list.none { it.running }
@@ -218,30 +224,30 @@ class MediaDownloadTest {
             }
         }
 
-    @Test fun `partial failure preserves error snapshot until consumeAll`() =
+    @Test fun `transient IO error requests worker retry while 404 fails permanently`() =
         runBlocking {
-            val okId = MediaId("ok")
-            val failId = MediaId("fail")
+            val retryId = MediaId("retry")
+            val missingId = MediaId("missing")
             val library = MediaLibraryIndex().apply {
                 publish(
                     listOf(
-                        cloudItem(okId, 1L, "ok.jpg", "image/jpeg", isVideo = false),
-                        cloudItem(failId, 2L, "fail.jpg", "image/jpeg", isVideo = false),
+                        cloudItem(retryId, 1L, "retry.jpg", "image/jpeg", isVideo = false),
+                        cloudItem(missingId, 2L, "missing.jpg", "image/jpeg", isVideo = false),
                     ),
                 )
             }
+            val store = InMemoryDownloadStore()
             val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
             try {
                 val repository = MediaDownloadRepository(
                     library = library,
+                    store = store,
                     streamRemote = remoteStream { fileId ->
-                        if (fileId == 2L) throw IOException("network error")
-                        val bytes = "ok".encodeToByteArray()
-                        MediaStreamBody(
-                            source = Buffer().write(bytes),
-                            contentLengthBytes = bytes.size.toLong(),
-                            mimeType = "image/jpeg",
-                        )
+                        when (fileId) {
+                            1L -> throw IOException("network lost")
+                            2L -> throw MemoriesStreamHttpException(404)
+                            else -> error("unexpected")
+                        }
                     },
                     saver = PhoneMediaSaver { _, write ->
                         write(Buffer())
@@ -252,25 +258,67 @@ class MediaDownloadTest {
                     onDownloaded = {},
                 )
 
-                repository.submit(listOf(okId, failId))
-                val done = withTimeout(5_000) {
-                    repository.state.first { it.running == null && it.unseen != null }
-                }
-                assertEquals(DownloadResult(downloaded = 1, failed = 1), done.unseen)
-                val snapshots = withTimeout(5_000) {
-                    repository.operations.first { list -> list.any { it.failed } }
-                }
-                assertTrue(snapshots.single().failed)
+                repository.submit(listOf(retryId, missingId))
+                assertTrue(repository.drain())
 
-                // consumeSucceeded must leave failed results visible.
-                repository.consumeSucceeded()
+                val jobs = store.jobs()
                 assertEquals(
-                    DownloadResult(downloaded = 1, failed = 1),
-                    repository.state.value.unseen,
+                    DownloadJobState.Queued,
+                    jobs.single { it.fileId == 1L }.state,
                 )
-
+                assertEquals(
+                    DownloadJobState.Failed,
+                    jobs.single { it.fileId == 2L }.state,
+                )
+                assertEquals(DownloadResult(downloaded = 0, failed = 1), repository.unseenResult())
+                repository.consumeSucceeded()
+                assertEquals(DownloadResult(downloaded = 0, failed = 1), repository.unseenResult())
                 repository.consumeAll()
-                assertNull(repository.state.value.unseen)
+                assertNull(
+                    withTimeout(5_000) {
+                        repository.result.first { it == null }
+                    },
+                )
+            } finally {
+                scope.cancel()
+            }
+        }
+
+    @Test fun `releases stale claims from a dead process and reschedules worker`() =
+        runBlocking {
+            val store = InMemoryDownloadStore(
+                listOf(
+                    DownloadJobEntity(
+                        id = "stale-1",
+                        mediaId = "cloud-stale",
+                        fileId = 55L,
+                        displayName = "stale.jpg",
+                        mimeType = "image/jpeg",
+                        kind = DownloadMediaKind.Image,
+                        takenAtEpochSeconds = 1_700_000_000L,
+                        state = DownloadJobState.Downloading,
+                        claim = "old-process",
+                    ),
+                ),
+            )
+            val scheduled = CompletableDeferred<Unit>()
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            try {
+                MediaDownloadRepository(
+                    library = MediaLibraryIndex(),
+                    store = store,
+                    streamRemote = remoteStream { error("unused") },
+                    saver = PhoneMediaSaver { _, _ -> error("unused") },
+                    identities = InMemoryMediaIdentityRegistry(),
+                    scope = scope,
+                    onDownloaded = {},
+                    processId = "new-process",
+                    schedule = { scheduled.complete(Unit) },
+                )
+                withTimeout(5_000) { scheduled.await() }
+                val recovered = store.jobs().single()
+                assertEquals(DownloadJobState.Queued, recovered.state)
+                assertNull(recovered.claim)
             } finally {
                 scope.cancel()
             }
@@ -355,4 +403,30 @@ class MediaDownloadTest {
                 remote = MediaAssetRef.MemoriesFile(fileId),
             ),
         )
+}
+
+private class InMemoryDownloadStore(initial: List<DownloadJobEntity> = emptyList()) :
+    DownloadStore {
+    private val state = MutableStateFlow(initial)
+
+    override suspend fun jobs(): List<DownloadJobEntity> = state.value
+
+    override fun observe(): Flow<List<DownloadJobEntity>> = state
+
+    override suspend fun insert(jobs: List<DownloadJobEntity>) {
+        state.value = state.value + jobs
+    }
+
+    override suspend fun update(job: DownloadJobEntity) {
+        update(listOf(job))
+    }
+
+    override suspend fun update(jobs: List<DownloadJobEntity>) {
+        val byId = jobs.associateBy { it.id }
+        state.value = state.value.map { byId[it.id] ?: it }
+    }
+
+    override suspend fun deleteSeenFinished() {
+        state.value = state.value.filterNot { !it.active && it.seen }
+    }
 }
