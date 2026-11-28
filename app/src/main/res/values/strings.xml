@@ -126,6 +126,9 @@
     <string name="album_add_failed_network">Couldn\'t add to “%1$s”. Check the connection.</string>
     <string name="album_add_failed_not_writable">No permission to change album “%1$s”</string>
     <string name="selection_more_actions">More actions</string>
+    <string name="selection_actions_all">All (%1$d)</string>
+    <string name="selection_actions_less">Less</string>
+    <string name="selection_actions_more">More %1$d</string>
     <string name="selection_cancel">Clear selection</string>
     <string name="selection_count">Selected: %1$d</string>
     <string name="upload_action">To cloud</string>

@@ -29,14 +29,27 @@ internal data class SelectionActionPlacement(
     val overflow: List<SelectionAction>,
 )
 
-/** Keep the first primary action visible; reserve a slot for overflow when needed. */
-internal fun placeSelectionActions(actions: List<SelectionAction>): SelectionActionPlacement {
+/**
+ * Shows up to 4 actions in a single row. When more than 4 exist and [expanded] is false, reserves
+ * the 4th slot for the expand button while keeping the first primary action visible.
+ */
+internal fun placeSelectionActions(
+    actions: List<SelectionAction>,
+    expanded: Boolean = false,
+): SelectionActionPlacement {
+    if (expanded || actions.size <= MAX_COLLAPSED_SLOTS) {
+        return SelectionActionPlacement(buttons = actions, overflow = emptyList())
+    }
     val primary = actions.firstOrNull { it.isPrimary }
     val secondary = actions.filter { it !== primary }
-    val buttonCount = if (actions.size > 3) 2 else 3
-    val visible = secondary.take(buttonCount - if (primary == null) 0 else 1).toSet()
+    val visibleSecondary = secondary
+        .take(COLLAPSED_ACTION_SLOTS - if (primary == null) 0 else 1)
+        .toSet()
     return SelectionActionPlacement(
-        buttons = actions.filter { it === primary || it in visible },
-        overflow = actions.filter { it !== primary && it !in visible },
+        buttons = actions.filter { it === primary || it in visibleSecondary },
+        overflow = actions.filter { it !== primary && it !in visibleSecondary },
     )
 }
+
+internal const val MAX_COLLAPSED_SLOTS = 4
+private const val COLLAPSED_ACTION_SLOTS = MAX_COLLAPSED_SLOTS - 1

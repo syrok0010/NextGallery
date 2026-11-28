@@ -13,7 +13,9 @@ import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import com.syrok0010.nextgallery.core.media.MediaId
 import com.syrok0010.nextgallery.core.media.MediaItem
+import com.syrok0010.nextgallery.feature.images.MediaImageRequestFactory
 import com.syrok0010.nextgallery.feature.viewer.MediaDetailScreen
+import org.koin.compose.koinInject
 
 /** Shared grid, scroll restoration and viewer transitions; callers own loading and chrome. */
 @Composable
@@ -78,6 +80,8 @@ internal fun MediaCollectionScreen(
                 onCancel = selection::clear,
                 actions = selectionActions,
                 onPerform = { it.perform(selectedItems, selection::clear) },
+                selectedItems = selectedItems,
+                requestFactory = koinInject<MediaImageRequestFactory>(),
             )
         }
         if (viewerId != null) MediaDetailScreen(

@@ -6,26 +6,36 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class SelectionActionPlacementTest {
-    @Test fun currentActionsKeepTheirOrderAndStayVisible() {
-        val actions = listOf(action("delete"), action("album"), action("upload", primary = true))
-        val placement = placeSelectionActions(actions)
-        assertEquals(actions, placement.buttons)
-        assertEquals(emptyList<SelectionAction>(), placement.overflow)
+    @Test fun upToFourActionsKeepTheirOrderAndStayVisible() {
+        val three = listOf(action("delete"), action("album"), action("upload", primary = true))
+        assertEquals(SelectionActionPlacement(three, emptyList()), placeSelectionActions(three))
+
+        val four = three + action("share")
+        assertEquals(SelectionActionPlacement(four, emptyList()), placeSelectionActions(four))
     }
 
-    @Test fun overflowReservesSpaceAndKeepsPrimaryEvenAtTheEnd() {
-        val actions =
-            listOf(action("delete"), action("album"), action("extra"), action("upload", true))
-        val placement = placeSelectionActions(actions)
-        assertEquals(listOf(actions[0], actions[3]), placement.buttons)
-        assertEquals(listOf(actions[1], actions[2]), placement.overflow)
+    @Test fun fiveOrMoreActionsReserveExpandSlotAndKeepPrimaryVisible() {
+        val actions = listOf(
+            action("delete"),
+            action("album"),
+            action("share"),
+            action("favorite"),
+            action("upload", primary = true),
+        )
+        val collapsed = placeSelectionActions(actions, expanded = false)
+        assertEquals(listOf(actions[0], actions[1], actions[4]), collapsed.buttons)
+        assertEquals(listOf(actions[2], actions[3]), collapsed.overflow)
+
+        val expanded = placeSelectionActions(actions, expanded = true)
+        assertEquals(actions, expanded.buttons)
+        assertEquals(emptyList<SelectionAction>(), expanded.overflow)
     }
 
-    @Test fun actionsWithoutPrimaryStillHaveAnOverflowSlot() {
-        val actions = List(5) { action("action $it") }
+    @Test fun actionsWithoutPrimaryStillReserveFourthSlotForExpand() {
+        val actions = List(6) { action("action $it") }
         val placement = placeSelectionActions(actions)
-        assertEquals(actions.take(2), placement.buttons)
-        assertEquals(actions.drop(2), placement.overflow)
+        assertEquals(actions.take(3), placement.buttons)
+        assertEquals(actions.drop(3), placement.overflow)
         assertEquals(
             SelectionActionPlacement(emptyList(), emptyList()),
             placeSelectionActions(emptyList()),
