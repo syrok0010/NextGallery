@@ -16,6 +16,7 @@ import com.syrok0010.nextgallery.core.media.hasLocalCopy
 import com.syrok0010.nextgallery.core.media.hasRemoteCopy
 import com.syrok0010.nextgallery.feature.collection.SelectionAction
 import com.syrok0010.nextgallery.feature.collection.SelectionActionDone
+import com.syrok0010.nextgallery.feature.download.DownloadEnqueueResult
 import com.syrok0010.nextgallery.feature.download.MediaDownloadRepository
 import com.syrok0010.nextgallery.feature.upload.EnqueueResult
 import com.syrok0010.nextgallery.feature.upload.UploadQueue
@@ -107,8 +108,11 @@ internal fun rememberMediaActionFactory(
         label = downloadLabel,
         visibleFor = { items -> items.any(::canDownload) },
     ) { items, onDone ->
-        downloads.submit(items.map { it.mediaId })
-        onDone()
+        scope.launch {
+            val result = downloads.submit(items.map { it.mediaId })
+            onDone()
+            if (result is DownloadEnqueueResult.Accepted) onUploadAccepted()
+        }
     }
     val uploadAction = SelectionAction(
         icon = uploadIcon,

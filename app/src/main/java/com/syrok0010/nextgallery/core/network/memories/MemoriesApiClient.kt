@@ -120,7 +120,7 @@ class MemoriesApiClient(
                 .build()
             transport.baseClient.newCall(httpRequest).awaitUse { response ->
                 if (!response.isSuccessful) {
-                    throw IOException("Stream failed with HTTP ${response.code}")
+                    throw MemoriesStreamHttpException(response.code)
                 }
                 val body = response.body
                 body.source().use { source ->
@@ -144,6 +144,8 @@ class MemoriesApiClient(
             ).create(MemoriesApi::class.java)
     }
 }
+
+class MemoriesStreamHttpException(val code: Int) : IOException("Stream failed with HTTP $code")
 
 /**
  * Opened remote media stream. [contentLengthBytes] is null when the server omits `Content-Length`
