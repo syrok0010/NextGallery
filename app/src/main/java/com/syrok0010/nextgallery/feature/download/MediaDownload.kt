@@ -14,8 +14,7 @@ import com.syrok0010.nextgallery.core.operation.OperationStatusSource
 import com.syrok0010.nextgallery.core.ui.UiText
 import com.syrok0010.nextgallery.core.ui.uiText
 import com.syrok0010.nextgallery.feature.library.MediaLibraryIndex
-import java.io.InputStream
-import java.io.OutputStream
+import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -32,6 +31,9 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import okio.Buffer
+import okio.ForwardingSink
+import okio.Sink
 
 internal sealed interface DownloadEnqueueResult {
     data class Accepted(val count: Int) : DownloadEnqueueResult
@@ -39,11 +41,22 @@ internal sealed interface DownloadEnqueueResult {
     data object NothingToDownload : DownloadEnqueueResult
 }
 
+internal sealed interface DownloadItemProgress {
+    data object Indeterminate : DownloadItemProgress
+
+    @JvmInline
+    value class Fraction(val value: Float) : DownloadItemProgress {
+        init {
+            require(value in 0f..1f) { "Progress must be in 0..1, got $value" }
+        }
+    }
+}
+
 internal data class DownloadProgress(
     val queued: List<MediaId>,
     val total: Int,
     val processed: Int,
-    val activeProgress: Map<MediaId, Float?> = emptyMap(),
+    val activeProgress: Map<MediaId, DownloadItemProgress> = emptyMap(),
 ) {
     val mediaIds: Set<MediaId> get() = queued.toSet()
 }
@@ -66,11 +79,17 @@ internal data class DownloadState(
 private data class DownloadTarget(
     val mediaId: MediaId,
     val fileId: Long,
-    val displayName: String,
+    val displayName: DownloadDisplayName,
     val mimeType: String?,
-    val isVideo: Boolean,
+    val kind: DownloadMediaKind,
     val takenAtEpochSeconds: Long?,
 )
+
+private sealed interface DownloadOutcome {
+    data class Saved(val localUri: LocalMediaUri) : DownloadOutcome
+
+    data object Failed : DownloadOutcome
+}
 
 /**
  * Downloads cloud-only media copies into the device MediaStore in a session-scoped coroutine,
@@ -146,19 +165,26 @@ internal class MediaDownloadRepository(
     }
 
     private suspend fun downloadOne(target: DownloadTarget) {
-        val succeeded = permits.withPermit {
+        val outcome = permits.withPermit {
             try {
-                val localUri = remote.stream(target.fileId) { body, contentLength, contentType ->
+                val localUri = remote.stream(target.fileId) { body ->
                     val request = DownloadMediaRequest(
                         displayName = target.displayName,
-                        mimeType = target.mimeType ?: contentType,
-                        isVideo = target.isVideo,
+                        mimeType = target.mimeType ?: body.mimeType,
+                        kind = target.kind,
                         takenAtEpochSeconds = target.takenAtEpochSeconds,
                     )
-                    saver.save(request) { output ->
-                        copyWithProgress(body, output, contentLength) { fraction ->
-                            updateFileProgress(target.mediaId, fraction)
-                        }
+                    val context = currentCoroutineContext()
+                    saver.save(request) { sink ->
+                        val progressSink = ProgressSink(
+                            delegate = sink,
+                            context = context,
+                            contentLengthBytes = body.contentLengthBytes,
+                            onProgress = { progress ->
+                                updateFileProgress(target.mediaId, progress)
+                            },
+                        )
+                        body.source.readAll(progressSink)
                     }
                 }
                 identities.link(
@@ -166,19 +192,18 @@ internal class MediaDownloadRepository(
                         MediaSourceKind.Memories,
                         target.fileId.toString(),
                     ),
-                    linked = MediaSourceIdentity(MediaSourceKind.Local, localUri),
+                    linked = MediaSourceIdentity(MediaSourceKind.Local, localUri.value),
                 )
-                true
+                DownloadOutcome.Saved(localUri)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
-                false
+                DownloadOutcome.Failed
             }
         }
-        val singleResult = if (succeeded) {
-            DownloadResult(downloaded = 1, failed = 0)
-        } else {
-            DownloadResult(downloaded = 0, failed = 1)
+        val singleResult = when (outcome) {
+            is DownloadOutcome.Saved -> DownloadResult(downloaded = 1, failed = 0)
+            DownloadOutcome.Failed -> DownloadResult(downloaded = 0, failed = 1)
         }
         mutableState.update { current ->
             val running = current.running
@@ -194,17 +219,17 @@ internal class MediaDownloadRepository(
                 unseen = current.unseen?.plus(singleResult) ?: singleResult,
             )
         }
-        if (succeeded) onDownloaded()
+        if (outcome is DownloadOutcome.Saved) onDownloaded()
     }
 
-    private fun updateFileProgress(mediaId: MediaId, fraction: Float?) {
+    private fun updateFileProgress(mediaId: MediaId, progress: DownloadItemProgress) {
         mutableState.update { current ->
             val running = current.running ?: return@update current
             if (mediaId !in running.mediaIds) return@update current
-            if (running.activeProgress[mediaId] == fraction) return@update current
+            if (running.activeProgress[mediaId] == progress) return@update current
             current.copy(
                 running = running.copy(
-                    activeProgress = running.activeProgress + (mediaId to fraction),
+                    activeProgress = running.activeProgress + (mediaId to progress),
                 ),
             )
         }
@@ -212,37 +237,36 @@ internal class MediaDownloadRepository(
 
     private companion object {
         const val PARALLEL_DOWNLOADS = 2
-        const val COPY_BUFFER_BYTES = 64 * 1024
         const val MIN_PROGRESS_STEP = 0.02f
     }
 
-    private suspend fun copyWithProgress(
-        input: InputStream,
-        output: OutputStream,
-        contentLength: Long,
-        onProgress: (Float?) -> Unit,
-    ) {
-        val buffer = ByteArray(COPY_BUFFER_BYTES)
-        var copied = 0L
-        var lastReported = -1f
-        if (contentLength > 0L) {
-            onProgress(0f)
-            lastReported = 0f
-        } else {
-            onProgress(null)
+    private class ProgressSink(
+        delegate: Sink,
+        private val context: CoroutineContext,
+        private val contentLengthBytes: Long?,
+        private val onProgress: (DownloadItemProgress) -> Unit,
+    ) : ForwardingSink(delegate) {
+        private var copiedBytes = 0L
+        private var lastReportedFraction = -1f
+
+        init {
+            if (contentLengthBytes != null) {
+                onProgress(DownloadItemProgress.Fraction(0f))
+                lastReportedFraction = 0f
+            } else {
+                onProgress(DownloadItemProgress.Indeterminate)
+            }
         }
-        while (true) {
-            currentCoroutineContext().ensureActive()
-            val read = input.read(buffer)
-            if (read < 0) break
-            output.write(buffer, 0, read)
-            copied += read
-            if (contentLength > 0L) {
-                val fraction = (copied.toFloat() / contentLength.toFloat()).coerceIn(0f, 1f)
-                if (fraction >= 1f || fraction - lastReported >= MIN_PROGRESS_STEP) {
-                    onProgress(fraction)
-                    lastReported = fraction
-                }
+
+        override fun write(source: Buffer, byteCount: Long) {
+            context.ensureActive()
+            super.write(source, byteCount)
+            copiedBytes += byteCount
+            val total = contentLengthBytes ?: return
+            val fraction = (copiedBytes.toFloat() / total.toFloat()).coerceIn(0f, 1f)
+            if (fraction >= 1f || fraction - lastReportedFraction >= MIN_PROGRESS_STEP) {
+                onProgress(DownloadItemProgress.Fraction(fraction))
+                lastReportedFraction = fraction
             }
         }
     }
@@ -254,9 +278,9 @@ private fun toDownloadTarget(item: MediaItem): DownloadTarget? {
     return DownloadTarget(
         mediaId = item.mediaId,
         fileId = fileId,
-        displayName = item.displayName,
+        displayName = DownloadDisplayName.sanitize(item.displayName),
         mimeType = item.mimeType,
-        isVideo = item.isVideo,
+        kind = if (item.isVideo) DownloadMediaKind.Video else DownloadMediaKind.Image,
         takenAtEpochSeconds = item.takenAtEpochSeconds,
     )
 }
@@ -264,7 +288,10 @@ private fun toDownloadTarget(item: MediaItem): DownloadTarget? {
 private fun downloadOperationSnapshots(state: DownloadState): List<OperationStatusSnapshot> =
     buildList {
         state.running?.let { running ->
-            val activeSum = running.activeProgress.values.filterNotNull().sum()
+            val activeSum = running.activeProgress.values
+                .filterIsInstance<DownloadItemProgress.Fraction>()
+                .sumOf { it.value.toDouble() }
+                .toFloat()
             val overallProgress = if (running.total > 0) {
                 ((running.processed + activeSum) / running.total).coerceIn(0f, 1f)
             } else {
@@ -277,7 +304,9 @@ private fun downloadOperationSnapshots(state: DownloadState): List<OperationStat
                     running = true,
                     progress = overallProgress,
                     media = running.queued.map { id ->
-                        OperationMediaActivity(id, running.activeProgress[id])
+                        val itemProgress =
+                            (running.activeProgress[id] as? DownloadItemProgress.Fraction)?.value
+                        OperationMediaActivity(id, itemProgress)
                     },
                 ),
             )
