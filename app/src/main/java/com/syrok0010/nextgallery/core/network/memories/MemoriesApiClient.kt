@@ -2,11 +2,14 @@ package com.syrok0010.nextgallery.core.network.memories
 
 import com.syrok0010.nextgallery.core.network.NextcloudTransport
 import com.syrok0010.nextgallery.core.session.AccountCredentials
+import java.io.IOException
+import java.io.InputStream
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.ResponseBody
@@ -97,6 +100,36 @@ class MemoriesApiClient(
     suspend fun preview(fileId: Long, width: Int, height: Int): MemoriesPreviewDto =
         api().preview(fileId, width, height, keepAspectRatio = 1).use { body ->
             MemoriesPreviewDto(fileId, body.contentType()?.toString().orEmpty(), body.bytes())
+        }
+
+    /**
+     * Streams the original file for [fileId] to [read], passing its declared content length (or -1
+     * when unknown) and content type.
+     */
+    suspend fun <T> stream(
+        fileId: Long,
+        read: suspend (body: InputStream, contentLength: Long, contentType: String?) -> T,
+    ): T =
+        withContext(Dispatchers.IO) {
+            val account = credentials()
+            val httpRequest = transport
+                .authenticatedRequestBuilder(
+                    account,
+                    "${transport.normalizeBaseUrl(
+                        account.serverUrl,
+                    )}apps/memories/api/stream/$fileId",
+                    accept = "*/*",
+                ).get()
+                .build()
+            transport.baseClient.newCall(httpRequest).executeAsync().use { response ->
+                if (!response.isSuccessful) {
+                    throw IOException("Stream failed with HTTP ${response.code}")
+                }
+                val body = checkNotNull(response.body) { "Empty stream response" }
+                body.byteStream().use { input ->
+                    read(input, body.contentLength(), body.contentType()?.toString())
+                }
+            }
         }
 
     private fun api(): MemoriesApi {
