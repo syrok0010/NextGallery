@@ -26,11 +26,13 @@ internal fun MediaGrid(
     onSelect: (MediaItem) -> Unit,
     selection: MediaSelection? = null,
     tileActivity: (MediaItem) -> MediaTileActivity? = { null },
+    columns: Int = DefaultGridZoomLevels[DefaultGridZoomLevelIndex].columns,
+    showBadges: Boolean = true,
     requestFactory: MediaImageRequestFactory = koinInject(),
 ) {
     val drag = selection?.let { rememberGridDragSelection(it, gridState, layout) }
     LazyVerticalGrid(
-        columns = GridCells.Adaptive(116.dp),
+        columns = GridCells.Fixed(columns),
         state = gridState,
         modifier = Modifier
             .fillMaxSize()
@@ -45,7 +47,10 @@ internal fun MediaGrid(
             key = { _, item -> item.key },
             span = { _, item ->
                 when (item) {
-                    is MediaGridItem.DayHeader -> GridItemSpan(maxLineSpan)
+                    is MediaGridItem.DayHeader,
+                    is MediaGridItem.MonthHeader,
+                    -> GridItemSpan(maxLineSpan)
+
                     is MediaGridItem.Slot -> GridItemSpan(1)
                 }
             },
@@ -53,12 +58,15 @@ internal fun MediaGrid(
             when (item) {
                 is MediaGridItem.DayHeader -> MediaDayHeader(item.dayId)
 
+                is MediaGridItem.MonthHeader -> MediaMonthHeader(item.monthId)
+
                 is MediaGridItem.Slot -> MediaSlotTile(
                     slot = item.slot,
                     registerTimelineTile = registerTimelineTile,
                     onSelect = onSelect,
                     selection = selection,
                     tileActivity = tileActivity,
+                    showBadges = showBadges,
                     requestFactory = requestFactory,
                 )
             }

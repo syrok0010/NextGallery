@@ -8,8 +8,10 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -31,12 +33,26 @@ internal fun MediaGridPanel(
     tileActivity: (MediaItem) -> MediaTileActivity? = { null },
     gridState: LazyGridState = rememberLazyGridState(),
 ) {
-    val layout = remember(slots, gridState) { MediaGridLayout(slots) { gridState.measuredItems() } }
+    val zoomState = rememberMediaGridZoomState()
+    val zoomScope = rememberCoroutineScope()
+    val settledLevel = zoomState.settledLevel
+    val layout = remember(slots, settledLevel.grouping, gridState) {
+        MediaGridLayout(slots, grouping = settledLevel.grouping) { gridState.measuredItems() }
+    }
     var isDraggingScrollIndicator by remember { mutableStateOf(false) }
+    var zoomAnchorSlotIndex by remember { mutableIntStateOf(0) }
+    val zoomWindowSlots = remember(slots, zoomAnchorSlotIndex, zoomState.isGestureActive) {
+        if (zoomState.isGestureActive) {
+            sliceZoomWindow(slots, zoomAnchorSlotIndex)
+        } else {
+            emptyList()
+        }
+    }
     PreserveMediaScrollAnchor(
         layout = layout,
         gridState = gridState,
-        isScrollNavigationActive = isDraggingScrollIndicator || revealMediaId != null,
+        isScrollNavigationActive =
+            isDraggingScrollIndicator || revealMediaId != null || zoomState.isGestureActive,
     )
 
     LaunchedEffect(layout) {
@@ -71,7 +87,18 @@ internal fun MediaGridPanel(
                 emptyContent()
             }
         } else {
-            Box(modifier = Modifier.fillMaxSize()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .gridPinchZoom(
+                        zoomState = zoomState,
+                        scope = zoomScope,
+                        enabled = !isDraggingScrollIndicator,
+                        onPinchStart = {
+                            zoomAnchorSlotIndex = layout.visibleSlots()?.first ?: 0
+                        },
+                    ),
+            ) {
                 MediaGrid(
                     layout = layout,
                     gridState = gridState,
@@ -79,7 +106,16 @@ internal fun MediaGridPanel(
                     onSelect = onSelect,
                     selection = selection,
                     tileActivity = tileActivity,
+                    columns = settledLevel.columns,
+                    showBadges = settledLevel.showBadges,
                 )
+
+                if (zoomState.isGestureActive && zoomWindowSlots.isNotEmpty()) {
+                    MediaGridZoomOverlay(
+                        windowSlots = zoomWindowSlots,
+                        zoomState = zoomState,
+                    )
+                }
 
                 MediaScrollIndicatorHost(
                     layout = layout,
