@@ -5,17 +5,25 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import com.syrok0010.nextgallery.core.media.MediaId
+import com.syrok0010.nextgallery.core.media.MediaItem
+import com.syrok0010.nextgallery.feature.images.MediaImagePurpose
 import java.time.LocalDate
 import kotlin.math.abs
 import kotlin.math.ceil
@@ -40,6 +48,7 @@ internal data class MediaGridZoomLevel(
     val grouping: MediaGridGrouping,
     val showBadges: Boolean,
     val opensViewerOnTap: Boolean = true,
+    val imagePurpose: MediaImagePurpose = MediaImagePurpose.TimelineThumbnail,
 )
 
 internal val DefaultGridZoomLevels: List<MediaGridZoomLevel> = listOf(
@@ -48,28 +57,24 @@ internal val DefaultGridZoomLevels: List<MediaGridZoomLevel> = listOf(
         columns = 2,
         grouping = MediaGridGrouping.Days,
         showBadges = true,
-        opensViewerOnTap = true,
     ),
     MediaGridZoomLevel(
         index = 1,
         columns = 3,
         grouping = MediaGridGrouping.Days,
         showBadges = true,
-        opensViewerOnTap = true,
     ),
     MediaGridZoomLevel(
         index = 2,
         columns = 4,
         grouping = MediaGridGrouping.Days,
         showBadges = true,
-        opensViewerOnTap = true,
     ),
     MediaGridZoomLevel(
         index = 3,
         columns = 6,
         grouping = MediaGridGrouping.Months,
         showBadges = false,
-        opensViewerOnTap = true,
     ),
     MediaGridZoomLevel(
         index = 4,
@@ -77,6 +82,7 @@ internal val DefaultGridZoomLevels: List<MediaGridZoomLevel> = listOf(
         grouping = MediaGridGrouping.Months,
         showBadges = false,
         opensViewerOnTap = false,
+        imagePurpose = MediaImagePurpose.DenseTimelineThumbnail,
     ),
     MediaGridZoomLevel(
         index = 5,
@@ -84,6 +90,7 @@ internal val DefaultGridZoomLevels: List<MediaGridZoomLevel> = listOf(
         grouping = MediaGridGrouping.Years,
         showBadges = false,
         opensViewerOnTap = false,
+        imagePurpose = MediaImagePurpose.DenseTimelineThumbnail,
     ),
 )
 
@@ -106,6 +113,11 @@ internal data class MediaGridZoomFrame(
     val monthTextAlpha: Float,
     val yearTextAlpha: Float,
 )
+
+internal sealed interface ZoomScrollTarget {
+    data class SlotAnchor(val slotIndex: Int) : ZoomScrollTarget
+    data class MediaAnchor(val mediaId: MediaId) : ZoomScrollTarget
+}
 
 internal fun tileWidthForColumns(
     viewportWidthPx: Float,
@@ -136,13 +148,32 @@ internal fun computeGridZoomFrame(
     horizontalPaddingPx: Float,
     gapPx: Float,
     levels: List<MediaGridZoomLevel> = DefaultGridZoomLevels,
+    bandLevelRange: IntRange? = null,
 ): MediaGridZoomFrame {
     val maxZ = (levels.size - 1).toFloat()
     val clampedZ = rawZ.coerceIn(0f, maxZ)
-    val atMax = clampedZ >= maxZ
-    val loIdx = if (atMax) levels.lastIndex else floor(clampedZ).toInt()
-    val hiIdx = if (atMax) levels.lastIndex else min(levels.lastIndex, loIdx + 1)
-    val t = if (atMax) 0f else clampedZ - loIdx
+    val loIdx: Int
+    val hiIdx: Int
+    val t: Float
+    if (bandLevelRange != null && bandLevelRange.first < bandLevelRange.last) {
+        val bandMin = bandLevelRange.first.coerceIn(0, levels.lastIndex)
+        val bandMax = bandLevelRange.last.coerceIn(bandMin, levels.lastIndex)
+        val bandZ = clampedZ.coerceIn(bandMin.toFloat(), bandMax.toFloat())
+        if (bandZ >= bandMax.toFloat()) {
+            loIdx = (bandMax - 1).coerceAtLeast(bandMin)
+            hiIdx = bandMax
+            t = 1f
+        } else {
+            loIdx = floor(bandZ).toInt().coerceIn(bandMin, bandMax - 1)
+            hiIdx = (loIdx + 1).coerceAtMost(bandMax)
+            t = (bandZ - loIdx).coerceIn(0f, 1f)
+        }
+    } else {
+        val atMax = clampedZ >= maxZ
+        loIdx = if (atMax) levels.lastIndex else floor(clampedZ).toInt()
+        hiIdx = if (atMax) levels.lastIndex else min(levels.lastIndex, loIdx + 1)
+        t = if (atMax) 0f else clampedZ - loIdx
+    }
     val lo = levels[loIdx]
     val hi = levels[hiIdx]
 
@@ -157,10 +188,10 @@ internal fun computeGridZoomFrame(
         tileSize *= 1f - min(0.10f, (rawZ - maxZ) * 0.35f)
     }
 
-    // Days <-> Months two-phase reveal:
-    // - Day labels fade out early (0..0.25) while empty day gaps zip shut over (0..0.85).
-    // - Month header slot opens late (0.72..1.0) and month label fades in once open (0.82..1.0).
-    // - Months <-> Years: year labels fade in late (0.72..1.0) inside pre-allocated gaps.
+    // Two-phase header reveals:
+    // - Days <-> Months: day labels fade out early (0..0.25) while empty day gaps zip shut
+    //   (0..0.85); month header opens late (0.72..1.0) and its label fades in (0.82..1.0).
+    // - Months <-> Years: year labels fade in late (0.72..1.0) inside pre-allocated slots.
     val dayTextAlpha = ((DayTextRevealCutoff - t) / DayTextRevealCutoff).coerceIn(0f, 1f)
     val dayHeaderFraction = ((DayGapCollapseEnd - t) / DayGapCollapseEnd).coerceIn(0f, 1f)
     val monthHeaderFraction =
@@ -188,6 +219,10 @@ internal fun computeGridZoomFrame(
     )
 }
 
+/**
+ * Owns the full pinch-to-zoom lifecycle: continuous zoom coordinate, discrete level settlement,
+ * 2-frame overlay handoff, scroll-anchor restoration, and dense-level tap-to-months navigation.
+ */
 @Stable
 internal class MediaGridZoomState(
     val levels: List<MediaGridZoomLevel> = DefaultGridZoomLevels,
@@ -202,13 +237,22 @@ internal class MediaGridZoomState(
         private set
     var isSnapping by mutableStateOf(false)
         private set
+    var anchorSlotIndex by mutableIntStateOf(0)
+        private set
+    var pendingScrollTarget by mutableStateOf<ZoomScrollTarget?>(null)
+        private set
 
     val isGestureActive: Boolean
         get() = isPinching || isSnapping
 
+    /** True while pinch, snap handoff, or tap-zoom scroll alignment owns grid scrolling. */
+    val isNavigationActive: Boolean
+        get() = isGestureActive || pendingScrollTarget != null
+
     val settledLevel: MediaGridZoomLevel
         get() = levels[settledLevelIndex]
 
+    private var pinchStartLevelIndex: Int = clampedInitial
     private var snapJob: Job? = null
 
     fun jumpToLevel(levelIndex: Int) {
@@ -221,13 +265,31 @@ internal class MediaGridZoomState(
         settledLevelIndex = clamped
     }
 
-    fun onPinchStart(onStart: () -> Unit = {}) {
+    /**
+     * Routes tile taps based on the active zoom level: dense overview levels (15-col Months and
+     * Years) zoom directly into 6-col Months at the tapped item instead of opening the viewer.
+     */
+    fun onTileTap(item: MediaItem, selectionActive: Boolean, onOpenViewer: (MediaItem) -> Unit) {
+        if (!settledLevel.opensViewerOnTap && !selectionActive) {
+            pendingScrollTarget = ZoomScrollTarget.MediaAnchor(item.mediaId)
+            jumpToLevel(MonthsTapTargetLevelIndex)
+        } else {
+            onOpenViewer(item)
+        }
+    }
+
+    fun consumePendingScrollTarget() {
+        pendingScrollTarget = null
+    }
+
+    fun onPinchStart(anchorSlotIndex: Int = 0) {
         snapJob?.cancel()
         snapJob = null
         isSnapping = false
         if (!isPinching) {
+            pinchStartLevelIndex = settledLevelIndex
+            this.anchorSlotIndex = anchorSlotIndex
             isPinching = true
-            onStart()
         }
     }
 
@@ -238,37 +300,41 @@ internal class MediaGridZoomState(
         rawZ = (rawZ + deltaZ).coerceIn(-OverscrollLimit, maxZ + OverscrollLimit)
     }
 
-    fun onPinchEnd(scope: CoroutineScope, onSettled: (MediaGridZoomLevel) -> Unit = {}) {
+    fun onPinchEnd(scope: CoroutineScope) {
         if (!isPinching) return
         isPinching = false
         val targetIndex = rawZ.roundToInt().coerceIn(0, levels.lastIndex)
         val targetZ = targetIndex.toFloat()
-        if (abs(rawZ - targetZ) < 0.005f) {
-            rawZ = targetZ
-            settledLevelIndex = targetIndex
-            isSnapping = false
-            onSettled(levels[targetIndex])
-            return
-        }
         isSnapping = true
         snapJob?.cancel()
         snapJob = scope.launch {
-            val anim = Animatable(rawZ)
             try {
-                anim.animateTo(
-                    targetValue = targetZ,
-                    animationSpec = tween(
-                        durationMillis = SnapDurationMs,
-                        easing = FastOutSlowInEasing,
-                    ),
-                ) {
-                    rawZ = value
+                if (abs(rawZ - targetZ) >= 0.005f) {
+                    val anim = Animatable(rawZ)
+                    anim.animateTo(
+                        targetValue = targetZ,
+                        animationSpec = tween(
+                            durationMillis = SnapDurationMs,
+                            easing = FastOutSlowInEasing,
+                        ),
+                    ) {
+                        rawZ = value
+                    }
+                }
+                rawZ = targetZ
+                val levelChanged = targetIndex != pinchStartLevelIndex
+                settledLevelIndex = targetIndex
+                if (levelChanged) {
+                    pendingScrollTarget = ZoomScrollTarget.SlotAnchor(anchorSlotIndex)
+                    // Keep the overlay visible for 2 frames while LazyVerticalGrid switches
+                    // columns/grouping, aligns scroll, and binds cached thumbnails behind it.
+                    withFrameNanos { }
+                    withFrameNanos { }
                 }
             } finally {
                 rawZ = targetZ
                 settledLevelIndex = targetIndex
                 isSnapping = false
-                onSettled(levels[targetIndex])
             }
         }
     }
@@ -284,17 +350,67 @@ internal fun rememberMediaGridZoomState(
     }
 
 /**
+ * Aligns [gridState] to any pending zoom scroll target (after pinch settlement or tap-to-months)
+ * as soon as [layout] reflects the settled grouping.
+ */
+@Composable
+internal fun BindMediaGridZoomScroll(
+    zoomState: MediaGridZoomState,
+    layout: MediaGridLayout,
+    gridState: LazyGridState,
+) {
+    val target = zoomState.pendingScrollTarget
+    LaunchedEffect(target, layout) {
+        val pending = target ?: return@LaunchedEffect
+        val gridIndex = when (pending) {
+            is ZoomScrollTarget.SlotAnchor -> anchorGridIndexForSlot(layout, pending.slotIndex)
+            is ZoomScrollTarget.MediaAnchor -> anchorGridIndexForMediaId(layout, pending.mediaId)
+        }
+        if (gridIndex != null) {
+            gridState.scrollToItem(gridIndex)
+        }
+        zoomState.consumePendingScrollTarget()
+    }
+}
+
+internal fun anchorGridIndexForSlot(layout: MediaGridLayout, targetSlotIndex: Int): Int {
+    if (layout.items.isEmpty()) return 0
+    val itemIndex = layout.items.indexOfFirst { item ->
+        item is MediaGridItem.Slot && item.slotIndex >= targetSlotIndex
+    }
+    return includeLeadingHeader(layout, itemIndex)
+}
+
+internal fun anchorGridIndexForMediaId(layout: MediaGridLayout, mediaId: MediaId): Int? {
+    val itemIndex = layout.gridIndexOf(mediaId) ?: return null
+    return includeLeadingHeader(layout, itemIndex)
+}
+
+private fun includeLeadingHeader(layout: MediaGridLayout, itemIndex: Int): Int {
+    if (itemIndex <= 0) return 0
+    return when (layout.items[itemIndex - 1]) {
+        is MediaGridItem.DayHeader,
+        is MediaGridItem.MonthHeader,
+        is MediaGridItem.YearHeader,
+        -> itemIndex - 1
+
+        is MediaGridItem.Slot -> itemIndex
+    }
+}
+
+/**
  * Intercepts two-finger pinch gestures on the grid in [PointerEventPass.Initial] without
  * interfering with single-finger scrolling, taps, or long-press drag selection.
  */
+@Composable
 internal fun Modifier.gridPinchZoom(
     zoomState: MediaGridZoomState,
-    scope: CoroutineScope,
     enabled: Boolean = true,
-    onPinchStart: () -> Unit = {},
-    onPinchSettled: (MediaGridZoomLevel) -> Unit = {},
-): Modifier =
-    if (!enabled) {
+    anchorSlotProvider: () -> Int = { 0 },
+): Modifier {
+    val scope = rememberCoroutineScope()
+    val currentAnchorSlotProvider by rememberUpdatedState(anchorSlotProvider)
+    return if (!enabled) {
         this
     } else {
         pointerInput(zoomState, scope) {
@@ -313,7 +429,7 @@ internal fun Modifier.gridPinchZoom(
                                 accumulatedZoom *= zoomChange
                                 if (abs(accumulatedZoom - 1f) >= PinchSlop) {
                                     pinchStarted = true
-                                    zoomState.onPinchStart(onPinchStart)
+                                    zoomState.onPinchStart(currentAnchorSlotProvider())
                                     zoomState.onPinchZoom(accumulatedZoom)
                                 }
                             } else if (zoomChange != 1f) {
@@ -328,12 +444,13 @@ internal fun Modifier.gridPinchZoom(
                     }
                 } finally {
                     if (pinchStarted) {
-                        zoomState.onPinchEnd(scope, onSettled = onPinchSettled)
+                        zoomState.onPinchEnd(scope)
                     }
                 }
             }
         }
     }
+}
 
 internal fun dayIdToMonthId(dayId: Int): Int {
     val date = LocalDate.ofEpochDay(dayId.toLong())

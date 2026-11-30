@@ -109,9 +109,20 @@ class MediaGridZoomTest {
         assertTrue(!DefaultGridZoomLevels[5].opensViewerOnTap)
 
         val zoomState = MediaGridZoomState(initialLevelIndex = 5)
-        zoomState.jumpToLevel(MonthsTapTargetLevelIndex)
+        var openedInViewer = false
+        val tappedItem = requireNotNull(slots.first().mediaItem)
+        zoomState.onTileTap(tappedItem, selectionActive = false) { openedInViewer = true }
+        assertTrue(!openedInViewer)
         assertEquals(MonthsTapTargetLevelIndex, zoomState.settledLevelIndex)
         assertEquals(MonthsTapTargetLevelIndex.toFloat(), zoomState.rawZ, 0.001f)
+        assertEquals(
+            ZoomScrollTarget.MediaAnchor(tappedItem.mediaId),
+            zoomState.pendingScrollTarget,
+        )
+
+        // Now at 6-col Months, tapping opens the viewer instead of zooming.
+        zoomState.onTileTap(tappedItem, selectionActive = false) { openedInViewer = true }
+        assertTrue(openedInViewer)
     }
 
     @Test
@@ -183,7 +194,7 @@ class MediaGridZoomTest {
     }
 
     @Test
-    fun `takeVisibleDaySections bounds composed tiles to viewport height at max band columns`() {
+    fun `takeVisibleSections bounds composed tiles to viewport height at max band columns`() {
         val hugeDay = ZoomDaySection(
             dayId = 20_000,
             slots = (0 until 120).map { slot("h-$it", dayId = 20_000, indexInDay = it) },
@@ -193,8 +204,10 @@ class MediaGridZoomTest {
             slots = (0 until 20).map { slot("n-$it", dayId = 19_999, indexInDay = it) },
         )
 
-        val visible = takeVisibleDaySections(
-            days = listOf(hugeDay, nextDay),
+        val visible = takeVisibleSections(
+            sections = listOf(hugeDay, nextDay),
+            slotsOf = { it.slots },
+            truncate = { day, sliced -> day.copy(slots = sliced) },
             viewportWidthPx = 400f,
             viewportHeightPx = 800f,
             horizontalPaddingPx = 2f,
@@ -205,5 +218,67 @@ class MediaGridZoomTest {
 
         assertEquals(1, visible.size)
         assertTrue(visible[0].slots.size in 36..48)
+    }
+
+    @Test
+    fun `resolveOverlayBand keeps active band at integer boundaries to avoid snap flicker`() {
+        val levels = DefaultGridZoomLevels
+        // Snapping 4 Days -> 6 Months lands on z = 3.0; must stay in DaysToMonths at t = 1.0.
+        assertEquals(
+            ZoomOverlayBand.DaysToMonths,
+            resolveOverlayBand(
+                rawZ = 3.0f,
+                previousBand = ZoomOverlayBand.DaysToMonths,
+                levels = levels,
+            ),
+        )
+        val settledInBand = computeGridZoomFrame(
+            rawZ = 3.0f,
+            viewportWidthPx = 1080f,
+            horizontalPaddingPx = 4f,
+            gapPx = 2f,
+            levels = levels,
+            bandLevelRange = overlayBandRange(ZoomOverlayBand.DaysToMonths, levels),
+        )
+        assertEquals(4, settledInBand.loLevel.columns)
+        assertEquals(6, settledInBand.hiLevel.columns)
+        assertEquals(1f, settledInBand.t, 0.001f)
+        assertEquals(1f, settledInBand.alphaHi, 0.001f)
+        assertEquals(0f, settledInBand.alphaLo, 0.001f)
+
+        // Crossing past 3.0 into Months switches cleanly to Months.
+        assertEquals(
+            ZoomOverlayBand.Months,
+            resolveOverlayBand(
+                rawZ = 3.05f,
+                previousBand = ZoomOverlayBand.DaysToMonths,
+                levels = levels,
+            ),
+        )
+        // Snapping back from Months -> 6 Months (z = 3.0) stays in Months.
+        assertEquals(
+            ZoomOverlayBand.Months,
+            resolveOverlayBand(
+                rawZ = 3.0f,
+                previousBand = ZoomOverlayBand.Months,
+                levels = levels,
+            ),
+        )
+    }
+
+    @Test
+    fun `anchorGridIndexForSlot includes leading section header`() {
+        val nov29 = LocalDate.of(2026, 11, 29).toEpochDay().toInt()
+        val oct15 = LocalDate.of(2026, 10, 15).toEpochDay().toInt()
+        val slots = listOf(
+            slot("a", nov29, 0),
+            slot("b", nov29, 1),
+            slot("c", oct15, 0),
+        )
+        val layout = MediaGridLayout(slots, MediaGridGrouping.Months) { emptyList() }
+        // Items: [MonthHeader(Nov), Slot(0), Slot(1), MonthHeader(Oct), Slot(2)]
+        assertEquals(0, anchorGridIndexForSlot(layout, targetSlotIndex = 0))
+        assertEquals(2, anchorGridIndexForSlot(layout, targetSlotIndex = 1))
+        assertEquals(3, anchorGridIndexForSlot(layout, targetSlotIndex = 2))
     }
 }

@@ -15,7 +15,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.syrok0010.nextgallery.core.media.MediaId
 import com.syrok0010.nextgallery.core.media.MediaItem
-import com.syrok0010.nextgallery.feature.images.MediaImagePurpose
 import com.syrok0010.nextgallery.feature.images.MediaImageRequestFactory
 import org.koin.compose.koinInject
 
@@ -27,13 +26,12 @@ internal fun MediaGrid(
     onSelect: (MediaItem) -> Unit,
     selection: MediaSelection? = null,
     tileActivity: (MediaItem) -> MediaTileActivity? = { null },
-    columns: Int = DefaultGridZoomLevels[DefaultGridZoomLevelIndex].columns,
-    showBadges: Boolean = true,
+    zoomLevel: MediaGridZoomLevel = DefaultGridZoomLevels[DefaultGridZoomLevelIndex],
     requestFactory: MediaImageRequestFactory = koinInject(),
 ) {
     val drag = selection?.let { rememberGridDragSelection(it, gridState, layout) }
     LazyVerticalGrid(
-        columns = GridCells.Fixed(columns),
+        columns = GridCells.Fixed(zoomLevel.columns),
         state = gridState,
         modifier = Modifier
             .fillMaxSize()
@@ -70,17 +68,11 @@ internal fun MediaGrid(
                     onSelect = onSelect,
                     selection = selection,
                     tileActivity = tileActivity,
-                    showBadges = showBadges,
-                    imagePurpose = if (columns > DenseThumbnailColumnThreshold) {
-                        MediaImagePurpose.DenseTimelineThumbnail
-                    } else {
-                        MediaImagePurpose.TimelineThumbnail
-                    },
+                    showBadges = zoomLevel.showBadges,
+                    imagePurpose = zoomLevel.imagePurpose,
                     requestFactory = requestFactory,
                 )
             }
         }
     }
 }
-
-private const val DenseThumbnailColumnThreshold = 6
