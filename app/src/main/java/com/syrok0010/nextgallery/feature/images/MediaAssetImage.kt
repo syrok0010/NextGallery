@@ -183,6 +183,7 @@ private fun remoteRequestPlan(
                 primary = ImageRequest
                     .Builder(context)
                     .data(req)
+                    .memoryCacheKey(req.key.coilMemoryCacheKey())
                     .size(DEFAULT_THUMBNAIL_SIZE, DEFAULT_THUMBNAIL_SIZE)
                     .scale(Scale.FILL)
                     .build(),

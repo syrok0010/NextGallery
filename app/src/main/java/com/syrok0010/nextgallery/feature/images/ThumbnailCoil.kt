@@ -18,21 +18,22 @@ internal fun createNextGalleryImageLoader(
     context: Context,
     ensureAvailable: suspend (ThumbnailRequest) -> Boolean,
     thumbnailFileStore: ThumbnailFileStore,
-): ImageLoader =
-    ImageLoader
+): ImageLoader {
+    val memoryCache = MemoryCache
+        .Builder()
+        .maxSizePercent(context, THUMBNAIL_MEMORY_CACHE_PERCENT)
+        .build()
+    return ImageLoader
         .Builder(context)
         .components {
-            add(LocalMediaRequestInterceptor())
+            add(LocalMediaRequestInterceptor { memoryCache })
             add(LocalThumbnailFetcher.Factory())
             add(ThumbnailRequestKeyer)
             add(ThumbnailFetcher.Factory(ensureAvailable, thumbnailFileStore))
             add(VideoFrameDecoder.Factory())
-        }.memoryCache {
-            MemoryCache
-                .Builder()
-                .maxSizePercent(context, THUMBNAIL_MEMORY_CACHE_PERCENT)
-                .build()
-        }.build()
+        }.memoryCache { memoryCache }
+        .build()
+}
 
 internal object ThumbnailRequestKeyer : Keyer<ThumbnailRequest> {
     override fun key(data: ThumbnailRequest, options: Options): String =

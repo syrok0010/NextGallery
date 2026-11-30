@@ -13,6 +13,7 @@ import coil3.decode.Decoder
 import coil3.decode.ImageSource
 import coil3.fetch.Fetcher
 import coil3.fetch.SourceFetchResult
+import coil3.memory.MemoryCache
 import coil3.request.ImageRequest
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -37,6 +38,72 @@ class LocalMediaRequestInterceptorTest {
 
     @Test
     fun permitsCoverDecodingAsWellAsOpening() = checkCancellation(blockInDecoder = true)
+
+    @Test
+    fun memoryCacheHitBypassesBlockedPermits() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val permits = LocalMediaRequestInterceptor.PERMITS
+        val entered = CountDownLatch(permits)
+        val release = CountDownLatch(1)
+        val memoryCache = MemoryCache.Builder().maxSizeBytes(4 * 1024 * 1024).build()
+        val cachedKey = "cached-local-thumb"
+        memoryCache[MemoryCache.Key(cachedKey)] = MemoryCache.Value(
+            Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888).asImage(),
+        )
+        val loader = ImageLoader.Builder(context)
+            .components {
+                add(LocalMediaRequestInterceptor { memoryCache })
+                add(Fetcher.Factory<LocalThumbnailRequest> { _, options, _ ->
+                    Fetcher {
+                        entered.countDown()
+                        check(release.await(10, TimeUnit.SECONDS)) { "Test did not release IO" }
+                        SourceFetchResult(
+                            source = ImageSource(Buffer().writeUtf8("x"), options.fileSystem),
+                            mimeType = "image/test",
+                            dataSource = DataSource.DISK,
+                        )
+                    }
+                })
+                add(Decoder.Factory { _, _, _ ->
+                    Decoder {
+                        DecodeResult(Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888).asImage(), false)
+                    }
+                })
+            }
+            .memoryCache { memoryCache }
+            .build()
+
+        val blocking = (1..permits).map { i ->
+            async(Dispatchers.Default) {
+                loader.execute(
+                    ImageRequest.Builder(context)
+                        .data(LocalThumbnailRequest("content://media/external/images/media/$i", "miss-$i"))
+                        .memoryCacheKey("miss-$i")
+                        .size(1, 1)
+                        .build(),
+                )
+            }
+        }
+        try {
+            assertTrue(withContext(Dispatchers.IO) { entered.await(5, TimeUnit.SECONDS) })
+            // All permits are occupied by blocked disk opens; a memory-cache hit must not wait.
+            val hit = withTimeout(1_000) {
+                loader.execute(
+                    ImageRequest.Builder(context)
+                        .data(LocalThumbnailRequest("content://media/external/images/media/999", cachedKey))
+                        .memoryCacheKey(cachedKey)
+                        .size(2, 2)
+                        .build(),
+                )
+            }
+            assertTrue(hit.image != null)
+        } finally {
+            release.countDown()
+            blocking.forEach { it.cancel() }
+            withTimeout(5_000) { blocking.forEach { it.join() } }
+            loader.shutdown()
+        }
+    }
 
     private fun checkCancellation(blockInDecoder: Boolean) = runBlocking {
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
