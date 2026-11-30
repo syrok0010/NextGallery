@@ -71,13 +71,37 @@ internal class MediaGridLayout(
     fun dayAt(fraction: Float): Int? = slots.getOrNull(slotAt(fraction))?.dayId
 
     /** Where the lazy grid scrolls to show the slot [fraction] of the way down. */
-    fun gridIndexAt(fraction: Float): Int? = slotGridIndexes.getOrNull(slotAt(fraction))
+    fun gridIndexAt(fraction: Float): Int? {
+        if (slotGridIndexes.isEmpty()) return null
+        val targetSlot = slotAt(fraction)
+        if (slotGridIndexes.size == slots.size) {
+            return slotGridIndexes.getOrNull(targetSlot)
+        }
+        // Sampled groupings (Years) omit slots; find the first surviving slot at or after
+        // targetSlot so the scroll position matches dayAt(fraction).
+        var lo = 0
+        var hi = slotGridIndexes.lastIndex
+        while (lo < hi) {
+            val mid = (lo + hi) ushr 1
+            val slotIndex = (items[slotGridIndexes[mid]] as MediaGridItem.Slot).slotIndex
+            if (slotIndex < targetSlot) {
+                lo = mid + 1
+            } else {
+                hi = mid
+            }
+        }
+        return slotGridIndexes[lo]
+    }
 
     /** Where the lazy grid scrolls to show [mediaId]; null when the list does not hold it. */
     fun gridIndexOf(mediaId: MediaId): Int? =
         items
             .indexOfFirst { (it as? MediaGridItem.Slot)?.slot?.mediaItem?.mediaId == mediaId }
             .takeIf { it >= 0 }
+
+    /** Index of [mediaId] in the full timeline slots; null when this layout does not hold it. */
+    fun slotIndexOf(mediaId: MediaId): Int? =
+        (gridIndexOf(mediaId)?.let(items::get) as? MediaGridItem.Slot)?.slotIndex
 
     /**
      * The media tile under [point]. Unless [exact], over a header, a gap or the empty end of a row

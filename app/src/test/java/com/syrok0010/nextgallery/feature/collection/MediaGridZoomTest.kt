@@ -4,11 +4,14 @@ import androidx.compose.runtime.MonotonicFrameClock
 import androidx.compose.ui.unit.IntRect
 import com.syrok0010.nextgallery.core.media.MediaId
 import java.time.LocalDate
+import kotlinx.coroutines.CancellableContinuation
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.suspendCancellableCoroutine
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -63,14 +66,14 @@ class MediaGridZoomTest {
         // Mid-transition (t = 0.5): day text is already gone, day gap still shrinking, month header closed.
         val mid = computeGridZoomFrame(rawZ = 2.5f, viewportWidth, 4f, 2f)
         assertTrue(mid.dayHeaderFraction in 0.35f..0.45f)
-        assertEquals(0f, mid.dayTextAlpha, 0.001f)
+        assertEquals(0f, mid.leavingHeaderAlpha, 0.001f)
         assertEquals(0f, mid.monthHeaderFraction, 0.001f)
         assertEquals(0f, mid.monthTextAlpha, 0.001f)
 
         // Near Days (t = 0.125): day gap is mostly open, day text is halfway revealed.
         val nearDays = computeGridZoomFrame(rawZ = 2.125f, viewportWidth, 4f, 2f)
         assertTrue(nearDays.dayHeaderFraction > 0.8f)
-        assertEquals(0.5f, nearDays.dayTextAlpha, 0.02f)
+        assertEquals(0.5f, nearDays.leavingHeaderAlpha, 0.02f)
 
         // Near Months (t = 0.91): day gaps are fully zipped shut, month header open and text fading in.
         val nearMonths = computeGridZoomFrame(rawZ = 2.91f, viewportWidth, 4f, 2f)
@@ -96,74 +99,116 @@ class MediaGridZoomTest {
     }
 
     @Test
-    fun `years grouping samples large years evenly and tap zoom targets 6-col months`() {
+    fun `years grouping samples large years evenly and fast scroll works across full range`() {
         val jan2026 = LocalDate.of(2026, 1, 10).toEpochDay().toInt()
         val dec2025 = LocalDate.of(2025, 12, 20).toEpochDay().toInt()
         val slots = (0 until 200).map { slot("y26-$it", jan2026, it) } +
             (0 until 10).map { slot("y25-$it", dec2025, it) }
 
-        val items = slots.toMediaGridItems(MediaGridGrouping.Years)
-        val headers = items.filterIsInstance<MediaGridItem.YearHeader>()
+        val layout = MediaGridLayout(slots, MediaGridGrouping.Years) { emptyList() }
+        val headers = layout.items.filterIsInstance<MediaGridItem.YearHeader>()
         assertEquals(listOf(2026, 2025), headers.map { it.year })
-        val gridSlots = items.filterIsInstance<MediaGridItem.Slot>()
+        val gridSlots = layout.items.filterIsInstance<MediaGridItem.Slot>()
         assertEquals(MaxSlotsPerYear + 10, gridSlots.size)
 
-        assertEquals(6, DefaultGridZoomLevels[MonthsTapTargetLevelIndex].columns)
-        assertTrue(DefaultGridZoomLevels[MonthsTapTargetLevelIndex].opensViewerOnTap)
-        assertTrue(!DefaultGridZoomLevels[4].opensViewerOnTap)
-        assertTrue(!DefaultGridZoomLevels[5].opensViewerOnTap)
+        // Fast-scroll fraction lookups must resolve valid grid indexes across the whole sampled list.
+        val topIdx = layout.gridIndexAt(0f)
+        val midIdx = layout.gridIndexAt(0.5f)
+        val endIdx = layout.gridIndexAt(1f)
+        assertNotNull(topIdx)
+        assertNotNull(midIdx)
+        assertNotNull(endIdx)
+        assertTrue(topIdx!! < midIdx!!)
+        assertTrue(midIdx < endIdx!!)
+    }
 
-        val zoomState = MediaGridZoomState(initialLevelIndex = 5)
-        var openedInViewer = false
-        val tappedItem = requireNotNull(slots.first().mediaItem)
+    @Test
+    fun `tap on dense overview animates zoom to 6-col months and scrolls to tapped item`() {
+        val nov29 = LocalDate.of(2026, 11, 29).toEpochDay().toInt()
+        val oct15 = LocalDate.of(2026, 10, 15).toEpochDay().toInt()
+        val slots = listOf(
+            slot("a", nov29, 0),
+            slot("b", nov29, 1),
+            slot("c", oct15, 0),
+        )
+        val scrolledTo = mutableListOf<Int>()
+        val clock = TestFrameClock()
         val job = Job()
-        val pausedClock = object : MonotonicFrameClock {
-            override suspend fun <R> withFrameNanos(onFrame: (Long) -> R): R =
-                suspendCancellableCoroutine { }
-        }
-        val scope = CoroutineScope(Dispatchers.Unconfined + job + pausedClock)
+        val scope = CoroutineScope(Dispatchers.Unconfined + job + clock)
+        val zoomState = MediaGridZoomState(
+            scope = scope,
+            scrollToGridIndex = { scrolledTo += it },
+            initialLevelIndex = 5,
+        )
+        zoomState.layout = MediaGridLayout(slots, MediaGridGrouping.Years) { emptyList() }
+
         try {
+            var openedInViewer = false
+            val tappedItem = requireNotNull(slots[2].mediaItem)
             zoomState.onTileTap(
                 item = tappedItem,
-                slotIndex = 12,
                 selectionActive = false,
-                scope = scope,
             ) { openedInViewer = true }
-            assertTrue(!openedInViewer)
-            assertTrue(zoomState.isGestureActive)
-            assertEquals(12, zoomState.anchorSlotIndex)
-            assertEquals(MonthsTapTargetLevelIndex, zoomState.targetLevelIndex)
 
-            // Initial band on downward tap-zoom from Years (5.0) starts directly in MonthsToYears.
-            assertEquals(
-                ZoomOverlayBand.MonthsToYears,
-                resolveOverlayBand(
-                    rawZ = 5.0f,
-                    previousBand = null,
-                    levels = DefaultGridZoomLevels,
-                    preferLowerBandAtBoundary = true,
-                ),
-            )
-            // Initial band on downward tap-zoom from 15-col Months (4.0) starts directly in Months.
-            assertEquals(
-                ZoomOverlayBand.Months,
-                resolveOverlayBand(
-                    rawZ = 4.0f,
-                    previousBand = null,
-                    levels = DefaultGridZoomLevels,
-                    preferLowerBandAtBoundary = true,
-                ),
-            )
+            assertFalse(openedInViewer)
+            assertTrue(zoomState.isGestureActive)
+            assertEquals(2, zoomState.anchorSlotIndex)
+            assertEquals(ZoomOverlayBand.MonthsToYears, zoomState.activeBand)
+
+            // Advance animation past 380ms duration so it finishes and settles at 6-col Months.
+            clock.advanceFrame(0L)
+            clock.advanceFrame(200_000_000L)
+            assertEquals(ZoomOverlayBand.Months, zoomState.activeBand)
+            clock.advanceFrame(500_000_000L)
+
+            // Simulate MediaGridPanel recomposing layout for the newly settled Months grouping.
+            assertEquals(MediaGridGrouping.Months, zoomState.settledLevel.grouping)
+            assertEquals(6, zoomState.settledLevel.columns)
+            zoomState.layout = MediaGridLayout(slots, MediaGridGrouping.Months) { emptyList() }
+
+            // Advance handoff frames: scroll lands on Oct header (index 3) and hides overlay.
+            clock.advanceFrame(516_000_000L)
+            clock.advanceFrame(532_000_000L)
+            assertFalse(zoomState.isGestureActive)
+            // Months items: [MonthHeader(Nov)=0, a=1, b=2, MonthHeader(Oct)=3, c=4]
+            assertEquals(listOf(3), scrolledTo)
 
             // Once settled at 6-col Months, tapping opens the viewer instead of zooming.
-            zoomState.jumpToLevel(MonthsTapTargetLevelIndex)
             zoomState.onTileTap(
                 item = tappedItem,
-                slotIndex = 0,
                 selectionActive = false,
-                scope = scope,
             ) { openedInViewer = true }
             assertTrue(openedInViewer)
+        } finally {
+            job.cancel()
+        }
+    }
+
+    @Test
+    fun `interrupting tap zoom with pinch does not clobber rawZ or settledLevel`() {
+        val nov29 = LocalDate.of(2026, 11, 29).toEpochDay().toInt()
+        val slots = (0 until 6).map { slot("a-$it", nov29, it) }
+        val clock = TestFrameClock()
+        val job = Job()
+        val scope = CoroutineScope(Dispatchers.Unconfined + job + clock)
+        val zoomState = MediaGridZoomState(scope = scope, initialLevelIndex = 5)
+        zoomState.layout = MediaGridLayout(slots, MediaGridGrouping.Years) { emptyList() }
+
+        try {
+            zoomState.onTileTap(
+                item = requireNotNull(slots.first().mediaItem),
+                selectionActive = false,
+            ) {}
+            clock.advanceFrame(0L)
+            clock.advanceFrame(180_000_000L)
+            val midZ = zoomState.rawZ
+            assertTrue("Expected mid-flight rawZ between 3 and 5, was $midZ", midZ in 3.1f..4.9f)
+
+            // User catches the animation with a pinch; cancelled snap must NOT jump rawZ to 3.0.
+            zoomState.onPinchStart()
+            assertEquals(midZ, zoomState.rawZ, 0.001f)
+            assertEquals(5, zoomState.settledLevel.index)
+            assertTrue(zoomState.isGestureActive)
         } finally {
             job.cancel()
         }
@@ -184,15 +229,22 @@ class MediaGridZoomTest {
 
     @Test
     fun `single pinch gesture can sweep across multiple zoom levels`() {
-        val zoomState = MediaGridZoomState(initialLevelIndex = 1)
-        zoomState.onPinchStart()
-        // Pinching out (zoomChange < 1) increases rawZ through multiple levels in one gesture.
-        zoomState.onPinchZoom(0.4f)
-        assertTrue(
-            "Expected rawZ to sweep past level 3, was ${zoomState.rawZ}",
-            zoomState.rawZ > 3.0f,
-        )
-        assertTrue(zoomState.isGestureActive)
+        val job = Job()
+        val scope = CoroutineScope(Dispatchers.Unconfined + job)
+        try {
+            val zoomState = MediaGridZoomState(scope = scope, initialLevelIndex = 1)
+            zoomState.onPinchStart()
+            // Pinching out (zoomChange < 1) increases rawZ through multiple levels in one gesture.
+            zoomState.onPinchZoom(0.4f)
+            assertTrue(
+                "Expected rawZ to sweep past level 3, was ${zoomState.rawZ}",
+                zoomState.rawZ > 3.0f,
+            )
+            assertTrue(zoomState.isGestureActive)
+            assertEquals(ZoomOverlayBand.Months, zoomState.activeBand)
+        } finally {
+            job.cancel()
+        }
     }
 
     @Test
@@ -308,21 +360,44 @@ class MediaGridZoomTest {
                 levels = levels,
             ),
         )
+        // Downward tap-zoom from Years (5.0) or 15-col Months (4.0) picks the lower band immediately.
+        assertEquals(
+            ZoomOverlayBand.MonthsToYears,
+            resolveOverlayBand(
+                rawZ = 5.0f,
+                previousBand = null,
+                levels = levels,
+                preferLowerBandAtBoundary = true,
+            ),
+        )
+        assertEquals(
+            ZoomOverlayBand.Months,
+            resolveOverlayBand(
+                rawZ = 4.0f,
+                previousBand = null,
+                levels = levels,
+                preferLowerBandAtBoundary = true,
+            ),
+        )
     }
 
-    @Test
-    fun `anchorGridIndexForSlot includes leading section header`() {
-        val nov29 = LocalDate.of(2026, 11, 29).toEpochDay().toInt()
-        val oct15 = LocalDate.of(2026, 10, 15).toEpochDay().toInt()
-        val slots = listOf(
-            slot("a", nov29, 0),
-            slot("b", nov29, 1),
-            slot("c", oct15, 0),
-        )
-        val layout = MediaGridLayout(slots, MediaGridGrouping.Months) { emptyList() }
-        // Items: [MonthHeader(Nov), Slot(0), Slot(1), MonthHeader(Oct), Slot(2)]
-        assertEquals(0, anchorGridIndexForSlot(layout, targetSlotIndex = 0))
-        assertEquals(2, anchorGridIndexForSlot(layout, targetSlotIndex = 1))
-        assertEquals(3, anchorGridIndexForSlot(layout, targetSlotIndex = 2))
+    private class TestFrameClock : MonotonicFrameClock {
+        private var pending: ((Long) -> Unit)? = null
+
+        override suspend fun <R> withFrameNanos(onFrame: (Long) -> R): R =
+            suspendCancellableCoroutine { cont: CancellableContinuation<R> ->
+                pending = { frameTimeNanos ->
+                    if (cont.isActive) {
+                        cont.resumeWith(runCatching { onFrame(frameTimeNanos) })
+                    }
+                }
+                cont.invokeOnCancellation { pending = null }
+            }
+
+        fun advanceFrame(frameTimeNanos: Long) {
+            val callback = pending ?: return
+            pending = null
+            callback(frameTimeNanos)
+        }
     }
 }

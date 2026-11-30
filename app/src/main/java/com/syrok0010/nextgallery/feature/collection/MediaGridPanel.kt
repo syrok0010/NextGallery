@@ -10,7 +10,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -32,21 +31,20 @@ internal fun MediaGridPanel(
     tileActivity: (MediaItem) -> MediaTileActivity? = { null },
     gridState: LazyGridState = rememberLazyGridState(),
 ) {
-    val zoomState = rememberMediaGridZoomState()
-    val zoomScope = rememberCoroutineScope()
+    val zoomState = rememberMediaGridZoomState(gridState = gridState)
     val settledLevel = zoomState.settledLevel
     val layout = remember(slots, settledLevel.grouping, gridState) {
         MediaGridLayout(slots, grouping = settledLevel.grouping) { gridState.measuredItems() }
     }
+    zoomState.layout = layout
     var isDraggingScrollIndicator by remember { mutableStateOf(false) }
 
     PreserveMediaScrollAnchor(
         layout = layout,
         gridState = gridState,
         isScrollNavigationActive =
-            isDraggingScrollIndicator || revealMediaId != null || zoomState.isNavigationActive,
+            isDraggingScrollIndicator || revealMediaId != null || zoomState.isGestureActive,
     )
-    BindMediaGridZoomScroll(zoomState = zoomState, layout = layout, gridState = gridState)
 
     LaunchedEffect(layout) {
         snapshotFlow { layout.visibleSlots()?.let { it to isDraggingScrollIndicator } }
@@ -86,7 +84,6 @@ internal fun MediaGridPanel(
                     .gridPinchZoom(
                         zoomState = zoomState,
                         enabled = !isDraggingScrollIndicator,
-                        anchorSlotProvider = { layout.visibleSlots()?.first ?: 0 },
                     ),
             ) {
                 MediaGrid(
@@ -94,14 +91,9 @@ internal fun MediaGridPanel(
                     gridState = gridState,
                     registerTimelineTile = registerTimelineTile,
                     onSelect = { item ->
-                        val slotIndex = slots
-                            .indexOfFirst { it.mediaItem?.mediaId == item.mediaId }
-                            .coerceAtLeast(0)
                         zoomState.onTileTap(
                             item = item,
-                            slotIndex = slotIndex,
                             selectionActive = selection?.active == true,
-                            scope = zoomScope,
                             onOpenViewer = onSelect,
                         )
                     },
