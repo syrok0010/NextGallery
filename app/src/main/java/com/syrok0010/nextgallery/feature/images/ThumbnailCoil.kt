@@ -26,7 +26,7 @@ internal fun createNextGalleryImageLoader(
     return ImageLoader
         .Builder(context)
         .components {
-            add(LocalMediaRequestInterceptor { memoryCache })
+            add(LocalMediaRequestInterceptor(memoryCache))
             add(LocalThumbnailFetcher.Factory())
             add(ThumbnailRequestKeyer)
             add(ThumbnailFetcher.Factory(ensureAvailable, thumbnailFileStore))

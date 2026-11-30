@@ -179,11 +179,13 @@ private fun remoteRequestPlan(
                 item.etag,
                 indexedAtEpochSeconds = item.indexedAtEpochSeconds,
             )
+            val fullKey = req.key.coilMemoryCacheKey()
             MediaImageRequestPlan(
                 primary = ImageRequest
                     .Builder(context)
                     .data(req)
-                    .memoryCacheKey(req.key.coilMemoryCacheKey())
+                    .memoryCacheKey(fullKey)
+                    .placeholderMemoryCacheKey("$fullKey:dense")
                     .size(DEFAULT_THUMBNAIL_SIZE, DEFAULT_THUMBNAIL_SIZE)
                     .scale(Scale.FILL)
                     .build(),
@@ -258,6 +260,9 @@ private fun localRequest(
                     // One crop geometry for the thumbnail shared by grid, filmstrip and uploads.
                     size(DEFAULT_THUMBNAIL_SIZE, DEFAULT_THUMBNAIL_SIZE)
                     scale(Scale.FILL)
+                    placeholderMemoryCacheKey(
+                        "$cacheKey:${MediaImagePurpose.DenseTimelineThumbnail}",
+                    )
                 }
 
                 MediaImagePurpose.DenseTimelineThumbnail -> {

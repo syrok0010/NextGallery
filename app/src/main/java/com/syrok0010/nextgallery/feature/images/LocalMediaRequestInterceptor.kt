@@ -6,9 +6,8 @@ import coil3.request.ImageResult
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 
-internal class LocalMediaRequestInterceptor(
-    private val memoryCacheProvider: () -> MemoryCache? = { null },
-) : Interceptor {
+internal class LocalMediaRequestInterceptor(private val memoryCache: MemoryCache? = null) :
+    Interceptor {
     private val permits = Semaphore(PERMITS)
 
     override suspend fun intercept(chain: Interceptor.Chain): ImageResult {
@@ -34,7 +33,7 @@ internal class LocalMediaRequestInterceptor(
     private fun hasMemoryCacheHit(chain: Interceptor.Chain): Boolean {
         if (!chain.request.memoryCachePolicy.readEnabled) return false
         val key = chain.request.memoryCacheKey ?: return false
-        val cache = memoryCacheProvider() ?: return false
+        val cache = memoryCache ?: return false
         return cache[MemoryCache.Key(key)] != null
     }
 

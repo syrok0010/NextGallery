@@ -52,7 +52,7 @@ class LocalMediaRequestInterceptorTest {
         )
         val loader = ImageLoader.Builder(context)
             .components {
-                add(LocalMediaRequestInterceptor { memoryCache })
+                add(LocalMediaRequestInterceptor(memoryCache))
                 add(Fetcher.Factory<LocalThumbnailRequest> { _, options, _ ->
                     Fetcher {
                         entered.countDown()
