@@ -90,9 +90,7 @@ internal class MediaGridLayout(
     fun measuredHeaderHeightPx(): Float? =
         measured().firstNotNullOfOrNull { measuredItem ->
             val item = gridIndexes[measuredItem.key]?.let(items::get)
-            val isHeader = item is MediaGridItem.DayHeader ||
-                item is MediaGridItem.MonthHeader ||
-                item is MediaGridItem.YearHeader
+            val isHeader = item is MediaGridItem.DayHeader || item is MediaGridItem.MonthHeader
             measuredItem.bounds.height.takeIf { isHeader && it > 0 }?.toFloat()
         }
 
@@ -110,20 +108,7 @@ internal class MediaGridLayout(
     fun dayAt(fraction: Float): Int? = slots.getOrNull(slotAt(fraction))?.dayId
 
     /** Where the lazy grid scrolls to show the slot [fraction] of the way down. */
-    fun gridIndexAt(fraction: Float): Int? {
-        if (slotGridIndexes.isEmpty()) return null
-        val targetSlot = slotAt(fraction)
-        if (slotGridIndexes.size == slots.size) {
-            return slotGridIndexes.getOrNull(targetSlot)
-        }
-        // Sampled groupings (Years) omit slots; find the first surviving slot at or after
-        // targetSlot so the scroll position matches dayAt(fraction).
-        val pos = slotGridIndexes.binarySearch { gridIdx ->
-            (items[gridIdx] as MediaGridItem.Slot).slotIndex.compareTo(targetSlot)
-        }
-        val resolved = if (pos >= 0) pos else (-pos - 1).coerceAtMost(slotGridIndexes.lastIndex)
-        return slotGridIndexes[resolved]
-    }
+    fun gridIndexAt(fraction: Float): Int? = slotGridIndexes.getOrNull(slotAt(fraction))
 
     /** Where the lazy grid scrolls to show [mediaId]; null when the list does not hold it. */
     fun gridIndexOf(mediaId: MediaId): Int? = gridIndexes["media:${mediaId.value}"]

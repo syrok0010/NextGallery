@@ -49,7 +49,6 @@ internal object MediaGridMetrics {
 internal enum class MediaGridGrouping {
     Days,
     Months,
-    Years,
 }
 
 internal enum class MediaGridZoomLevel(
@@ -66,13 +65,6 @@ internal enum class MediaGridZoomLevel(
     Months15(
         columns = 15,
         grouping = MediaGridGrouping.Months,
-        showBadges = false,
-        opensViewerOnTap = false,
-        imagePurpose = MediaImagePurpose.DenseTimelineThumbnail,
-    ),
-    Years20(
-        columns = 20,
-        grouping = MediaGridGrouping.Years,
         showBadges = false,
         opensViewerOnTap = false,
         imagePurpose = MediaImagePurpose.DenseTimelineThumbnail,
@@ -95,8 +87,6 @@ internal enum class ZoomOverlayBand(
     Days(MediaGridZoomLevel.Days2, MediaGridZoomLevel.Days4),
     DaysToMonths(MediaGridZoomLevel.Days4, MediaGridZoomLevel.Months6),
     Months(MediaGridZoomLevel.Months6, MediaGridZoomLevel.Months15),
-    MonthsToYears(MediaGridZoomLevel.Months15, MediaGridZoomLevel.Years20),
-    Years(MediaGridZoomLevel.Years20, MediaGridZoomLevel.Years20),
     ;
 
     val levelRange: IntRange
@@ -156,7 +146,7 @@ internal fun resolveOverlayBand(
         } else {
             range.first.toFloat() - BandBoundaryEpsilon
         }
-        val maxAllowed = if (previousBand == ZoomOverlayBand.Years) {
+        val maxAllowed = if (previousBand == ZoomOverlayBand.Months) {
             Float.POSITIVE_INFINITY
         } else {
             range.last.toFloat() + BandBoundaryEpsilon
@@ -185,13 +175,7 @@ internal fun resolveOverlayBand(
         lo.grouping == MediaGridGrouping.Days && hi.grouping == MediaGridGrouping.Months ->
             ZoomOverlayBand.DaysToMonths
 
-        lo.grouping == MediaGridGrouping.Months && hi.grouping == MediaGridGrouping.Months ->
-            ZoomOverlayBand.Months
-
-        lo.grouping == MediaGridGrouping.Months && hi.grouping == MediaGridGrouping.Years ->
-            ZoomOverlayBand.MonthsToYears
-
-        else -> ZoomOverlayBand.Years
+        else -> ZoomOverlayBand.Months
     }
 }
 
@@ -316,9 +300,9 @@ internal class MediaGridZoomState(
         get() = latchedBand ?: resolveOverlayBand(rawZ, previousBand = null)
 
     /**
-     * Routes tile taps based on the active zoom level: dense overview levels (15-col Months and
-     * Years) smoothly animate zoom-in to 6-col Months at the tapped item (using the same overlay
-     * animation as pinch-in) instead of opening the viewer.
+     * Routes tile taps based on the active zoom level: dense overview (15-col Months) smoothly
+     * animates zoom-in to 6-col Months at the tapped item (using the same overlay animation as
+     * pinch-in) instead of opening the viewer.
      */
     fun onTileTap(item: MediaItem, selectionActive: Boolean, onOpenViewer: (MediaItem) -> Unit) {
         if (settledLevel.opensViewerOnTap || selectionActive) {
@@ -501,7 +485,6 @@ private fun includeLeadingHeader(layout: MediaGridLayout, itemIndex: Int): Int {
     return when (layout.items[itemIndex - 1]) {
         is MediaGridItem.DayHeader,
         is MediaGridItem.MonthHeader,
-        is MediaGridItem.YearHeader,
         -> itemIndex - 1
 
         is MediaGridItem.Slot -> itemIndex
@@ -558,8 +541,6 @@ internal fun Modifier.gridPinchZoom(zoomState: MediaGridZoomState, enabled: Bool
 
 internal fun dayIdToYearMonth(dayId: Int): YearMonth =
     YearMonth.from(LocalDate.ofEpochDay(dayId.toLong()))
-
-internal fun dayIdToYear(dayId: Int): Int = LocalDate.ofEpochDay(dayId.toLong()).year
 
 private const val PinchSensitivity = 2.2f
 private const val PinchSlop = 0.03f

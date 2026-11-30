@@ -1,7 +1,6 @@
 package com.syrok0010.nextgallery.feature.collection
 
 import java.time.YearMonth
-import kotlin.math.roundToInt
 
 internal sealed interface MediaGridItem {
     val key: String
@@ -14,27 +13,10 @@ internal sealed interface MediaGridItem {
         override val key: String = "month-header:$month"
     }
 
-    data class YearHeader(val year: Int) : MediaGridItem {
-        override val key: String = "year-header:$year"
-    }
-
     data class Slot(val slotIndex: Int, val slot: MediaSlot) : MediaGridItem {
         override val key: String = slot.mediaItem
             ?.let { "media:${it.mediaId.value}" }
             ?: "slot:${slot.key.dayId}:${slot.key.indexInDay}"
-    }
-}
-
-internal fun <T> sampleEvenly(items: List<T>, maxCount: Int): List<T> {
-    if (items.size <= maxCount || maxCount <= 0) return items
-    if (maxCount == 1) return listOf(items.first())
-    val lastIndex = items.lastIndex
-    return List(maxCount) { i ->
-        val index = ((i.toDouble() * lastIndex) / (maxCount - 1)).roundToInt().coerceIn(
-            0,
-            lastIndex,
-        )
-        items[index]
     }
 }
 
@@ -63,16 +45,5 @@ internal fun List<MediaSlot>.toMediaGridItems(
                     }
                 }
         }
-
-        MediaGridGrouping.Years -> buildList {
-            indexed.groupBy { dayIdToYear(it.value.dayId) }.forEach { (year, yearSlots) ->
-                add(MediaGridItem.YearHeader(year))
-                sampleEvenly(yearSlots, MaxSlotsPerYear).forEach { (slotIndex, slot) ->
-                    add(MediaGridItem.Slot(slotIndex = slotIndex, slot = slot))
-                }
-            }
-        }
     }
 }
-
-internal const val MaxSlotsPerYear = 120

@@ -76,11 +76,6 @@ internal fun MediaMonthHeader(month: YearMonth, modifier: Modifier = Modifier) {
 }
 
 @Composable
-internal fun MediaYearHeader(year: Int, modifier: Modifier = Modifier) {
-    MediaSectionHeader(title = year.toString(), modifier = modifier)
-}
-
-@Composable
 private fun MediaSectionHeader(title: String, modifier: Modifier = Modifier) {
     Text(
         text = title,
