@@ -41,6 +41,8 @@ internal fun MediaGridPanel(
     }
     var isDraggingScrollIndicator by remember { mutableStateOf(false) }
     var zoomAnchorSlotIndex by remember { mutableIntStateOf(0) }
+    var pendingZoomTargetMediaId by remember { mutableStateOf<MediaId?>(null) }
+
     val zoomWindowSlots = remember(slots, zoomAnchorSlotIndex, zoomState.isGestureActive) {
         if (zoomState.isGestureActive) {
             sliceZoomWindow(slots, zoomAnchorSlotIndex)
@@ -48,11 +50,20 @@ internal fun MediaGridPanel(
             emptyList()
         }
     }
+    val zoomYearSections = remember(slots, zoomAnchorSlotIndex, zoomState.isGestureActive) {
+        if (zoomState.isGestureActive) {
+            sliceVisibleYearSections(slots, zoomAnchorSlotIndex)
+        } else {
+            emptyList()
+        }
+    }
     PreserveMediaScrollAnchor(
         layout = layout,
         gridState = gridState,
-        isScrollNavigationActive =
-            isDraggingScrollIndicator || revealMediaId != null || zoomState.isGestureActive,
+        isScrollNavigationActive = isDraggingScrollIndicator ||
+            revealMediaId != null ||
+            pendingZoomTargetMediaId != null ||
+            zoomState.isGestureActive,
     )
 
     LaunchedEffect(layout) {
@@ -81,6 +92,13 @@ internal fun MediaGridPanel(
         onMediaRevealed()
     }
 
+    LaunchedEffect(pendingZoomTargetMediaId, layout) {
+        val mediaId = pendingZoomTargetMediaId ?: return@LaunchedEffect
+        val gridIndex = layout.gridIndexOf(mediaId) ?: return@LaunchedEffect
+        gridState.scrollToItem(gridIndex)
+        pendingZoomTargetMediaId = null
+    }
+
     Column(modifier = Modifier.fillMaxSize()) {
         if (slots.isEmpty()) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -103,7 +121,14 @@ internal fun MediaGridPanel(
                     layout = layout,
                     gridState = gridState,
                     registerTimelineTile = registerTimelineTile,
-                    onSelect = onSelect,
+                    onSelect = { item ->
+                        if (!settledLevel.opensViewerOnTap && selection?.active != true) {
+                            pendingZoomTargetMediaId = item.mediaId
+                            zoomState.jumpToLevel(MonthsTapTargetLevelIndex)
+                        } else {
+                            onSelect(item)
+                        }
+                    },
                     selection = selection,
                     tileActivity = tileActivity,
                     columns = settledLevel.columns,
@@ -113,6 +138,7 @@ internal fun MediaGridPanel(
                 if (zoomState.isGestureActive && zoomWindowSlots.isNotEmpty()) {
                     MediaGridZoomOverlay(
                         windowSlots = zoomWindowSlots,
+                        yearSections = zoomYearSections,
                         zoomState = zoomState,
                     )
                 }

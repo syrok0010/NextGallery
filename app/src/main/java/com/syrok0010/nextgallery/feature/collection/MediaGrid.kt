@@ -49,6 +49,7 @@ internal fun MediaGrid(
                 when (item) {
                     is MediaGridItem.DayHeader,
                     is MediaGridItem.MonthHeader,
+                    is MediaGridItem.YearHeader,
                     -> GridItemSpan(maxLineSpan)
 
                     is MediaGridItem.Slot -> GridItemSpan(1)
@@ -59,6 +60,8 @@ internal fun MediaGrid(
                 is MediaGridItem.DayHeader -> MediaDayHeader(item.dayId)
 
                 is MediaGridItem.MonthHeader -> MediaMonthHeader(item.monthId)
+
+                is MediaGridItem.YearHeader -> MediaYearHeader(item.year)
 
                 is MediaGridItem.Slot -> MediaSlotTile(
                     slot = item.slot,

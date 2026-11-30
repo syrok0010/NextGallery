@@ -52,25 +52,66 @@ class MediaGridZoomTest {
     }
 
     @Test
-    fun `days to months transition opens empty gap before revealing date text`() {
+    fun `days to months transition zips day gaps shut before opening month header`() {
         val viewportWidth = 1080f
 
-        // Approaching Days from Months (t = 0.5): gap is half open, day text still hidden.
+        // Mid-transition (t = 0.5): day text is already gone, day gap still shrinking, month header closed.
         val mid = computeGridZoomFrame(rawZ = 2.5f, viewportWidth, 4f, 2f)
-        assertEquals(0.5f, mid.dayHeaderFraction, 0.001f)
+        assertTrue(mid.dayHeaderFraction in 0.35f..0.45f)
         assertEquals(0f, mid.dayTextAlpha, 0.001f)
-        assertEquals(0.5f, mid.monthHeaderFraction, 0.001f)
+        assertEquals(0f, mid.monthHeaderFraction, 0.001f)
         assertEquals(0f, mid.monthTextAlpha, 0.001f)
 
-        // Near Days (t = 0.16): gap is 84% open, day text is halfway faded in.
-        val nearDays = computeGridZoomFrame(rawZ = 2.16f, viewportWidth, 4f, 2f)
+        // Near Days (t = 0.125): day gap is mostly open, day text is halfway revealed.
+        val nearDays = computeGridZoomFrame(rawZ = 2.125f, viewportWidth, 4f, 2f)
         assertTrue(nearDays.dayHeaderFraction > 0.8f)
         assertEquals(0.5f, nearDays.dayTextAlpha, 0.02f)
 
-        // Near Months (t = 0.84): month header gap is 84% open, month text is halfway faded in.
-        val nearMonths = computeGridZoomFrame(rawZ = 2.84f, viewportWidth, 4f, 2f)
-        assertTrue(nearMonths.monthHeaderFraction > 0.8f)
-        assertEquals(0.5f, nearMonths.monthTextAlpha, 0.02f)
+        // Near Months (t = 0.91): day gaps are fully zipped shut, month header open and text fading in.
+        val nearMonths = computeGridZoomFrame(rawZ = 2.91f, viewportWidth, 4f, 2f)
+        assertEquals(0f, nearMonths.dayHeaderFraction, 0.001f)
+        assertTrue(nearMonths.monthHeaderFraction > 0.65f)
+        assertEquals(0.5f, nearMonths.monthTextAlpha, 0.05f)
+    }
+
+    @Test
+    fun `buildDaysToMonthsStrips partitions month slots with zero duplicates or gaps`() {
+        val nov29 = LocalDate.of(2026, 11, 29).toEpochDay().toInt()
+        val nov28 = LocalDate.of(2026, 11, 28).toEpochDay().toInt()
+        val nov27 = LocalDate.of(2026, 11, 27).toEpochDay().toInt()
+        val slots = (0 until 1).map { slot("d1-$it", nov29, it) } +
+            (0 until 5).map { slot("d2-$it", nov28, it) } +
+            (0 until 13).map { slot("d3-$it", nov27, it) }
+        val month = groupSlotsByMonth(groupSlotsByDay(slots)).single()
+
+        val strips = buildDaysToMonthsStrips(month, loColumns = 4, hiColumns = 6)
+        assertEquals(3, strips.size)
+        val flattened = strips.flatMap { it.monthStripSlots }
+        assertEquals(slots.map { it.mediaItem?.mediaId }, flattened.map { it.mediaItem?.mediaId })
+    }
+
+    @Test
+    fun `years grouping samples large years evenly and tap zoom targets 6-col months`() {
+        val jan2026 = LocalDate.of(2026, 1, 10).toEpochDay().toInt()
+        val dec2025 = LocalDate.of(2025, 12, 20).toEpochDay().toInt()
+        val slots = (0 until 200).map { slot("y26-$it", jan2026, it) } +
+            (0 until 10).map { slot("y25-$it", dec2025, it) }
+
+        val items = slots.toMediaGridItems(MediaGridGrouping.Years)
+        val headers = items.filterIsInstance<MediaGridItem.YearHeader>()
+        assertEquals(listOf(2026, 2025), headers.map { it.year })
+        val gridSlots = items.filterIsInstance<MediaGridItem.Slot>()
+        assertEquals(MaxSlotsPerYear + 10, gridSlots.size)
+
+        assertEquals(6, DefaultGridZoomLevels[MonthsTapTargetLevelIndex].columns)
+        assertTrue(DefaultGridZoomLevels[MonthsTapTargetLevelIndex].opensViewerOnTap)
+        assertTrue(!DefaultGridZoomLevels[4].opensViewerOnTap)
+        assertTrue(!DefaultGridZoomLevels[5].opensViewerOnTap)
+
+        val zoomState = MediaGridZoomState(initialLevelIndex = 5)
+        zoomState.jumpToLevel(MonthsTapTargetLevelIndex)
+        assertEquals(MonthsTapTargetLevelIndex, zoomState.settledLevelIndex)
+        assertEquals(MonthsTapTargetLevelIndex.toFloat(), zoomState.rawZ, 0.001f)
     }
 
     @Test

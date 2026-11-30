@@ -12,7 +12,6 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -32,6 +31,7 @@ import kotlinx.coroutines.launch
 internal enum class MediaGridGrouping {
     Days,
     Months,
+    Years,
 }
 
 internal data class MediaGridZoomLevel(
@@ -39,6 +39,7 @@ internal data class MediaGridZoomLevel(
     val columns: Int,
     val grouping: MediaGridGrouping,
     val showBadges: Boolean,
+    val opensViewerOnTap: Boolean = true,
 )
 
 internal val DefaultGridZoomLevels: List<MediaGridZoomLevel> = listOf(
@@ -47,34 +48,47 @@ internal val DefaultGridZoomLevels: List<MediaGridZoomLevel> = listOf(
         columns = 2,
         grouping = MediaGridGrouping.Days,
         showBadges = true,
+        opensViewerOnTap = true,
     ),
     MediaGridZoomLevel(
         index = 1,
         columns = 3,
         grouping = MediaGridGrouping.Days,
         showBadges = true,
+        opensViewerOnTap = true,
     ),
     MediaGridZoomLevel(
         index = 2,
         columns = 4,
         grouping = MediaGridGrouping.Days,
         showBadges = true,
+        opensViewerOnTap = true,
     ),
     MediaGridZoomLevel(
         index = 3,
         columns = 6,
         grouping = MediaGridGrouping.Months,
         showBadges = false,
+        opensViewerOnTap = true,
     ),
     MediaGridZoomLevel(
         index = 4,
-        columns = 10,
+        columns = 15,
         grouping = MediaGridGrouping.Months,
         showBadges = false,
+        opensViewerOnTap = false,
+    ),
+    MediaGridZoomLevel(
+        index = 5,
+        columns = 20,
+        grouping = MediaGridGrouping.Years,
+        showBadges = false,
+        opensViewerOnTap = false,
     ),
 )
 
 internal const val DefaultGridZoomLevelIndex = 1
+internal const val MonthsTapTargetLevelIndex = 3
 
 internal data class MediaGridZoomFrame(
     val rawZ: Float,
@@ -90,7 +104,7 @@ internal data class MediaGridZoomFrame(
     val dayTextAlpha: Float,
     val monthHeaderFraction: Float,
     val monthTextAlpha: Float,
-    val monthMergeFraction: Float,
+    val yearTextAlpha: Float,
 )
 
 internal fun tileWidthForColumns(
@@ -143,9 +157,18 @@ internal fun computeGridZoomFrame(
         tileSize *= 1f - min(0.10f, (rawZ - maxZ) * 0.35f)
     }
 
+    // Days <-> Months two-phase reveal:
+    // - Day labels fade out early (0..0.25) while empty day gaps zip shut over (0..0.85).
+    // - Month header slot opens late (0.72..1.0) and month label fades in once open (0.82..1.0).
+    // - Months <-> Years: year labels fade in late (0.72..1.0) inside pre-allocated gaps.
     val dayTextAlpha = ((DayTextRevealCutoff - t) / DayTextRevealCutoff).coerceIn(0f, 1f)
-    val monthTextAlpha = ((t - MonthTextRevealStart) / (1f - MonthTextRevealStart)).coerceIn(0f, 1f)
-    val monthMergeFraction = ((t - MonthMergeStart) / (1f - MonthMergeStart)).coerceIn(0f, 1f)
+    val dayHeaderFraction = ((DayGapCollapseEnd - t) / DayGapCollapseEnd).coerceIn(0f, 1f)
+    val monthHeaderFraction =
+        ((t - MonthHeaderOpenStart) / (1f - MonthHeaderOpenStart)).coerceIn(0f, 1f)
+    val monthTextAlpha =
+        ((t - MonthTextRevealStart) / (1f - MonthTextRevealStart)).coerceIn(0f, 1f)
+    val yearTextAlpha =
+        ((t - YearTextRevealStart) / (1f - YearTextRevealStart)).coerceIn(0f, 1f)
 
     return MediaGridZoomFrame(
         rawZ = rawZ,
@@ -157,11 +180,11 @@ internal fun computeGridZoomFrame(
         alphaLo = 1f - t,
         alphaHi = t,
         nearestLevel = levels[clampedZ.roundToInt().coerceIn(0, levels.lastIndex)],
-        dayHeaderFraction = 1f - t,
+        dayHeaderFraction = dayHeaderFraction,
         dayTextAlpha = dayTextAlpha,
-        monthHeaderFraction = t,
+        monthHeaderFraction = monthHeaderFraction,
         monthTextAlpha = monthTextAlpha,
-        monthMergeFraction = monthMergeFraction,
+        yearTextAlpha = yearTextAlpha,
     )
 }
 
@@ -187,6 +210,16 @@ internal class MediaGridZoomState(
         get() = levels[settledLevelIndex]
 
     private var snapJob: Job? = null
+
+    fun jumpToLevel(levelIndex: Int) {
+        snapJob?.cancel()
+        snapJob = null
+        isPinching = false
+        isSnapping = false
+        val clamped = levelIndex.coerceIn(0, levels.lastIndex)
+        rawZ = clamped.toFloat()
+        settledLevelIndex = clamped
+    }
 
     fun onPinchStart(onStart: () -> Unit = {}) {
         snapJob?.cancel()
@@ -307,6 +340,8 @@ internal fun dayIdToMonthId(dayId: Int): Int {
     return date.year * 12 + (date.monthValue - 1)
 }
 
+internal fun dayIdToYear(dayId: Int): Int = LocalDate.ofEpochDay(dayId.toLong()).year
+
 internal fun monthIdToLocalDate(monthId: Int): LocalDate {
     val year = Math.floorDiv(monthId, 12)
     val month = Math.floorMod(monthId, 12) + 1
@@ -318,6 +353,8 @@ private const val PinchSensitivity = 2.2f
 private const val PinchSlop = 0.03f
 private const val OverscrollLimit = 0.25f
 private const val SnapDurationMs = 220
-private const val DayTextRevealCutoff = 0.32f
-private const val MonthTextRevealStart = 0.68f
-private const val MonthMergeStart = 0.72f
+private const val DayTextRevealCutoff = 0.25f
+private const val DayGapCollapseEnd = 0.85f
+private const val MonthHeaderOpenStart = 0.72f
+private const val MonthTextRevealStart = 0.82f
+private const val YearTextRevealStart = 0.72f

@@ -95,6 +95,19 @@ internal fun MediaMonthHeader(monthId: Int, modifier: Modifier = Modifier) {
 }
 
 @Composable
+internal fun MediaYearHeader(year: Int, modifier: Modifier = Modifier) {
+    Text(
+        text = year.toString(),
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(top = 14.dp, bottom = 6.dp),
+        style = MaterialTheme.typography.titleMedium,
+        fontWeight = FontWeight.SemiBold,
+        color = MaterialTheme.colorScheme.onSurface,
+    )
+}
+
+@Composable
 internal fun MediaSlotTile(
     slot: MediaSlot,
     registerTimelineTile: (mediaId: MediaId, boundsProvider: () -> Rect?) -> () -> Unit,
