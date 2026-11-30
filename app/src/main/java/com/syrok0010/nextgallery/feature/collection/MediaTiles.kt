@@ -54,6 +54,7 @@ import com.syrok0010.nextgallery.feature.images.MediaAssetImage
 import com.syrok0010.nextgallery.feature.images.MediaImagePurpose
 import com.syrok0010.nextgallery.feature.images.MediaImageRequestFactory
 import java.time.LocalDate
+import java.time.YearMonth
 import org.koin.compose.koinInject
 
 @Composable
@@ -62,42 +63,27 @@ internal fun MediaDayHeader(dayId: Int, modifier: Modifier = Modifier) {
     val title = remember(dayId, formatter) {
         LocalDate.ofEpochDay(dayId.toLong()).format(formatter)
     }
-
-    Text(
-        text = title,
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(top = 14.dp, bottom = 6.dp),
-        style = MaterialTheme.typography.titleMedium,
-        fontWeight = FontWeight.SemiBold,
-        color = MaterialTheme.colorScheme.onSurface,
-    )
+    MediaSectionHeader(title = title, modifier = modifier)
 }
 
 @Composable
-internal fun MediaMonthHeader(monthId: Int, modifier: Modifier = Modifier) {
+internal fun MediaMonthHeader(month: YearMonth, modifier: Modifier = Modifier) {
     val formatter = rememberDateFormatter(R.string.timeline_month_header_pattern)
-    val title = remember(monthId, formatter) {
-        monthIdToLocalDate(monthId)
-            .format(formatter)
-            .replaceFirstChar { it.titlecase() }
+    val title = remember(month, formatter) {
+        month.format(formatter).replaceFirstChar { it.titlecase() }
     }
-
-    Text(
-        text = title,
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(top = 14.dp, bottom = 6.dp),
-        style = MaterialTheme.typography.titleMedium,
-        fontWeight = FontWeight.SemiBold,
-        color = MaterialTheme.colorScheme.onSurface,
-    )
+    MediaSectionHeader(title = title, modifier = modifier)
 }
 
 @Composable
 internal fun MediaYearHeader(year: Int, modifier: Modifier = Modifier) {
+    MediaSectionHeader(title = year.toString(), modifier = modifier)
+}
+
+@Composable
+private fun MediaSectionHeader(title: String, modifier: Modifier = Modifier) {
     Text(
-        text = year.toString(),
+        text = title,
         modifier = modifier
             .fillMaxWidth()
             .padding(top = 14.dp, bottom = 6.dp),

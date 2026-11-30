@@ -47,8 +47,8 @@ internal class MediaGridLayout(
     val items: List<MediaGridItem> = slots.toMediaGridItems(grouping)
     private val gridIndexes: Map<String, Int> =
         items.withIndex().associate { (index, item) -> item.key to index }
-    private val slotGridIndexes: IntArray =
-        items.indices.filter { items[it] is MediaGridItem.Slot }.toIntArray()
+    private val slotGridIndexes: List<Int> =
+        items.indices.filter { items[it] is MediaGridItem.Slot }
 
     /** Slots from the first visible to the last; null while nothing measured is in the list. */
     fun visibleSlots(): IntRange? {
@@ -79,25 +79,15 @@ internal class MediaGridLayout(
         }
         // Sampled groupings (Years) omit slots; find the first surviving slot at or after
         // targetSlot so the scroll position matches dayAt(fraction).
-        var lo = 0
-        var hi = slotGridIndexes.lastIndex
-        while (lo < hi) {
-            val mid = (lo + hi) ushr 1
-            val slotIndex = (items[slotGridIndexes[mid]] as MediaGridItem.Slot).slotIndex
-            if (slotIndex < targetSlot) {
-                lo = mid + 1
-            } else {
-                hi = mid
-            }
+        val pos = slotGridIndexes.binarySearch { gridIdx ->
+            (items[gridIdx] as MediaGridItem.Slot).slotIndex.compareTo(targetSlot)
         }
-        return slotGridIndexes[lo]
+        val resolved = if (pos >= 0) pos else (-pos - 1).coerceAtMost(slotGridIndexes.lastIndex)
+        return slotGridIndexes[resolved]
     }
 
     /** Where the lazy grid scrolls to show [mediaId]; null when the list does not hold it. */
-    fun gridIndexOf(mediaId: MediaId): Int? =
-        items
-            .indexOfFirst { (it as? MediaGridItem.Slot)?.slot?.mediaItem?.mediaId == mediaId }
-            .takeIf { it >= 0 }
+    fun gridIndexOf(mediaId: MediaId): Int? = gridIndexes["media:${mediaId.value}"]
 
     /** Index of [mediaId] in the full timeline slots; null when this layout does not hold it. */
     fun slotIndexOf(mediaId: MediaId): Int? =

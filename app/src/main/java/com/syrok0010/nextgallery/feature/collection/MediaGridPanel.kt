@@ -31,12 +31,9 @@ internal fun MediaGridPanel(
     tileActivity: (MediaItem) -> MediaTileActivity? = { null },
     gridState: LazyGridState = rememberLazyGridState(),
 ) {
-    val zoomState = rememberMediaGridZoomState(gridState = gridState)
+    val zoomState = rememberMediaGridZoomState(slots = slots, gridState = gridState)
+    val layout = zoomState.layout
     val settledLevel = zoomState.settledLevel
-    val layout = remember(slots, settledLevel.grouping, gridState) {
-        MediaGridLayout(slots, grouping = settledLevel.grouping) { gridState.measuredItems() }
-    }
-    zoomState.layout = layout
     var isDraggingScrollIndicator by remember { mutableStateOf(false) }
 
     PreserveMediaScrollAnchor(
@@ -102,7 +99,7 @@ internal fun MediaGridPanel(
                     zoomLevel = settledLevel,
                 )
 
-                MediaGridZoomOverlay(slots = slots, zoomState = zoomState)
+                MediaGridZoomOverlay(zoomState = zoomState)
 
                 MediaScrollIndicatorHost(
                     layout = layout,

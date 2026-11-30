@@ -12,7 +12,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.unit.dp
 import com.syrok0010.nextgallery.core.media.MediaId
 import com.syrok0010.nextgallery.core.media.MediaItem
 import com.syrok0010.nextgallery.feature.images.MediaImageRequestFactory
@@ -37,9 +36,13 @@ internal fun MediaGrid(
             .fillMaxSize()
             .then(if (drag != null) Modifier.dragSelection(drag) else Modifier)
             .testTag("media_grid"),
-        contentPadding = PaddingValues(start = 2.dp, end = 2.dp, bottom = 100.dp),
-        verticalArrangement = Arrangement.spacedBy(1.dp),
-        horizontalArrangement = Arrangement.spacedBy(1.dp),
+        contentPadding = PaddingValues(
+            start = MediaGridMetrics.HorizontalPadding,
+            end = MediaGridMetrics.HorizontalPadding,
+            bottom = MediaGridMetrics.BottomPadding,
+        ),
+        verticalArrangement = Arrangement.spacedBy(MediaGridMetrics.TileGap),
+        horizontalArrangement = Arrangement.spacedBy(MediaGridMetrics.TileGap),
     ) {
         itemsIndexed(
             items = layout.items,
@@ -58,7 +61,7 @@ internal fun MediaGrid(
             when (item) {
                 is MediaGridItem.DayHeader -> MediaDayHeader(item.dayId)
 
-                is MediaGridItem.MonthHeader -> MediaMonthHeader(item.monthId)
+                is MediaGridItem.MonthHeader -> MediaMonthHeader(item.month)
 
                 is MediaGridItem.YearHeader -> MediaYearHeader(item.year)
 
