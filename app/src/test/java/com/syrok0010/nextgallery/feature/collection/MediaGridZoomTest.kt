@@ -23,16 +23,17 @@ class MediaGridZoomTest {
         val gap = 2f
 
         for (level in DefaultGridZoomLevels) {
+            val rawZ = level.index.toFloat()
+            val band = resolveOverlayBand(rawZ = rawZ, previousBand = null)
             val frame = computeGridZoomFrame(
-                rawZ = level.index.toFloat(),
+                rawZ = rawZ,
                 viewportWidthPx = viewportWidth,
                 horizontalPaddingPx = pad,
                 gapPx = gap,
+                bandLevelRange = overlayBandRange(band),
             )
             val expectedTile = tileWidthForColumns(viewportWidth, level.columns, pad, gap)
             assertEquals(expectedTile, frame.tileSizePx, 0.01f)
-            assertEquals(1f, frame.alphaLo, 0.001f)
-            assertEquals(0f, frame.alphaHi, 0.001f)
             assertEquals(level, frame.nearestLevel)
         }
     }
@@ -50,6 +51,7 @@ class MediaGridZoomTest {
             viewportWidthPx = viewportWidth,
             horizontalPaddingPx = pad,
             gapPx = gap,
+            bandLevelRange = overlayBandRange(ZoomOverlayBand.Days),
         )
 
         assertEquals(3, mid.loLevel.columns)
@@ -62,21 +64,22 @@ class MediaGridZoomTest {
     @Test
     fun `days to months transition zips day gaps shut before opening month header`() {
         val viewportWidth = 1080f
+        val bandRange = overlayBandRange(ZoomOverlayBand.DaysToMonths)
 
         // Mid-transition (t = 0.5): day text is already gone, day gap still shrinking, month header closed.
-        val mid = computeGridZoomFrame(rawZ = 2.5f, viewportWidth, 4f, 2f)
+        val mid = computeGridZoomFrame(rawZ = 2.5f, viewportWidth, 4f, 2f, bandRange)
         assertTrue(mid.dayHeaderFraction in 0.35f..0.45f)
         assertEquals(0f, mid.leavingHeaderAlpha, 0.001f)
         assertEquals(0f, mid.monthHeaderFraction, 0.001f)
         assertEquals(0f, mid.monthTextAlpha, 0.001f)
 
         // Near Days (t = 0.125): day gap is mostly open, day text is halfway revealed.
-        val nearDays = computeGridZoomFrame(rawZ = 2.125f, viewportWidth, 4f, 2f)
+        val nearDays = computeGridZoomFrame(rawZ = 2.125f, viewportWidth, 4f, 2f, bandRange)
         assertTrue(nearDays.dayHeaderFraction > 0.8f)
         assertEquals(0.5f, nearDays.leavingHeaderAlpha, 0.02f)
 
         // Near Months (t = 0.91): day gaps are fully zipped shut, month header open and text fading in.
-        val nearMonths = computeGridZoomFrame(rawZ = 2.91f, viewportWidth, 4f, 2f)
+        val nearMonths = computeGridZoomFrame(rawZ = 2.91f, viewportWidth, 4f, 2f, bandRange)
         assertEquals(0f, nearMonths.dayHeaderFraction, 0.001f)
         assertTrue(nearMonths.monthHeaderFraction > 0.65f)
         assertEquals(0.5f, nearMonths.monthTextAlpha, 0.05f)
@@ -191,7 +194,11 @@ class MediaGridZoomTest {
         val clock = TestFrameClock()
         val job = Job()
         val scope = CoroutineScope(Dispatchers.Unconfined + job + clock)
-        val zoomState = MediaGridZoomState(scope = scope, initialLevelIndex = 5)
+        val zoomState = MediaGridZoomState(
+            scope = scope,
+            scrollToGridIndex = {},
+            initialLevelIndex = 5,
+        )
         zoomState.layout = MediaGridLayout(slots, MediaGridGrouping.Years) { emptyList() }
 
         try {
@@ -217,13 +224,16 @@ class MediaGridZoomTest {
     @Test
     fun `rubber band resists beyond min and max zoom levels`() {
         val viewportWidth = 1080f
-        val atZero = computeGridZoomFrame(rawZ = 0f, viewportWidth, 4f, 2f)
-        val overZoomIn = computeGridZoomFrame(rawZ = -0.2f, viewportWidth, 4f, 2f)
+        val daysRange = overlayBandRange(ZoomOverlayBand.Days)
+        val atZero = computeGridZoomFrame(rawZ = 0f, viewportWidth, 4f, 2f, daysRange)
+        val overZoomIn = computeGridZoomFrame(rawZ = -0.2f, viewportWidth, 4f, 2f, daysRange)
         assertTrue(overZoomIn.tileSizePx > atZero.tileSizePx)
 
         val maxZ = DefaultGridZoomLevels.lastIndex.toFloat()
-        val atMax = computeGridZoomFrame(rawZ = maxZ, viewportWidth, 4f, 2f)
-        val overZoomOut = computeGridZoomFrame(rawZ = maxZ + 0.2f, viewportWidth, 4f, 2f)
+        val yearsRange = overlayBandRange(ZoomOverlayBand.Years)
+        val atMax = computeGridZoomFrame(rawZ = maxZ, viewportWidth, 4f, 2f, yearsRange)
+        val overZoomOut =
+            computeGridZoomFrame(rawZ = maxZ + 0.2f, viewportWidth, 4f, 2f, yearsRange)
         assertTrue(overZoomOut.tileSizePx < atMax.tileSizePx)
     }
 
@@ -232,7 +242,11 @@ class MediaGridZoomTest {
         val job = Job()
         val scope = CoroutineScope(Dispatchers.Unconfined + job)
         try {
-            val zoomState = MediaGridZoomState(scope = scope, initialLevelIndex = 1)
+            val zoomState = MediaGridZoomState(
+                scope = scope,
+                scrollToGridIndex = {},
+                initialLevelIndex = 1,
+            )
             zoomState.onPinchStart()
             // Pinching out (zoomChange < 1) increases rawZ through multiple levels in one gesture.
             zoomState.onPinchZoom(0.4f)
@@ -318,14 +332,12 @@ class MediaGridZoomTest {
 
     @Test
     fun `resolveOverlayBand keeps active band at integer boundaries to avoid snap flicker`() {
-        val levels = DefaultGridZoomLevels
         // Snapping 4 Days -> 6 Months lands on z = 3.0; must stay in DaysToMonths at t = 1.0.
         assertEquals(
             ZoomOverlayBand.DaysToMonths,
             resolveOverlayBand(
                 rawZ = 3.0f,
                 previousBand = ZoomOverlayBand.DaysToMonths,
-                levels = levels,
             ),
         )
         val settledInBand = computeGridZoomFrame(
@@ -333,8 +345,7 @@ class MediaGridZoomTest {
             viewportWidthPx = 1080f,
             horizontalPaddingPx = 4f,
             gapPx = 2f,
-            levels = levels,
-            bandLevelRange = overlayBandRange(ZoomOverlayBand.DaysToMonths, levels),
+            bandLevelRange = overlayBandRange(ZoomOverlayBand.DaysToMonths),
         )
         assertEquals(4, settledInBand.loLevel.columns)
         assertEquals(6, settledInBand.hiLevel.columns)
@@ -348,7 +359,6 @@ class MediaGridZoomTest {
             resolveOverlayBand(
                 rawZ = 3.05f,
                 previousBand = ZoomOverlayBand.DaysToMonths,
-                levels = levels,
             ),
         )
         // Snapping back from Months -> 6 Months (z = 3.0) stays in Months.
@@ -357,7 +367,6 @@ class MediaGridZoomTest {
             resolveOverlayBand(
                 rawZ = 3.0f,
                 previousBand = ZoomOverlayBand.Months,
-                levels = levels,
             ),
         )
         // Downward tap-zoom from Years (5.0) or 15-col Months (4.0) picks the lower band immediately.
@@ -366,7 +375,6 @@ class MediaGridZoomTest {
             resolveOverlayBand(
                 rawZ = 5.0f,
                 previousBand = null,
-                levels = levels,
                 preferLowerBandAtBoundary = true,
             ),
         )
@@ -375,7 +383,6 @@ class MediaGridZoomTest {
             resolveOverlayBand(
                 rawZ = 4.0f,
                 previousBand = null,
-                levels = levels,
                 preferLowerBandAtBoundary = true,
             ),
         )

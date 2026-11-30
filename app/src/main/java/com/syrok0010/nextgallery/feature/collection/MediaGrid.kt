@@ -26,7 +26,7 @@ internal fun MediaGrid(
     onSelect: (MediaItem) -> Unit,
     selection: MediaSelection? = null,
     tileActivity: (MediaItem) -> MediaTileActivity? = { null },
-    zoomLevel: MediaGridZoomLevel = DefaultGridZoomLevels[DefaultGridZoomLevelIndex],
+    zoomLevel: MediaGridZoomLevel,
     requestFactory: MediaImageRequestFactory = koinInject(),
 ) {
     val drag = selection?.let { rememberGridDragSelection(it, gridState, layout) }

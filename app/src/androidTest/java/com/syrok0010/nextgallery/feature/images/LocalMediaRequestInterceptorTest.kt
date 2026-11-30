@@ -120,10 +120,11 @@ class LocalMediaRequestInterceptorTest {
             entered.countDown()
             check(release.await(10, TimeUnit.SECONDS)) { "Test did not release blocking IO" }
         }
+        val memoryCache = MemoryCache.Builder().maxSizeBytes(1024 * 1024).build()
         val loader = ImageLoader.Builder(context)
             .components {
                 add(Interceptor { chain -> arrived.countDown(); chain.proceed() })
-                add(LocalMediaRequestInterceptor())
+                add(LocalMediaRequestInterceptor(memoryCache))
                 add(Fetcher.Factory<Uri> { _, options, _ ->
                     Fetcher {
                         opens.incrementAndGet()
@@ -142,6 +143,7 @@ class LocalMediaRequestInterceptorTest {
                     }
                 })
             }
+            .memoryCache { memoryCache }
             .build()
         fun request(id: Int) = ImageRequest.Builder(context)
             .data("content://media/external/images/media/$id")

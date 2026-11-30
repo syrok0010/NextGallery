@@ -163,7 +163,7 @@ internal fun MediaSlotTile(
 }
 
 @Composable
-private fun PlaceholderMediaTile(cloudCopyDescription: String, showBadges: Boolean = true) {
+private fun PlaceholderMediaTile(cloudCopyDescription: String, showBadges: Boolean) {
     Box(
         modifier = Modifier
             .aspectRatio(1f)

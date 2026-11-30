@@ -296,11 +296,11 @@ internal fun MediaGridZoomOverlay(
         val gapPx = with(density) { GridTileGap.toPx() }
         val headerHeightPx = with(density) { SectionHeaderHeight.toPx() }
 
-        val activeBandRange = remember(activeBand, zoomState.levels) {
-            overlayBandRange(activeBand, zoomState.levels)
+        val activeBandRange = remember(activeBand) {
+            overlayBandRange(activeBand)
         }
-        val loBandLevel = zoomState.levels[activeBandRange.first]
-        val hiBandLevel = zoomState.levels[activeBandRange.last]
+        val loBandLevel = DefaultGridZoomLevels[activeBandRange.first]
+        val hiBandLevel = DefaultGridZoomLevels[activeBandRange.last]
         val baseTilePx = tileWidthForColumns(
             viewportWidthPx = viewportWidthPx,
             columns = loBandLevel.columns,
@@ -332,7 +332,6 @@ internal fun MediaGridZoomOverlay(
                         viewportWidthPx = viewportWidthPx,
                         horizontalPaddingPx = horizontalPaddingPx,
                         gapPx = gapPx,
-                        levels = zoomState.levels,
                         bandLevelRange = activeBandRange,
                     )
                 },
@@ -581,6 +580,7 @@ private fun DaysToMonthsMorphSections(
                             ctx = ctx,
                             columnsOf = { it.loLevel.columns },
                             alphaOf = { it.alphaLo },
+                            imagePurpose = MediaImagePurpose.TimelineThumbnail,
                         )
                         if (strip.monthStripSlots.isNotEmpty()) {
                             MorphTileGrid(
@@ -588,6 +588,7 @@ private fun DaysToMonthsMorphSections(
                                 ctx = ctx,
                                 columnsOf = { it.hiLevel.columns },
                                 alphaOf = { it.alphaHi },
+                                imagePurpose = MediaImagePurpose.TimelineThumbnail,
                             )
                         }
                     }
@@ -789,7 +790,7 @@ private fun MorphTileGrid(
     ctx: MorphOverlayContext,
     columnsOf: (MediaGridZoomFrame) -> Int,
     alphaOf: (MediaGridZoomFrame) -> Float,
-    imagePurpose: MediaImagePurpose = MediaImagePurpose.TimelineThumbnail,
+    imagePurpose: MediaImagePurpose,
 ) {
     Layout(
         content = {
