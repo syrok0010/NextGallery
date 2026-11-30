@@ -172,7 +172,10 @@ private fun remoteRequestPlan(
 ): MediaImageRequestPlan {
     val urls = MemoriesAssetUrlFactory.urlsFor(assetRef, credentials.serverUrl)
     return when (purpose) {
-        MediaImagePurpose.TimelineThumbnail -> {
+        MediaImagePurpose.TimelineThumbnail,
+        MediaImagePurpose.DenseTimelineThumbnail,
+        -> {
+            val dense = purpose == MediaImagePurpose.DenseTimelineThumbnail
             val req = thumbnailRequest(
                 credentials,
                 assetRef.photoFileId,
@@ -180,33 +183,15 @@ private fun remoteRequestPlan(
                 indexedAtEpochSeconds = item.indexedAtEpochSeconds,
             )
             val fullKey = req.key.coilMemoryCacheKey()
+            val denseKey = "$fullKey:dense"
+            val sizePx = if (dense) DENSE_THUMBNAIL_SIZE else DEFAULT_THUMBNAIL_SIZE
             MediaImageRequestPlan(
                 primary = ImageRequest
                     .Builder(context)
                     .data(req)
-                    .memoryCacheKey(fullKey)
-                    .placeholderMemoryCacheKey("$fullKey:dense")
-                    .size(DEFAULT_THUMBNAIL_SIZE, DEFAULT_THUMBNAIL_SIZE)
-                    .scale(Scale.FILL)
-                    .build(),
-            )
-        }
-
-        MediaImagePurpose.DenseTimelineThumbnail -> {
-            val req = thumbnailRequest(
-                credentials,
-                assetRef.photoFileId,
-                item.etag,
-                indexedAtEpochSeconds = item.indexedAtEpochSeconds,
-            )
-            val fullKey = req.key.coilMemoryCacheKey()
-            MediaImageRequestPlan(
-                primary = ImageRequest
-                    .Builder(context)
-                    .data(req)
-                    .memoryCacheKey("$fullKey:dense")
-                    .placeholderMemoryCacheKey(fullKey)
-                    .size(DENSE_THUMBNAIL_SIZE, DENSE_THUMBNAIL_SIZE)
+                    .memoryCacheKey(if (dense) denseKey else fullKey)
+                    .placeholderMemoryCacheKey(if (dense) fullKey else denseKey)
+                    .size(sizePx, sizePx)
                     .scale(Scale.FILL)
                     .build(),
             )
