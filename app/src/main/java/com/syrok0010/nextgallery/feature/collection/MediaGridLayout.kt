@@ -30,6 +30,9 @@ internal data class MediaScrollRestoration(
 /** How far down the list the screen is, and the day at its top. */
 internal data class MediaScrollPosition(val dayId: Int?, val fraction: Float)
 
+/** The slot anchored under the user's fingers and its top offset in viewport pixels. */
+internal data class MediaGridZoomAnchor(val slotIndex: Int, val viewportTopPx: Int)
+
 /**
  * The media grid as it is shown: the list of [slots] and what the lazy grid has [measured] of it.
  *
@@ -56,6 +59,42 @@ internal class MediaGridLayout(
         val first = indexes.minOrNull() ?: return null
         return first..indexes.max()
     }
+
+    /**
+     * Resolves the visible slot anchored at [focalYPx] (or the top-most visible slot when null),
+     * along with its current top offset in viewport pixels so pinch zoom starts without jumping.
+     */
+    fun anchorAt(focalYPx: Float?): MediaGridZoomAnchor? {
+        val visible = measured().mapNotNull { measuredItem ->
+            val slot = gridIndexes[measuredItem.key]?.let(items::get) as? MediaGridItem.Slot
+                ?: return@mapNotNull null
+            slot to measuredItem.bounds
+        }
+        if (visible.isEmpty()) return null
+        val chosen = if (focalYPx == null) {
+            visible.minBy { it.first.slotIndex }
+        } else {
+            visible.firstOrNull { (_, bounds) ->
+                focalYPx >= bounds.top && focalYPx <= bounds.bottom
+            } ?: visible.minBy { (_, bounds) ->
+                abs((bounds.top + bounds.bottom) * 0.5f - focalYPx)
+            }
+        }
+        return MediaGridZoomAnchor(
+            slotIndex = chosen.first.slotIndex,
+            viewportTopPx = chosen.second.top,
+        )
+    }
+
+    /** Measured height of a visible section header in pixels, respecting system font scale. */
+    fun measuredHeaderHeightPx(): Float? =
+        measured().firstNotNullOfOrNull { measuredItem ->
+            val item = gridIndexes[measuredItem.key]?.let(items::get)
+            val isHeader = item is MediaGridItem.DayHeader ||
+                item is MediaGridItem.MonthHeader ||
+                item is MediaGridItem.YearHeader
+            measuredItem.bounds.height.takeIf { isHeader && it > 0 }?.toFloat()
+        }
 
     fun scrollPosition(): MediaScrollPosition {
         val top = measuredSlots().minByOrNull { it.slotIndex }

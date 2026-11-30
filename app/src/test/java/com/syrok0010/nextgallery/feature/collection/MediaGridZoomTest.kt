@@ -14,12 +14,13 @@ import kotlinx.coroutines.Job
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class MediaGridZoomTest {
     @Test
-    fun `pinch sweep across levels settles, updates layout automatically, and scrolls to anchor`() {
+    fun `pinch from mid-screen anchors slot under fingers and preserves viewport offset on handoff`() {
         val nov29 = LocalDate.of(2026, 11, 29).toEpochDay().toInt()
         val oct15 = LocalDate.of(2026, 10, 15).toEpochDay().toInt()
         val slots = listOf(
@@ -27,9 +28,12 @@ class MediaGridZoomTest {
             slot("b", nov29, 1),
             slot("c", oct15, 0),
         )
-        // Visible on screen: slot "c" (slotIndex = 2) at the top.
+        // Header + row 1 at y=100..200, row 2 (slot "c") at y=360..460 under the user's fingers.
         val measured = listOf(
-            MeasuredGridItem(gridKey("c"), index = 4, bounds = IntRect(0, 0, 100, 100)),
+            MeasuredGridItem("day-header:$nov29", index = 0, bounds = IntRect(0, 0, 1080, 62)),
+            MeasuredGridItem(gridKey("a"), index = 1, bounds = IntRect(0, 100, 360, 200)),
+            MeasuredGridItem(gridKey("b"), index = 2, bounds = IntRect(360, 100, 720, 200)),
+            MeasuredGridItem(gridKey("c"), index = 4, bounds = IntRect(0, 360, 360, 460)),
         )
 
         withZoomHarness(
@@ -37,10 +41,11 @@ class MediaGridZoomTest {
             measured = { measured },
             initialLevel = MediaGridZoomLevel.Days3,
         ) { harness ->
-            assertEquals(MediaGridGrouping.Days, harness.state.layout.grouping)
+            harness.state.onPinchStart(focalYPx = 410f)
+            assertEquals(MediaGridZoomAnchor(slotIndex = 2, viewportTopPx = 360), harness.state.anchor)
+            assertEquals(62f, harness.state.measuredHeaderHeightPx)
 
-            harness.state.onPinchStart()
-            // Pinching out (zoomChange < 1) sweeps past Days4 into Months.
+            // Pinching out sweeps past Days4 into Months.
             harness.state.onPinchZoom(0.45f)
             assertTrue(harness.state.isGestureActive)
             assertTrue(
@@ -57,7 +62,38 @@ class MediaGridZoomTest {
             harness.advanceHandoffFrames()
             assertFalse(harness.state.isGestureActive)
             // Months items: [MonthHeader(2026-11)=0, a=1, b=2, MonthHeader(2026-10)=3, c=4]
-            assertEquals(listOf(3), harness.scrolledTo)
+            // Mid-screen anchor preserves its exact viewportTopPx (-360 scroll offset) on slot "c".
+            assertEquals(listOf(4 to -360), harness.scrolledTo)
+        }
+    }
+
+    @Test
+    fun `pinch at top of screen includes leading header on handoff`() {
+        val nov29 = LocalDate.of(2026, 11, 29).toEpochDay().toInt()
+        val oct15 = LocalDate.of(2026, 10, 15).toEpochDay().toInt()
+        val slots = listOf(
+            slot("a", nov29, 0),
+            slot("b", nov29, 1),
+            slot("c", oct15, 0),
+        )
+        val measured = listOf(
+            MeasuredGridItem(gridKey("c"), index = 4, bounds = IntRect(0, 0, 100, 100)),
+        )
+
+        withZoomHarness(
+            initialSlots = slots,
+            measured = { measured },
+            initialLevel = MediaGridZoomLevel.Days3,
+        ) { harness ->
+            harness.state.onPinchStart(focalYPx = null)
+            assertEquals(MediaGridZoomAnchor(slotIndex = 2, viewportTopPx = 0), harness.state.anchor)
+            harness.state.onPinchZoom(0.45f)
+            harness.state.onPinchEnd()
+            harness.advancePastAnimation(durationMs = 300)
+            harness.advanceHandoffFrames()
+
+            // Viewport top = 0 includes MonthHeader(2026-10) at index 3.
+            assertEquals(listOf(3 to 0), harness.scrolledTo)
         }
     }
 
@@ -141,7 +177,7 @@ class MediaGridZoomTest {
 
             assertFalse(openedInViewer)
             assertTrue(harness.state.isGestureActive)
-            assertEquals(2, harness.state.anchorSlotIndex)
+            assertEquals(MediaGridZoomAnchor(slotIndex = 2, viewportTopPx = 0), harness.state.anchor)
 
             harness.advancePastAnimation(durationMs = 500)
             assertEquals(MediaGridZoomLevel.Months6, harness.state.settledLevel)
@@ -150,7 +186,7 @@ class MediaGridZoomTest {
             harness.advanceHandoffFrames()
             assertFalse(harness.state.isGestureActive)
             // Months items: [MonthHeader(2026-11)=0, a=1, b=2, MonthHeader(2026-10)=3, c=4]
-            assertEquals(listOf(3), harness.scrolledTo)
+            assertEquals(listOf(3 to 0), harness.scrolledTo)
 
             // Once settled at 6-col Months, tapping opens the viewer instead of zooming.
             harness.state.onTileTap(
@@ -221,11 +257,67 @@ class MediaGridZoomTest {
 
         withZoomHarness(initialSlots = initial) { harness ->
             assertEquals(1, harness.state.layout.gridIndexOf(MediaId("a")))
-            assertEquals(null, harness.state.layout.gridIndexOf(MediaId("b")))
+            assertNull(harness.state.layout.gridIndexOf(MediaId("b")))
 
             harness.slots = updated
             assertEquals(2, harness.state.layout.gridIndexOf(MediaId("b")))
         }
+    }
+
+    @Test
+    fun `layout anchorAt picks slot at focalY or nearest row and reads header height`() {
+        val nov29 = LocalDate.of(2026, 11, 29).toEpochDay().toInt()
+        val slots = (0 until 4).map { slot("s$it", nov29, it) }
+        val measured = listOf(
+            MeasuredGridItem("day-header:$nov29", index = 0, bounds = IntRect(0, 0, 400, 58)),
+            MeasuredGridItem(gridKey("s0"), index = 1, bounds = IntRect(0, 60, 200, 160)),
+            MeasuredGridItem(gridKey("s2"), index = 3, bounds = IntRect(0, 260, 200, 360)),
+        )
+        val layout = MediaGridLayout(slots, MediaGridGrouping.Days) { measured }
+
+        assertEquals(MediaGridZoomAnchor(0, 60), layout.anchorAt(focalYPx = null))
+        assertEquals(MediaGridZoomAnchor(2, 260), layout.anchorAt(focalYPx = 300f))
+        // Between rows (y=230 is closer to s2's center 310 than s0's center 110).
+        assertEquals(MediaGridZoomAnchor(2, 260), layout.anchorAt(focalYPx = 230f))
+        assertEquals(58f, layout.measuredHeaderHeightPx())
+
+        val noHeaderLayout = MediaGridLayout(slots, MediaGridGrouping.Days) {
+            listOf(MeasuredGridItem(gridKey("s0"), index = 1, bounds = IntRect(0, 0, 200, 100)))
+        }
+        assertNull(noHeaderLayout.measuredHeaderHeightPx())
+    }
+
+    @Test
+    fun `sliceAnchoredWindow bounds slots around mid-section anchor and preserves column alignment`() {
+        val nov29 = LocalDate.of(2026, 11, 29).toEpochDay().toInt()
+        val slots = (0 until 300).map { slot("m-$it", nov29, it) }
+        // Anchor at slot 152 (152 % 6 == 2 in a 6-col grid), mid-screen at y=400 in an 800px viewport.
+        val anchor = MediaGridZoomAnchor(slotIndex = 152, viewportTopPx = 400)
+
+        val window = sliceAnchoredWindow(
+            slots = slots,
+            anchor = anchor,
+            viewportWidthPx = 400f,
+            viewportHeightPx = 800f,
+            horizontalPaddingPx = 2f,
+            gapPx = 1f,
+            headerHeightPx = 44f,
+            loColumns = 6,
+            maxColumnsInBand = 6,
+            sectionKeyOf = { it.dayId },
+        )
+
+        // Window includes slots both above and below the anchor, without loading all 300 slots.
+        assertTrue(window.startSlotIndex > 0)
+        assertTrue(window.startSlotIndex < anchor.slotIndex)
+        assertTrue(window.startSlotIndex + window.slots.size > anchor.slotIndex)
+        assertTrue(
+            "Expected tight per-band budget (< 120 slots), got ${window.slots.size}",
+            window.slots.size < 120,
+        )
+        // Local index of anchor preserves its exact column (152 % 6 == 2).
+        val localAnchor = anchor.slotIndex - window.startSlotIndex
+        assertEquals(anchor.slotIndex % 6, localAnchor % 6)
     }
 
     @Test
@@ -331,22 +423,18 @@ class MediaGridZoomTest {
     }
 
     @Test
-    fun `days to months transition zips day gaps shut before opening month header`() {
-        val viewportWidth = 1080f
-
-        val mid = computeGridZoomFrame(2.5f, viewportWidth, 4f, 2f, ZoomOverlayBand.DaysToMonths)
+    fun `days to months header metrics zip day gaps shut before opening month header`() {
+        val mid = daysToMonthsHeaderMetrics(t = 0.5f)
         assertTrue(mid.dayHeaderFraction in 0.35f..0.45f)
         assertEquals(0f, mid.leavingHeaderAlpha, 0.001f)
         assertEquals(0f, mid.monthHeaderFraction, 0.001f)
         assertEquals(0f, mid.monthTextAlpha, 0.001f)
 
-        val nearDays =
-            computeGridZoomFrame(2.125f, viewportWidth, 4f, 2f, ZoomOverlayBand.DaysToMonths)
+        val nearDays = daysToMonthsHeaderMetrics(t = 0.125f)
         assertTrue(nearDays.dayHeaderFraction > 0.8f)
         assertEquals(0.5f, nearDays.leavingHeaderAlpha, 0.02f)
 
-        val nearMonths =
-            computeGridZoomFrame(2.91f, viewportWidth, 4f, 2f, ZoomOverlayBand.DaysToMonths)
+        val nearMonths = daysToMonthsHeaderMetrics(t = 0.91f)
         assertEquals(0f, nearMonths.dayHeaderFraction, 0.001f)
         assertTrue(nearMonths.monthHeaderFraction > 0.65f)
         assertEquals(0.5f, nearMonths.monthTextAlpha, 0.05f)
@@ -408,7 +496,7 @@ class MediaGridZoomTest {
         initialLevel: MediaGridZoomLevel,
     ) {
         var slots by mutableStateOf(initialSlots)
-        val scrolledTo = mutableListOf<Int>()
+        val scrolledTo = mutableListOf<Pair<Int, Int>>()
         private val clock = BroadcastFrameClock()
         private val job = Job()
         private var currentTimeMs = 0L
@@ -417,7 +505,7 @@ class MediaGridZoomTest {
             scope = CoroutineScope(Dispatchers.Unconfined + job + clock),
             slotsProvider = { slots },
             measured = measured,
-            scrollToGridIndex = { scrolledTo += it },
+            scrollToGridItem = { index, offsetPx -> scrolledTo += index to offsetPx },
             initialLevel = initialLevel,
         )
 

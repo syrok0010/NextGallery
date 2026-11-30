@@ -4,6 +4,7 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.calculateCentroid
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.runtime.Composable
@@ -11,7 +12,6 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -19,6 +19,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
@@ -112,11 +113,6 @@ internal data class MediaGridZoomFrame(
     val alphaLo: Float,
     val alphaHi: Float,
     val nearestLevel: MediaGridZoomLevel,
-    val dayHeaderFraction: Float,
-    val leavingHeaderAlpha: Float,
-    val monthHeaderFraction: Float,
-    val monthTextAlpha: Float,
-    val yearTextAlpha: Float,
 )
 
 internal fun tileWidthForColumns(
@@ -248,10 +244,6 @@ internal fun computeGridZoomFrame(
         tileSize *= 1f - min(0.10f, (rawZ - maxZ) * 0.35f)
     }
 
-    // Two-phase header reveals:
-    // - Days <-> Months: day labels fade out early (0..0.25) while empty day gaps zip shut
-    //   (0..0.85); month header opens late (0.72..1.0) and its label fades in (0.82..1.0).
-    // - Months <-> Years: month labels fade out early (0..0.25); year labels fade in late (0.72..1.0).
     return MediaGridZoomFrame(
         rawZ = rawZ,
         z = clampedZ,
@@ -262,33 +254,27 @@ internal fun computeGridZoomFrame(
         alphaLo = 1f - t,
         alphaHi = t,
         nearestLevel = MediaGridZoomLevel.fromOrdinalCoerced(clampedZ.roundToInt()),
-        dayHeaderFraction = clampedProgress(from = DayGapCollapseEnd, to = 0f, value = t),
-        leavingHeaderAlpha = clampedProgress(from = LeavingHeaderCutoff, to = 0f, value = t),
-        monthHeaderFraction = clampedProgress(from = MonthHeaderOpenStart, to = 1f, value = t),
-        monthTextAlpha = clampedProgress(from = MonthTextRevealStart, to = 1f, value = t),
-        yearTextAlpha = clampedProgress(from = YearTextRevealStart, to = 1f, value = t),
     )
 }
 
-private fun clampedProgress(from: Float, to: Float, value: Float): Float =
-    ((value - from) / (to - from)).coerceIn(0f, 1f)
-
 /**
  * Owns the full pinch-to-zoom lifecycle: continuous zoom coordinate, derived [layout], sticky
- * overlay band selection, discrete level settlement, scroll-anchor alignment, frame handoff back
- * to `LazyVerticalGrid`, and dense-level tap-to-months zoom-in.
+ * overlay band selection, discrete level settlement, focal-point anchor alignment, frame handoff
+ * back to `LazyVerticalGrid`, and dense-level tap-to-months zoom-in.
  */
 @Stable
 internal class MediaGridZoomState(
     private val scope: CoroutineScope,
     private val slotsProvider: () -> List<MediaSlot>,
     private val measured: () -> List<MeasuredGridItem>,
-    private val scrollToGridIndex: suspend (Int) -> Unit,
+    private val scrollToGridItem: suspend (index: Int, offsetPx: Int) -> Unit,
     initialLevel: MediaGridZoomLevel = MediaGridZoomLevel.Default,
 ) {
     var rawZ by mutableFloatStateOf(initialLevel.ordinal.toFloat())
         private set
-    var anchorSlotIndex by mutableIntStateOf(0)
+    var anchor by mutableStateOf(MediaGridZoomAnchor(slotIndex = 0, viewportTopPx = 0))
+        private set
+    var measuredHeaderHeightPx by mutableStateOf<Float?>(null)
         private set
     var settledLevel by mutableStateOf(initialLevel)
         private set
@@ -339,7 +325,11 @@ internal class MediaGridZoomState(
             onOpenViewer(item)
             return
         }
-        anchorSlotIndex = layout.slotIndexOf(item.mediaId) ?: 0
+        anchor = MediaGridZoomAnchor(
+            slotIndex = layout.slotIndexOf(item.mediaId) ?: 0,
+            viewportTopPx = 0,
+        )
+        layout.measuredHeaderHeightPx()?.let { measuredHeaderHeightPx = it }
         val target = MediaGridZoomLevel.MonthsTapTarget
         val levelSpan = abs(rawZ - target.ordinal.toFloat())
         val durationMs = (
@@ -354,7 +344,7 @@ internal class MediaGridZoomState(
         )
     }
 
-    fun onPinchStart() {
+    fun onPinchStart(focalYPx: Float? = null) {
         settleGeneration++
         snapJob?.cancel()
         snapJob = null
@@ -363,7 +353,8 @@ internal class MediaGridZoomState(
         if (!isPinching) {
             pinchStartLevel = settledLevel
             if (!wasSnapping) {
-                anchorSlotIndex = layout.visibleSlots()?.first ?: 0
+                anchor = layout.anchorAt(focalYPx) ?: MediaGridZoomAnchor(0, 0)
+                layout.measuredHeaderHeightPx()?.let { measuredHeaderHeightPx = it }
                 latchedBand = null
             }
             isPinching = true
@@ -387,7 +378,7 @@ internal class MediaGridZoomState(
         if (!isPinching) return
         val target = MediaGridZoomLevel.fromOrdinalCoerced(rawZ.roundToInt())
         val scrollTarget = if (target != pinchStartLevel) {
-            ScrollTarget.SlotAnchor(anchorSlotIndex)
+            ScrollTarget.SlotAnchor(anchor)
         } else {
             ScrollTarget.None
         }
@@ -435,18 +426,18 @@ internal class MediaGridZoomState(
                     // `layout` already reflects `target.grouping` via `derivedStateOf`. Wait one
                     // frame for `LazyVerticalGrid` to recompose with the new layout/columns, align
                     // scroll, and wait one more frame to draw behind the overlay before revealing.
-                    val gridIndex = when (scrollTarget) {
+                    val scrollPosition = when (scrollTarget) {
                         ScrollTarget.None -> null
 
                         is ScrollTarget.SlotAnchor ->
-                            anchorGridIndexForSlot(layout, scrollTarget.slotIndex)
+                            resolveSlotAnchorScroll(layout, scrollTarget.anchor)
 
                         is ScrollTarget.MediaAnchor ->
-                            anchorGridIndexForMediaId(layout, scrollTarget.mediaId)
+                            resolveMediaAnchorScroll(layout, scrollTarget.mediaId)
                     }
                     withFrameNanos { }
-                    if (gridIndex != null) {
-                        scrollToGridIndex(gridIndex)
+                    if (scrollPosition != null) {
+                        scrollToGridItem(scrollPosition.first, scrollPosition.second)
                     }
                     withFrameNanos { }
                 }
@@ -462,7 +453,7 @@ internal class MediaGridZoomState(
 
     private sealed interface ScrollTarget {
         data object None : ScrollTarget
-        data class SlotAnchor(val slotIndex: Int) : ScrollTarget
+        data class SlotAnchor(val anchor: MediaGridZoomAnchor) : ScrollTarget
         data class MediaAnchor(val mediaId: MediaId) : ScrollTarget
     }
 }
@@ -479,22 +470,30 @@ internal fun rememberMediaGridZoomState(
             scope = scope,
             slotsProvider = { slotsState.value },
             measured = { gridState.measuredItems() },
-            scrollToGridIndex = { index -> gridState.scrollToItem(index) },
+            scrollToGridItem = { index, offsetPx -> gridState.scrollToItem(index, offsetPx) },
         )
     }
 }
 
-private fun anchorGridIndexForSlot(layout: MediaGridLayout, targetSlotIndex: Int): Int {
-    if (layout.items.isEmpty()) return 0
+private fun resolveSlotAnchorScroll(
+    layout: MediaGridLayout,
+    anchor: MediaGridZoomAnchor,
+): Pair<Int, Int> {
+    if (layout.items.isEmpty()) return 0 to 0
     val itemIndex = layout.items.indexOfFirst { item ->
-        item is MediaGridItem.Slot && item.slotIndex >= targetSlotIndex
+        item is MediaGridItem.Slot && item.slotIndex >= anchor.slotIndex
     }
-    return includeLeadingHeader(layout, itemIndex)
+    if (itemIndex < 0) return 0 to 0
+    return if (anchor.viewportTopPx == 0) {
+        includeLeadingHeader(layout, itemIndex) to 0
+    } else {
+        itemIndex to -anchor.viewportTopPx
+    }
 }
 
-private fun anchorGridIndexForMediaId(layout: MediaGridLayout, mediaId: MediaId): Int? {
+private fun resolveMediaAnchorScroll(layout: MediaGridLayout, mediaId: MediaId): Pair<Int, Int>? {
     val itemIndex = layout.gridIndexOf(mediaId) ?: return null
-    return includeLeadingHeader(layout, itemIndex)
+    return includeLeadingHeader(layout, itemIndex) to 0
 }
 
 private fun includeLeadingHeader(layout: MediaGridLayout, itemIndex: Int): Int {
@@ -532,8 +531,10 @@ internal fun Modifier.gridPinchZoom(zoomState: MediaGridZoomState, enabled: Bool
                             if (!pinchStarted) {
                                 accumulatedZoom *= zoomChange
                                 if (abs(accumulatedZoom - 1f) >= PinchSlop) {
+                                    val centroid = event.calculateCentroid(useCurrent = true)
+                                    val focalYPx = if (centroid.isSpecified) centroid.y else null
                                     pinchStarted = true
-                                    zoomState.onPinchStart()
+                                    zoomState.onPinchStart(focalYPx = focalYPx)
                                     zoomState.onPinchZoom(accumulatedZoom)
                                 }
                             } else if (zoomChange != 1f) {
@@ -567,8 +568,3 @@ private const val BandBoundaryEpsilon = 0.001f
 private const val SnapDurationMs = 220
 private const val TapZoomBaseDurationMs = 280
 private const val TapZoomExtraPerLevelMs = 100
-private const val LeavingHeaderCutoff = 0.25f
-private const val DayGapCollapseEnd = 0.85f
-private const val MonthHeaderOpenStart = 0.72f
-private const val MonthTextRevealStart = 0.82f
-private const val YearTextRevealStart = 0.72f
