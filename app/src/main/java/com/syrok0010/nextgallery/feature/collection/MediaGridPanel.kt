@@ -10,6 +10,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -32,6 +33,7 @@ internal fun MediaGridPanel(
     gridState: LazyGridState = rememberLazyGridState(),
 ) {
     val zoomState = rememberMediaGridZoomState()
+    val zoomScope = rememberCoroutineScope()
     val settledLevel = zoomState.settledLevel
     val layout = remember(slots, settledLevel.grouping, gridState) {
         MediaGridLayout(slots, grouping = settledLevel.grouping) { gridState.measuredItems() }
@@ -92,9 +94,14 @@ internal fun MediaGridPanel(
                     gridState = gridState,
                     registerTimelineTile = registerTimelineTile,
                     onSelect = { item ->
+                        val slotIndex = slots
+                            .indexOfFirst { it.mediaItem?.mediaId == item.mediaId }
+                            .coerceAtLeast(0)
                         zoomState.onTileTap(
                             item = item,
+                            slotIndex = slotIndex,
                             selectionActive = selection?.active == true,
+                            scope = zoomScope,
                             onOpenViewer = onSelect,
                         )
                     },

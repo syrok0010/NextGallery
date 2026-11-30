@@ -284,6 +284,7 @@ internal fun resolveOverlayBand(
     rawZ: Float,
     previousBand: ZoomOverlayBand?,
     levels: List<MediaGridZoomLevel>,
+    preferLowerBandAtBoundary: Boolean = false,
 ): ZoomOverlayBand {
     if (previousBand != null) {
         val range = overlayBandRange(previousBand, levels)
@@ -303,7 +304,12 @@ internal fun resolveOverlayBand(
     }
 
     val maxZ = (levels.size - 1).toFloat()
-    val clampedZ = rawZ.coerceIn(0f, maxZ)
+    val effectiveZ = if (preferLowerBandAtBoundary && rawZ > 0f && rawZ <= maxZ) {
+        (rawZ - BandBoundaryEpsilon * 2f).coerceAtLeast(0f)
+    } else {
+        rawZ
+    }
+    val clampedZ = effectiveZ.coerceIn(0f, maxZ)
     val atMax = clampedZ >= maxZ
     val loIdx = if (atMax) levels.lastIndex else floor(clampedZ).toInt()
     val hiIdx = if (atMax) levels.lastIndex else min(levels.lastIndex, loIdx + 1)
@@ -363,6 +369,7 @@ internal fun MediaGridZoomOverlay(
                 rawZ = zoomState.rawZ,
                 previousBand = stickyBandHolder[0],
                 levels = zoomState.levels,
+                preferLowerBandAtBoundary = zoomState.targetLevelIndex < zoomState.rawZ,
             )
             stickyBandHolder[0] = resolved
             resolved

@@ -1,8 +1,13 @@
 package com.syrok0010.nextgallery.feature.collection
 
+import androidx.compose.runtime.MonotonicFrameClock
 import androidx.compose.ui.unit.IntRect
 import com.syrok0010.nextgallery.core.media.MediaId
 import java.time.LocalDate
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.suspendCancellableCoroutine
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -111,18 +116,57 @@ class MediaGridZoomTest {
         val zoomState = MediaGridZoomState(initialLevelIndex = 5)
         var openedInViewer = false
         val tappedItem = requireNotNull(slots.first().mediaItem)
-        zoomState.onTileTap(tappedItem, selectionActive = false) { openedInViewer = true }
-        assertTrue(!openedInViewer)
-        assertEquals(MonthsTapTargetLevelIndex, zoomState.settledLevelIndex)
-        assertEquals(MonthsTapTargetLevelIndex.toFloat(), zoomState.rawZ, 0.001f)
-        assertEquals(
-            ZoomScrollTarget.MediaAnchor(tappedItem.mediaId),
-            zoomState.pendingScrollTarget,
-        )
+        val job = Job()
+        val pausedClock = object : MonotonicFrameClock {
+            override suspend fun <R> withFrameNanos(onFrame: (Long) -> R): R =
+                suspendCancellableCoroutine { }
+        }
+        val scope = CoroutineScope(Dispatchers.Unconfined + job + pausedClock)
+        try {
+            zoomState.onTileTap(
+                item = tappedItem,
+                slotIndex = 12,
+                selectionActive = false,
+                scope = scope,
+            ) { openedInViewer = true }
+            assertTrue(!openedInViewer)
+            assertTrue(zoomState.isGestureActive)
+            assertEquals(12, zoomState.anchorSlotIndex)
+            assertEquals(MonthsTapTargetLevelIndex, zoomState.targetLevelIndex)
 
-        // Now at 6-col Months, tapping opens the viewer instead of zooming.
-        zoomState.onTileTap(tappedItem, selectionActive = false) { openedInViewer = true }
-        assertTrue(openedInViewer)
+            // Initial band on downward tap-zoom from Years (5.0) starts directly in MonthsToYears.
+            assertEquals(
+                ZoomOverlayBand.MonthsToYears,
+                resolveOverlayBand(
+                    rawZ = 5.0f,
+                    previousBand = null,
+                    levels = DefaultGridZoomLevels,
+                    preferLowerBandAtBoundary = true,
+                ),
+            )
+            // Initial band on downward tap-zoom from 15-col Months (4.0) starts directly in Months.
+            assertEquals(
+                ZoomOverlayBand.Months,
+                resolveOverlayBand(
+                    rawZ = 4.0f,
+                    previousBand = null,
+                    levels = DefaultGridZoomLevels,
+                    preferLowerBandAtBoundary = true,
+                ),
+            )
+
+            // Once settled at 6-col Months, tapping opens the viewer instead of zooming.
+            zoomState.jumpToLevel(MonthsTapTargetLevelIndex)
+            zoomState.onTileTap(
+                item = tappedItem,
+                slotIndex = 0,
+                selectionActive = false,
+                scope = scope,
+            ) { openedInViewer = true }
+            assertTrue(openedInViewer)
+        } finally {
+            job.cancel()
+        }
     }
 
     @Test

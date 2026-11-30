@@ -241,6 +241,8 @@ internal class MediaGridZoomState(
         private set
     var pendingScrollTarget by mutableStateOf<ZoomScrollTarget?>(null)
         private set
+    var targetLevelIndex by mutableIntStateOf(clampedInitial)
+        private set
 
     val isGestureActive: Boolean
         get() = isPinching || isSnapping
@@ -263,18 +265,82 @@ internal class MediaGridZoomState(
         val clamped = levelIndex.coerceIn(0, levels.lastIndex)
         rawZ = clamped.toFloat()
         settledLevelIndex = clamped
+        targetLevelIndex = clamped
     }
 
     /**
      * Routes tile taps based on the active zoom level: dense overview levels (15-col Months and
-     * Years) zoom directly into 6-col Months at the tapped item instead of opening the viewer.
+     * Years) smoothly animate zoom-in to 6-col Months at the tapped item (using the same overlay
+     * animation as pinch-in) instead of opening the viewer.
      */
-    fun onTileTap(item: MediaItem, selectionActive: Boolean, onOpenViewer: (MediaItem) -> Unit) {
+    fun onTileTap(
+        item: MediaItem,
+        slotIndex: Int,
+        selectionActive: Boolean,
+        scope: CoroutineScope,
+        onOpenViewer: (MediaItem) -> Unit,
+    ) {
         if (!settledLevel.opensViewerOnTap && !selectionActive) {
-            pendingScrollTarget = ZoomScrollTarget.MediaAnchor(item.mediaId)
-            jumpToLevel(MonthsTapTargetLevelIndex)
+            animateToLevel(
+                levelIndex = MonthsTapTargetLevelIndex,
+                anchorSlotIndex = slotIndex,
+                scrollTarget = ZoomScrollTarget.MediaAnchor(item.mediaId),
+                scope = scope,
+            )
         } else {
             onOpenViewer(item)
+        }
+    }
+
+    fun animateToLevel(
+        levelIndex: Int,
+        anchorSlotIndex: Int,
+        scrollTarget: ZoomScrollTarget,
+        scope: CoroutineScope,
+    ) {
+        val clamped = levelIndex.coerceIn(0, levels.lastIndex)
+        val targetZ = clamped.toFloat()
+        if (clamped == settledLevelIndex && !isGestureActive) {
+            pendingScrollTarget = scrollTarget
+            return
+        }
+        snapJob?.cancel()
+        isPinching = false
+        this.anchorSlotIndex = anchorSlotIndex
+        targetLevelIndex = clamped
+        isSnapping = true
+        val levelSpan = abs(rawZ - targetZ)
+        val durationMs = (
+            TapZoomBaseDurationMs +
+                (levelSpan - 1f).coerceAtLeast(0f) *
+                TapZoomExtraPerLevelMs
+            ).roundToInt()
+        snapJob = scope.launch {
+            try {
+                if (abs(rawZ - targetZ) >= 0.005f) {
+                    val anim = Animatable(rawZ)
+                    anim.animateTo(
+                        targetValue = targetZ,
+                        animationSpec = tween(
+                            durationMillis = durationMs,
+                            easing = FastOutSlowInEasing,
+                        ),
+                    ) {
+                        rawZ = value
+                    }
+                }
+                rawZ = targetZ
+                settledLevelIndex = clamped
+                pendingScrollTarget = scrollTarget
+                // Keep the overlay visible for 2 frames while LazyVerticalGrid switches
+                // columns/grouping, aligns scroll, and binds cached thumbnails behind it.
+                withFrameNanos { }
+                withFrameNanos { }
+            } finally {
+                rawZ = targetZ
+                settledLevelIndex = clamped
+                isSnapping = false
+            }
         }
     }
 
@@ -305,6 +371,7 @@ internal class MediaGridZoomState(
         isPinching = false
         val targetIndex = rawZ.roundToInt().coerceIn(0, levels.lastIndex)
         val targetZ = targetIndex.toFloat()
+        targetLevelIndex = targetIndex
         isSnapping = true
         snapJob?.cancel()
         snapJob = scope.launch {
@@ -470,6 +537,8 @@ private const val PinchSensitivity = 2.2f
 private const val PinchSlop = 0.03f
 private const val OverscrollLimit = 0.25f
 private const val SnapDurationMs = 220
+private const val TapZoomBaseDurationMs = 280
+private const val TapZoomExtraPerLevelMs = 100
 private const val DayTextRevealCutoff = 0.25f
 private const val DayGapCollapseEnd = 0.85f
 private const val MonthHeaderOpenStart = 0.72f
