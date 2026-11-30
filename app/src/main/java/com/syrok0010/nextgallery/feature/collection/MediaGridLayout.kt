@@ -40,10 +40,11 @@ internal data class MediaScrollPosition(val dayId: Int?, val fraction: Float)
  */
 internal class MediaGridLayout(
     private val slots: List<MediaSlot>,
+    val grouping: MediaGridGrouping = MediaGridGrouping.Days,
     private val measured: () -> List<MeasuredGridItem>,
 ) {
-    /** What the lazy grid draws, in order: a header before every day, then its slots. */
-    val items: List<MediaGridItem> = slots.toMediaGridItems()
+    /** What the lazy grid draws, in order: a header before every day or month, then its slots. */
+    val items: List<MediaGridItem> = slots.toMediaGridItems(grouping)
     private val gridIndexes: Map<String, Int> =
         items.withIndex().associate { (index, item) -> item.key to index }
     private val slotGridIndexes: IntArray =

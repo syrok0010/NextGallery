@@ -36,6 +36,7 @@
     <string name="status_open_browser_confirm_login">Open the browser and confirm sign-in</string>
     <string name="timeline_empty">No items loaded yet</string>
     <string name="timeline_day_header_pattern">MMMM d</string>
+    <string name="timeline_month_header_pattern">MMMM yyyy</string>
     <string name="timeline_scroll_date_current_year_pattern">MMMM d</string>
     <string name="timeline_scroll_date_with_year_pattern">MMMM d, yyyy</string>
     <string name="viewer_in_cloud">In the cloud</string>

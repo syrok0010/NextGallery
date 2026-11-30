@@ -57,7 +57,7 @@ import java.time.LocalDate
 import org.koin.compose.koinInject
 
 @Composable
-internal fun MediaDayHeader(dayId: Int) {
+internal fun MediaDayHeader(dayId: Int, modifier: Modifier = Modifier) {
     val formatter = rememberDateFormatter(R.string.timeline_day_header_pattern)
     val title = remember(dayId, formatter) {
         LocalDate.ofEpochDay(dayId.toLong()).format(formatter)
@@ -65,7 +65,27 @@ internal fun MediaDayHeader(dayId: Int) {
 
     Text(
         text = title,
-        modifier = Modifier
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(top = 14.dp, bottom = 6.dp),
+        style = MaterialTheme.typography.titleMedium,
+        fontWeight = FontWeight.SemiBold,
+        color = MaterialTheme.colorScheme.onSurface,
+    )
+}
+
+@Composable
+internal fun MediaMonthHeader(monthId: Int, modifier: Modifier = Modifier) {
+    val formatter = rememberDateFormatter(R.string.timeline_month_header_pattern)
+    val title = remember(monthId, formatter) {
+        monthIdToLocalDate(monthId)
+            .format(formatter)
+            .replaceFirstChar { it.titlecase() }
+    }
+
+    Text(
+        text = title,
+        modifier = modifier
             .fillMaxWidth()
             .padding(top = 14.dp, bottom = 6.dp),
         style = MaterialTheme.typography.titleMedium,
@@ -83,6 +103,7 @@ internal fun MediaSlotTile(
     selection: MediaSelection? = null,
     /** Reads snapshot state, so only tiles whose activity changed recompose. */
     tileActivity: (MediaItem) -> MediaTileActivity? = { null },
+    showBadges: Boolean = true,
     requestFactory: MediaImageRequestFactory = koinInject(),
 ) {
     val item = slot.mediaItem
@@ -90,7 +111,10 @@ internal fun MediaSlotTile(
     val localCopyDescription = stringResource(R.string.media_local_copy)
 
     if (item == null) {
-        PlaceholderMediaTile(cloudCopyDescription = cloudCopyDescription)
+        PlaceholderMediaTile(
+            cloudCopyDescription = cloudCopyDescription,
+            showBadges = showBadges,
+        )
     } else {
         // Only the tile whose own state changed recomposes when the selection changes.
         val selected by remember(selection, item.mediaId) {
@@ -109,6 +133,7 @@ internal fun MediaSlotTile(
             selected = selected,
             selectionActive = selectionActive,
             activity = activity,
+            showBadges = showBadges,
             onClick = {
                 if (selection?.active == true) {
                     selection.toggle(item.mediaId)
@@ -123,18 +148,20 @@ internal fun MediaSlotTile(
 }
 
 @Composable
-private fun PlaceholderMediaTile(cloudCopyDescription: String) {
+private fun PlaceholderMediaTile(cloudCopyDescription: String, showBadges: Boolean = true) {
     Box(
         modifier = Modifier
             .aspectRatio(1f)
             .background(MaterialTheme.colorScheme.surfaceVariant)
             .copyAvailabilitySemantics(cloudCopyDescription),
     ) {
-        RemoteCloudIndicator(
-            modifier = Modifier
-                .align(Alignment.TopEnd)
-                .padding(5.dp),
-        )
+        if (showBadges) {
+            RemoteCloudIndicator(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(5.dp),
+            )
+        }
     }
 }
 
@@ -148,6 +175,7 @@ private fun MediaTile(
     selected: Boolean,
     selectionActive: Boolean,
     activity: MediaTileActivity?,
+    showBadges: Boolean,
     onClick: () -> Unit,
     onLongPress: (() -> Unit)?,
 ) {
@@ -222,7 +250,7 @@ private fun MediaTile(
                     .align(Alignment.TopEnd)
                     .padding(4.dp),
             )
-        } else if (item.hasLocalCopy || item.hasRemoteCopy) {
+        } else if (showBadges && (item.hasLocalCopy || item.hasRemoteCopy)) {
             Row(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
@@ -265,7 +293,7 @@ private fun MediaTile(
             )
         }
 
-        if (item.isVideo) {
+        if (showBadges && item.isVideo) {
             Text(
                 text = stringResource(R.string.media_video_badge),
                 modifier = Modifier
