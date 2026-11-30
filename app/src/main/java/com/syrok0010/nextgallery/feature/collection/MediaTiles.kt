@@ -117,6 +117,7 @@ internal fun MediaSlotTile(
     /** Reads snapshot state, so only tiles whose activity changed recompose. */
     tileActivity: (MediaItem) -> MediaTileActivity? = { null },
     showBadges: Boolean = true,
+    imagePurpose: MediaImagePurpose = MediaImagePurpose.TimelineThumbnail,
     requestFactory: MediaImageRequestFactory = koinInject(),
 ) {
     val item = slot.mediaItem
@@ -147,6 +148,7 @@ internal fun MediaSlotTile(
             selectionActive = selectionActive,
             activity = activity,
             showBadges = showBadges,
+            imagePurpose = imagePurpose,
             onClick = {
                 if (selection?.active == true) {
                     selection.toggle(item.mediaId)
@@ -189,6 +191,7 @@ private fun MediaTile(
     selectionActive: Boolean,
     activity: MediaTileActivity?,
     showBadges: Boolean,
+    imagePurpose: MediaImagePurpose,
     onClick: () -> Unit,
     onLongPress: (() -> Unit)?,
 ) {
@@ -242,7 +245,7 @@ private fun MediaTile(
     ) {
         MediaAssetImage(
             item = item,
-            purpose = MediaImagePurpose.TimelineThumbnail,
+            purpose = imagePurpose,
             contentDescription = item.displayName,
             modifier = Modifier
                 .fillMaxSize()

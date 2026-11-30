@@ -521,6 +521,14 @@ internal fun MediaGridZoomOverlay(
                         viewportHeightPx = viewportHeightPx,
                         frameProvider = frameProvider,
                         requestFactory = requestFactory,
+                        loImagePurpose = MediaImagePurpose.TimelineThumbnail,
+                        hiImagePurpose = MediaImagePurpose.DenseTimelineThumbnail,
+                        maxLoSlotsPerSection = maxSlotsVisibleAtColumns(
+                            viewportHeightPx = viewportHeightPx,
+                            tileSizePx = baseTilePx.toFloat(),
+                            gapPx = gapPx,
+                            columns = minMonthsCols,
+                        ),
                     )
                 }
 
@@ -597,6 +605,8 @@ internal fun MediaGridZoomOverlay(
                         viewportHeightPx = viewportHeightPx,
                         frameProvider = frameProvider,
                         requestFactory = requestFactory,
+                        loImagePurpose = MediaImagePurpose.DenseTimelineThumbnail,
+                        hiImagePurpose = MediaImagePurpose.DenseTimelineThumbnail,
                     )
                 }
             }
@@ -615,6 +625,9 @@ private fun <T> SameGroupingMorphSections(
     viewportHeightPx: Float,
     frameProvider: () -> MediaGridZoomFrame,
     requestFactory: MediaImageRequestFactory,
+    loImagePurpose: MediaImagePurpose = MediaImagePurpose.TimelineThumbnail,
+    hiImagePurpose: MediaImagePurpose = MediaImagePurpose.TimelineThumbnail,
+    maxLoSlotsPerSection: Int = Int.MAX_VALUE,
 ) {
     val headerHeightInt = headerHeightPx.roundToInt().coerceAtLeast(1)
     val viewportHeightInt = viewportHeightPx.roundToInt().coerceAtLeast(1)
@@ -623,6 +636,11 @@ private fun <T> SameGroupingMorphSections(
         content = {
             sections.forEach { section ->
                 val slots = slotsOf(section)
+                val loSlots = if (slots.size > maxLoSlotsPerSection) {
+                    slots.subList(0, maxLoSlotsPerSection)
+                } else {
+                    slots
+                }
                 headerContent(section)
                 Box(
                     modifier = Modifier
@@ -658,9 +676,10 @@ private fun <T> SameGroupingMorphSections(
                         alphaOf = { it.alphaHi },
                         frameProvider = frameProvider,
                         requestFactory = requestFactory,
+                        imagePurpose = hiImagePurpose,
                     )
                     MorphTileGrid(
-                        slots = slots,
+                        slots = loSlots,
                         baseTilePx = baseTilePx,
                         gapPx = gapPx,
                         viewportHeightInt = viewportHeightInt,
@@ -668,6 +687,7 @@ private fun <T> SameGroupingMorphSections(
                         alphaOf = { it.alphaLo },
                         frameProvider = frameProvider,
                         requestFactory = requestFactory,
+                        imagePurpose = loImagePurpose,
                     )
                 }
             }
@@ -946,6 +966,7 @@ private fun MonthsToYearsMorphSections(
                         alphaOf = { it.alphaHi },
                         frameProvider = frameProvider,
                         requestFactory = requestFactory,
+                        imagePurpose = MediaImagePurpose.DenseTimelineThumbnail,
                     )
                 }
             },
@@ -1000,6 +1021,7 @@ private fun MonthsToYearsMorphSections(
                         alphaOf = { it.alphaLo },
                         frameProvider = frameProvider,
                         requestFactory = requestFactory,
+                        imagePurpose = MediaImagePurpose.DenseTimelineThumbnail,
                     )
                 }
             },
@@ -1044,6 +1066,17 @@ private fun MonthsToYearsMorphSections(
  * in the placement phase using [frameProvider]. Because tiles in a single grid layer never
  * overlap, per-tile alpha avoids allocating any offscreen compositing FBO.
  */
+private fun maxSlotsVisibleAtColumns(
+    viewportHeightPx: Float,
+    tileSizePx: Float,
+    gapPx: Float,
+    columns: Int,
+): Int {
+    val rowStep = (tileSizePx + gapPx).coerceAtLeast(1f)
+    val rows = ceil((viewportHeightPx * ViewportOverscanFactor) / rowStep).toInt() + 1
+    return (rows * columns).coerceAtLeast(columns)
+}
+
 @Composable
 private fun MorphTileGrid(
     slots: List<MediaSlot>,
@@ -1054,11 +1087,16 @@ private fun MorphTileGrid(
     alphaOf: (MediaGridZoomFrame) -> Float,
     frameProvider: () -> MediaGridZoomFrame,
     requestFactory: MediaImageRequestFactory,
+    imagePurpose: MediaImagePurpose = MediaImagePurpose.TimelineThumbnail,
 ) {
     Layout(
         content = {
             slots.forEach { slot ->
-                MorphTile(slot = slot, requestFactory = requestFactory)
+                MorphTile(
+                    slot = slot,
+                    imagePurpose = imagePurpose,
+                    requestFactory = requestFactory,
+                )
             }
         },
         modifier = Modifier.fillMaxWidth(),
@@ -1093,7 +1131,11 @@ private fun MorphTileGrid(
 }
 
 @Composable
-private fun MorphTile(slot: MediaSlot, requestFactory: MediaImageRequestFactory) {
+private fun MorphTile(
+    slot: MediaSlot,
+    imagePurpose: MediaImagePurpose,
+    requestFactory: MediaImageRequestFactory,
+) {
     val item = slot.mediaItem
     if (item == null) {
         Box(
@@ -1104,7 +1146,7 @@ private fun MorphTile(slot: MediaSlot, requestFactory: MediaImageRequestFactory)
     } else {
         MediaAssetImage(
             item = item,
-            purpose = MediaImagePurpose.TimelineThumbnail,
+            purpose = imagePurpose,
             contentDescription = item.displayName,
             modifier = Modifier
                 .fillMaxSize()

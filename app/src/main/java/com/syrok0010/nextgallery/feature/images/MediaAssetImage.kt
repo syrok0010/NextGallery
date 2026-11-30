@@ -25,6 +25,7 @@ import org.koin.compose.koinInject
 
 internal enum class MediaImagePurpose {
     TimelineThumbnail,
+    DenseTimelineThumbnail,
     DetailPreview,
     Original,
 }
@@ -171,18 +172,42 @@ private fun remoteRequestPlan(
 ): MediaImageRequestPlan {
     val urls = MemoriesAssetUrlFactory.urlsFor(assetRef, credentials.serverUrl)
     return when (purpose) {
-        MediaImagePurpose.TimelineThumbnail -> MediaImageRequestPlan(
-            primary = ImageRequest
-                .Builder(context)
-                .data(
-                    thumbnailRequest(
-                        credentials,
-                        assetRef.photoFileId,
-                        item.etag,
-                        indexedAtEpochSeconds = item.indexedAtEpochSeconds,
-                    ),
-                ).build(),
-        )
+        MediaImagePurpose.TimelineThumbnail -> {
+            val req = thumbnailRequest(
+                credentials,
+                assetRef.photoFileId,
+                item.etag,
+                indexedAtEpochSeconds = item.indexedAtEpochSeconds,
+            )
+            MediaImageRequestPlan(
+                primary = ImageRequest
+                    .Builder(context)
+                    .data(req)
+                    .size(DEFAULT_THUMBNAIL_SIZE, DEFAULT_THUMBNAIL_SIZE)
+                    .scale(Scale.FILL)
+                    .build(),
+            )
+        }
+
+        MediaImagePurpose.DenseTimelineThumbnail -> {
+            val req = thumbnailRequest(
+                credentials,
+                assetRef.photoFileId,
+                item.etag,
+                indexedAtEpochSeconds = item.indexedAtEpochSeconds,
+            )
+            val fullKey = req.key.coilMemoryCacheKey()
+            MediaImageRequestPlan(
+                primary = ImageRequest
+                    .Builder(context)
+                    .data(req)
+                    .memoryCacheKey("$fullKey:dense")
+                    .placeholderMemoryCacheKey(fullKey)
+                    .size(DENSE_THUMBNAIL_SIZE, DENSE_THUMBNAIL_SIZE)
+                    .scale(Scale.FILL)
+                    .build(),
+            )
+        }
 
         MediaImagePurpose.DetailPreview -> MediaImageRequestPlan(
             primary = authenticatedImageRequest(context, urls.detailPreviewUrl, credentials),
@@ -210,10 +235,13 @@ private fun localRequest(
     purpose: MediaImagePurpose,
 ): ImageRequest {
     val cacheKey = assetRef.coilCacheKey()
+    val isThumbnail =
+        purpose == MediaImagePurpose.TimelineThumbnail ||
+            purpose == MediaImagePurpose.DenseTimelineThumbnail
     return ImageRequest
         .Builder(context)
         .data(
-            if (purpose == MediaImagePurpose.TimelineThumbnail) {
+            if (isThumbnail) {
                 LocalThumbnailRequest(
                     contentUri = assetRef.contentUri,
                     cacheKey = cacheKey,
@@ -224,12 +252,28 @@ private fun localRequest(
         ).memoryCacheKey("$cacheKey:$purpose")
         .diskCacheKey("$cacheKey:$purpose")
         .apply {
-            if (purpose == MediaImagePurpose.TimelineThumbnail) {
-                // One crop geometry for the thumbnail shared by grid, filmstrip and uploads.
-                size(DEFAULT_THUMBNAIL_SIZE, DEFAULT_THUMBNAIL_SIZE)
-                scale(Scale.FILL)
-            } else {
-                placeholderMemoryCacheKey("$cacheKey:${MediaImagePurpose.TimelineThumbnail}")
+            when (purpose) {
+                MediaImagePurpose.TimelineThumbnail -> {
+                    // One crop geometry for the thumbnail shared by grid, filmstrip and uploads.
+                    size(DEFAULT_THUMBNAIL_SIZE, DEFAULT_THUMBNAIL_SIZE)
+                    scale(Scale.FILL)
+                }
+
+                MediaImagePurpose.DenseTimelineThumbnail -> {
+                    // 16x smaller bitmap (128x128) for 15/20-col grids so hundreds of tiles fit
+                    // in Coil's memory cache without evicting visible months.
+                    size(DENSE_THUMBNAIL_SIZE, DENSE_THUMBNAIL_SIZE)
+                    scale(Scale.FILL)
+                    placeholderMemoryCacheKey("$cacheKey:${MediaImagePurpose.TimelineThumbnail}")
+                }
+
+                MediaImagePurpose.DetailPreview,
+                MediaImagePurpose.Original,
+                -> {
+                    placeholderMemoryCacheKey("$cacheKey:${MediaImagePurpose.TimelineThumbnail}")
+                }
             }
         }.build()
 }
+
+private const val DENSE_THUMBNAIL_SIZE = 128

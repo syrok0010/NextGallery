@@ -15,6 +15,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.syrok0010.nextgallery.core.media.MediaId
 import com.syrok0010.nextgallery.core.media.MediaItem
+import com.syrok0010.nextgallery.feature.images.MediaImagePurpose
 import com.syrok0010.nextgallery.feature.images.MediaImageRequestFactory
 import org.koin.compose.koinInject
 
@@ -70,9 +71,16 @@ internal fun MediaGrid(
                     selection = selection,
                     tileActivity = tileActivity,
                     showBadges = showBadges,
+                    imagePurpose = if (columns > DenseThumbnailColumnThreshold) {
+                        MediaImagePurpose.DenseTimelineThumbnail
+                    } else {
+                        MediaImagePurpose.TimelineThumbnail
+                    },
                     requestFactory = requestFactory,
                 )
             }
         }
     }
 }
+
+private const val DenseThumbnailColumnThreshold = 6
