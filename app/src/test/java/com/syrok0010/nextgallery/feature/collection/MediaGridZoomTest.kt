@@ -138,7 +138,7 @@ class MediaGridZoomTest {
 
         withZoomHarness(
             initialSlots = slots,
-            initialLevel = MediaGridZoomLevel.Days1,
+            initialLevel = MediaGridZoomLevel.Days2,
         ) { harness ->
             harness.state.onPinchStart()
             repeat(4) {
@@ -148,7 +148,7 @@ class MediaGridZoomTest {
             harness.state.onPinchEnd()
             harness.advancePastAnimation(durationMs = 400)
 
-            assertEquals(MediaGridZoomLevel.Days1, harness.state.settledLevel)
+            assertEquals(MediaGridZoomLevel.Days2, harness.state.settledLevel)
             assertEquals(0f, harness.state.rawZ, 0.001f)
             assertFalse(harness.state.isGestureActive)
         }

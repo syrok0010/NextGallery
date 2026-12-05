@@ -49,7 +49,7 @@ internal enum class MediaGridGrouping {
 }
 
 /**
- * Portrait timeline zoom levels modeled after Samsung Gallery (`1 / 3 / 4` Days, `7 / 12` Months).
+ * Timeline zoom levels (`2 / 3 / 4` Days, `7 / 12` Months).
  */
 internal enum class MediaGridZoomLevel(
     val columns: Int,
@@ -58,7 +58,7 @@ internal enum class MediaGridZoomLevel(
     val opensViewerOnTap: Boolean = true,
     val imagePurpose: MediaImagePurpose = MediaImagePurpose.TimelineThumbnail,
 ) {
-    Days1(columns = 1, grouping = MediaGridGrouping.Days, showBadges = true),
+    Days2(columns = 2, grouping = MediaGridGrouping.Days, showBadges = true),
     Days3(columns = 3, grouping = MediaGridGrouping.Days, showBadges = true),
     Days4(columns = 4, grouping = MediaGridGrouping.Days, showBadges = true),
     Months7(columns = 7, grouping = MediaGridGrouping.Months, showBadges = false),
