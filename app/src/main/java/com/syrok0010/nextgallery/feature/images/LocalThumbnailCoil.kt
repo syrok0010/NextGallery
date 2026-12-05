@@ -68,7 +68,10 @@ internal class LocalThumbnailFetcher(
 
         return ImageFetchResult(
             image = bitmap.asImage(),
-            isSampled = true,
+            // Each thumbnail purpose has its own memoryCacheKey; mark as unsampled so Coil
+            // serves aspect-fit video thumbnails (e.g. 236x512) synchronously from memory cache
+            // instead of rejecting them against Scale.FILL 512x512 and re-decoding from disk.
+            isSampled = false,
             dataSource = DataSource.DISK,
         )
     }
