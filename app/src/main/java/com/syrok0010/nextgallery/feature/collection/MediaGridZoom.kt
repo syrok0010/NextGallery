@@ -23,16 +23,13 @@ import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.util.lerp
 import com.syrok0010.nextgallery.core.media.MediaId
 import com.syrok0010.nextgallery.core.media.MediaItem
 import com.syrok0010.nextgallery.feature.images.MediaImagePurpose
 import java.time.LocalDate
 import java.time.YearMonth
 import kotlin.math.abs
-import kotlin.math.floor
 import kotlin.math.log2
-import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -80,171 +77,10 @@ internal enum class MediaGridZoomLevel(
     }
 }
 
-internal enum class ZoomOverlayBand(
-    val firstLevel: MediaGridZoomLevel,
-    val lastLevel: MediaGridZoomLevel,
-) {
-    Days(MediaGridZoomLevel.Days2, MediaGridZoomLevel.Days4),
-    DaysToMonths(MediaGridZoomLevel.Days4, MediaGridZoomLevel.Months6),
-    Months(MediaGridZoomLevel.Months6, MediaGridZoomLevel.Months15),
-    ;
-
-    val levelRange: IntRange
-        get() = firstLevel.ordinal..lastLevel.ordinal
-}
-
-internal data class MediaGridZoomFrame(
-    val rawZ: Float,
-    val z: Float,
-    val loLevel: MediaGridZoomLevel,
-    val hiLevel: MediaGridZoomLevel,
-    val t: Float,
-    val tileSizePx: Float,
-    val alphaLo: Float,
-    val alphaHi: Float,
-    val nearestLevel: MediaGridZoomLevel,
-)
-
-internal fun tileWidthForColumns(
-    viewportWidthPx: Float,
-    columns: Int,
-    horizontalPaddingPx: Float,
-    gapPx: Float,
-): Float {
-    val usable = (viewportWidthPx - horizontalPaddingPx * 2f - gapPx * (columns - 1)).coerceAtLeast(
-        1f,
-    )
-    return usable / columns
-}
-
-internal fun gridBodyHeightPx(
-    itemCount: Int,
-    columns: Int,
-    tileSizePx: Float,
-    gapPx: Float,
-): Float {
-    if (itemCount <= 0) return 0f
-    val rows = (itemCount + columns - 1) / columns
-    return rows * tileSizePx + (rows - 1).coerceAtLeast(0) * gapPx
-}
-
 /**
- * Resolves the active overlay band with hysteresis at integer level boundaries so snapping onto a
- * boundary (e.g. `Days4 -> Months6` landing on `z = 3.0`) never triggers a 1-frame band swap
- * right before handoff back to `LazyVerticalGrid`.
- */
-internal fun resolveOverlayBand(
-    rawZ: Float,
-    previousBand: ZoomOverlayBand?,
-    preferLowerBandAtBoundary: Boolean = false,
-): ZoomOverlayBand {
-    val levels = MediaGridZoomLevel.entries
-    if (previousBand != null) {
-        val range = previousBand.levelRange
-        val minAllowed = if (previousBand == ZoomOverlayBand.Days) {
-            Float.NEGATIVE_INFINITY
-        } else {
-            range.first.toFloat() - BandBoundaryEpsilon
-        }
-        val maxAllowed = if (previousBand == ZoomOverlayBand.Months) {
-            Float.POSITIVE_INFINITY
-        } else {
-            range.last.toFloat() + BandBoundaryEpsilon
-        }
-        if (rawZ in minAllowed..maxAllowed) {
-            return previousBand
-        }
-    }
-
-    val maxZ = levels.lastIndex.toFloat()
-    val effectiveZ = if (preferLowerBandAtBoundary && rawZ > 0f && rawZ <= maxZ) {
-        (rawZ - BandBoundaryEpsilon * 2f).coerceAtLeast(0f)
-    } else {
-        rawZ
-    }
-    val clampedZ = effectiveZ.coerceIn(0f, maxZ)
-    val atMax = clampedZ >= maxZ
-    val loIdx = if (atMax) levels.lastIndex else floor(clampedZ).toInt()
-    val hiIdx = if (atMax) levels.lastIndex else min(levels.lastIndex, loIdx + 1)
-    val lo = levels[loIdx]
-    val hi = levels[hiIdx]
-    return when {
-        lo.grouping == MediaGridGrouping.Days && hi.grouping == MediaGridGrouping.Days ->
-            ZoomOverlayBand.Days
-
-        lo.grouping == MediaGridGrouping.Days && hi.grouping == MediaGridGrouping.Months ->
-            ZoomOverlayBand.DaysToMonths
-
-        else -> ZoomOverlayBand.Months
-    }
-}
-
-internal fun computeGridZoomFrame(
-    rawZ: Float,
-    viewportWidthPx: Float,
-    horizontalPaddingPx: Float,
-    gapPx: Float,
-    band: ZoomOverlayBand,
-): MediaGridZoomFrame {
-    val levels = MediaGridZoomLevel.entries
-    val maxZ = levels.lastIndex.toFloat()
-    val clampedZ = rawZ.coerceIn(0f, maxZ)
-    val bandMin = band.firstLevel.ordinal
-    val bandMax = band.lastLevel.ordinal
-    val bandZ = clampedZ.coerceIn(bandMin.toFloat(), bandMax.toFloat())
-    val loIdx: Int
-    val hiIdx: Int
-    val t: Float
-    when {
-        bandMin == bandMax -> {
-            loIdx = bandMin
-            hiIdx = bandMin
-            t = 0f
-        }
-
-        bandZ >= bandMax.toFloat() -> {
-            loIdx = bandMax - 1
-            hiIdx = bandMax
-            t = 1f
-        }
-
-        else -> {
-            loIdx = floor(bandZ).toInt().coerceIn(bandMin, bandMax - 1)
-            hiIdx = (loIdx + 1).coerceAtMost(bandMax)
-            t = (bandZ - loIdx).coerceIn(0f, 1f)
-        }
-    }
-    val lo = levels[loIdx]
-    val hi = levels[hiIdx]
-
-    val loTile = tileWidthForColumns(viewportWidthPx, lo.columns, horizontalPaddingPx, gapPx)
-    val hiTile = tileWidthForColumns(viewportWidthPx, hi.columns, horizontalPaddingPx, gapPx)
-    var tileSize = lerp(loTile, hiTile, t)
-
-    // Soft rubber-band resistance past the outermost discrete levels.
-    if (rawZ < 0f) {
-        tileSize *= 1f + min(0.14f, -rawZ * 0.45f)
-    } else if (rawZ > maxZ) {
-        tileSize *= 1f - min(0.10f, (rawZ - maxZ) * 0.35f)
-    }
-
-    return MediaGridZoomFrame(
-        rawZ = rawZ,
-        z = clampedZ,
-        loLevel = lo,
-        hiLevel = hi,
-        t = t,
-        tileSizePx = tileSize,
-        alphaLo = 1f - t,
-        alphaHi = t,
-        nearestLevel = MediaGridZoomLevel.fromOrdinalCoerced(clampedZ.roundToInt()),
-    )
-}
-
-/**
- * Owns the full pinch-to-zoom lifecycle: continuous zoom coordinate, derived [layout], sticky
- * overlay band selection, discrete level settlement, focal-point anchor alignment, frame handoff
- * back to `LazyVerticalGrid`, and dense-level tap-to-months zoom-in.
+ * Owns the full pinch-to-zoom lifecycle: continuous zoom coordinate, derived [layout], discrete
+ * level settlement, focal-point anchor alignment, frame handoff back to `LazyVerticalGrid`, and
+ * dense-level tap-to-months zoom-in.
  */
 @Stable
 internal class MediaGridZoomState(
@@ -282,7 +118,6 @@ internal class MediaGridZoomState(
 
     private var isPinching by mutableStateOf(false)
     private var isSnapping by mutableStateOf(false)
-    private var latchedBand by mutableStateOf<ZoomOverlayBand?>(null)
 
     private var pinchStartLevel: MediaGridZoomLevel = initialLevel
     private var settleGeneration: Int = 0
@@ -291,13 +126,6 @@ internal class MediaGridZoomState(
     /** True while pinch, tap-zoom animation, or post-settle scroll handoff owns the grid. */
     val isGestureActive: Boolean
         get() = isPinching || isSnapping
-
-    /**
-     * Active overlay band. Reads only [latchedBand] during a gesture so moving within a band
-     * triggers zero recompositions in the overlay.
-     */
-    val activeBand: ZoomOverlayBand
-        get() = latchedBand ?: resolveOverlayBand(rawZ, previousBand = null)
 
     /**
      * Routes tile taps based on the active zoom level: dense overview (15-col Months) smoothly
@@ -314,16 +142,9 @@ internal class MediaGridZoomState(
             viewportTopPx = 0,
         )
         layout.measuredHeaderHeightPx()?.let { measuredHeaderHeightPx = it }
-        val target = MediaGridZoomLevel.MonthsTapTarget
-        val levelSpan = abs(rawZ - target.ordinal.toFloat())
-        val durationMs = (
-            TapZoomBaseDurationMs +
-                (levelSpan - 1f).coerceAtLeast(0f) *
-                TapZoomExtraPerLevelMs
-            ).roundToInt()
         settleTo(
-            target = target,
-            durationMs = durationMs,
+            target = MediaGridZoomLevel.MonthsTapTarget,
+            durationMs = TapZoomDurationMs,
             scrollTarget = ScrollTarget.MediaAnchor(item.mediaId),
         )
     }
@@ -339,7 +160,6 @@ internal class MediaGridZoomState(
             if (!wasSnapping) {
                 anchor = layout.anchorAt(focalYPx) ?: MediaGridZoomAnchor(0, 0)
                 layout.measuredHeaderHeightPx()?.let { measuredHeaderHeightPx = it }
-                latchedBand = null
             }
             isPinching = true
         }
@@ -349,13 +169,7 @@ internal class MediaGridZoomState(
         if (zoomChange <= 0f || !zoomChange.isFinite()) return
         val maxZ = MediaGridZoomLevel.entries.lastIndex.toFloat()
         val deltaZ = -log2(zoomChange) * PinchSensitivity
-        val nextZ = (rawZ + deltaZ).coerceIn(-OverscrollLimit, maxZ + OverscrollLimit)
-        rawZ = nextZ
-        latchedBand = resolveOverlayBand(
-            rawZ = nextZ,
-            previousBand = latchedBand,
-            preferLowerBandAtBoundary = deltaZ < 0f,
-        )
+        rawZ = (rawZ + deltaZ).coerceIn(-OverscrollLimit, maxZ + OverscrollLimit)
     }
 
     fun onPinchEnd() {
@@ -375,16 +189,10 @@ internal class MediaGridZoomState(
 
     private fun settleTo(target: MediaGridZoomLevel, durationMs: Int, scrollTarget: ScrollTarget) {
         val targetZ = target.ordinal.toFloat()
-        val preferLower = targetZ < rawZ
         val generation = ++settleGeneration
         snapJob?.cancel()
         isPinching = false
         isSnapping = true
-        latchedBand = resolveOverlayBand(
-            rawZ = rawZ,
-            previousBand = latchedBand,
-            preferLowerBandAtBoundary = preferLower,
-        )
         snapJob = scope.launch {
             try {
                 if (abs(rawZ - targetZ) >= 0.005f) {
@@ -397,11 +205,6 @@ internal class MediaGridZoomState(
                         ),
                     ) { value, _ ->
                         rawZ = value
-                        latchedBand = resolveOverlayBand(
-                            rawZ = value,
-                            previousBand = latchedBand,
-                            preferLowerBandAtBoundary = preferLower,
-                        )
                     }
                 }
                 rawZ = targetZ
@@ -412,12 +215,8 @@ internal class MediaGridZoomState(
                     // scroll, and wait one more frame to draw behind the overlay before revealing.
                     val scrollPosition = when (scrollTarget) {
                         ScrollTarget.None -> null
-
-                        is ScrollTarget.SlotAnchor ->
-                            resolveSlotAnchorScroll(layout, scrollTarget.anchor)
-
-                        is ScrollTarget.MediaAnchor ->
-                            resolveMediaAnchorScroll(layout, scrollTarget.mediaId)
+                        is ScrollTarget.SlotAnchor -> layout.scrollTargetFor(scrollTarget.anchor)
+                        is ScrollTarget.MediaAnchor -> layout.scrollTargetFor(scrollTarget.mediaId)
                     }
                     withFrameNanos { }
                     if (scrollPosition != null) {
@@ -428,7 +227,6 @@ internal class MediaGridZoomState(
             } finally {
                 if (settleGeneration == generation) {
                     isSnapping = false
-                    latchedBand = null
                     snapJob = null
                 }
             }
@@ -456,38 +254,6 @@ internal fun rememberMediaGridZoomState(
             measured = { gridState.measuredItems() },
             scrollToGridItem = { index, offsetPx -> gridState.scrollToItem(index, offsetPx) },
         )
-    }
-}
-
-private fun resolveSlotAnchorScroll(
-    layout: MediaGridLayout,
-    anchor: MediaGridZoomAnchor,
-): Pair<Int, Int> {
-    if (layout.items.isEmpty()) return 0 to 0
-    val itemIndex = layout.items.indexOfFirst { item ->
-        item is MediaGridItem.Slot && item.slotIndex >= anchor.slotIndex
-    }
-    if (itemIndex < 0) return 0 to 0
-    return if (anchor.viewportTopPx == 0) {
-        includeLeadingHeader(layout, itemIndex) to 0
-    } else {
-        itemIndex to -anchor.viewportTopPx
-    }
-}
-
-private fun resolveMediaAnchorScroll(layout: MediaGridLayout, mediaId: MediaId): Pair<Int, Int>? {
-    val itemIndex = layout.gridIndexOf(mediaId) ?: return null
-    return includeLeadingHeader(layout, itemIndex) to 0
-}
-
-private fun includeLeadingHeader(layout: MediaGridLayout, itemIndex: Int): Int {
-    if (itemIndex <= 0) return 0
-    return when (layout.items[itemIndex - 1]) {
-        is MediaGridItem.DayHeader,
-        is MediaGridItem.MonthHeader,
-        -> itemIndex - 1
-
-        is MediaGridItem.Slot -> itemIndex
     }
 }
 
@@ -545,7 +311,5 @@ internal fun dayIdToYearMonth(dayId: Int): YearMonth =
 private const val PinchSensitivity = 2.2f
 private const val PinchSlop = 0.03f
 private const val OverscrollLimit = 0.25f
-private const val BandBoundaryEpsilon = 0.001f
 private const val SnapDurationMs = 220
-private const val TapZoomBaseDurationMs = 280
-private const val TapZoomExtraPerLevelMs = 100
+private const val TapZoomDurationMs = 280

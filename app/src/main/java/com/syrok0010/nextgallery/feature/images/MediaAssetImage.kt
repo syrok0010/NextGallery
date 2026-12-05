@@ -251,8 +251,8 @@ private fun localRequest(
                 }
 
                 MediaImagePurpose.DenseTimelineThumbnail -> {
-                    // 16x smaller bitmap (128x128) for 15/20-col grids so hundreds of tiles fit
-                    // in Coil's memory cache without evicting visible months.
+                    // 16x smaller bitmap (128x128) for dense (15-col) grids so hundreds of tiles
+                    // fit in Coil's memory cache without evicting visible months.
                     size(DENSE_THUMBNAIL_SIZE, DENSE_THUMBNAIL_SIZE)
                     scale(Scale.FILL)
                     placeholderMemoryCacheKey("$cacheKey:${MediaImagePurpose.TimelineThumbnail}")

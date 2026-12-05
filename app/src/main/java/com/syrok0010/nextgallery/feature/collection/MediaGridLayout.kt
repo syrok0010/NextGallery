@@ -118,6 +118,40 @@ internal class MediaGridLayout(
         (gridIndexOf(mediaId)?.let(items::get) as? MediaGridItem.Slot)?.slotIndex
 
     /**
+     * Where the lazy grid scrolls so that [anchor] stays at its [MediaGridZoomAnchor.viewportTopPx],
+     * or includes its leading section header when anchored at the top of the viewport.
+     */
+    fun scrollTargetFor(anchor: MediaGridZoomAnchor): Pair<Int, Int> {
+        if (items.isEmpty()) return 0 to 0
+        val itemIndex = items.indexOfFirst { item ->
+            item is MediaGridItem.Slot && item.slotIndex >= anchor.slotIndex
+        }
+        if (itemIndex < 0) return 0 to 0
+        return if (anchor.viewportTopPx == 0) {
+            includeLeadingHeader(itemIndex) to 0
+        } else {
+            itemIndex to -anchor.viewportTopPx
+        }
+    }
+
+    /** Where the lazy grid scrolls to show [mediaId] along with its leading section header. */
+    fun scrollTargetFor(mediaId: MediaId): Pair<Int, Int>? {
+        val itemIndex = gridIndexOf(mediaId) ?: return null
+        return includeLeadingHeader(itemIndex) to 0
+    }
+
+    private fun includeLeadingHeader(itemIndex: Int): Int {
+        if (itemIndex <= 0) return 0
+        return when (items[itemIndex - 1]) {
+            is MediaGridItem.DayHeader,
+            is MediaGridItem.MonthHeader,
+            -> itemIndex - 1
+
+            is MediaGridItem.Slot -> itemIndex
+        }
+    }
+
+    /**
      * The media tile under [point]. Unless [exact], over a header, a gap or the empty end of a row
      * the last tile before the point in reading order stands in, so a drag follows the finger
      * without jumps.

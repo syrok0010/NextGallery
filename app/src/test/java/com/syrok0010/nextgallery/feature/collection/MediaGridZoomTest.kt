@@ -400,24 +400,6 @@ class MediaGridZoomTest {
     }
 
     @Test
-    fun `days to months header metrics zip day gaps shut before opening month header`() {
-        val mid = daysToMonthsHeaderMetrics(t = 0.5f)
-        assertTrue(mid.dayHeaderFraction in 0.35f..0.45f)
-        assertEquals(0f, mid.leavingHeaderAlpha, 0.001f)
-        assertEquals(0f, mid.monthHeaderFraction, 0.001f)
-        assertEquals(0f, mid.monthTextAlpha, 0.001f)
-
-        val nearDays = daysToMonthsHeaderMetrics(t = 0.125f)
-        assertTrue(nearDays.dayHeaderFraction > 0.8f)
-        assertEquals(0.5f, nearDays.leavingHeaderAlpha, 0.02f)
-
-        val nearMonths = daysToMonthsHeaderMetrics(t = 0.91f)
-        assertEquals(0f, nearMonths.dayHeaderFraction, 0.001f)
-        assertTrue(nearMonths.monthHeaderFraction > 0.65f)
-        assertEquals(0.5f, nearMonths.monthTextAlpha, 0.05f)
-    }
-
-    @Test
     fun `resolveOverlayBand keeps active band at integer boundaries to avoid snap flicker`() {
         assertEquals(
             ZoomOverlayBand.DaysToMonths,

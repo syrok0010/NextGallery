@@ -10,6 +10,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -31,17 +33,40 @@ import com.syrok0010.nextgallery.feature.images.MediaImagePurpose
 import com.syrok0010.nextgallery.feature.images.MediaImageRequestFactory
 import java.time.YearMonth
 import kotlin.math.ceil
+import kotlin.math.floor
+import kotlin.math.min
 import kotlin.math.roundToInt
 import org.koin.compose.koinInject
 
-internal data class AnchoredZoomWindow(val startSlotIndex: Int, val slots: List<MediaSlot>)
+internal enum class ZoomOverlayBand(
+    val firstLevel: MediaGridZoomLevel,
+    val lastLevel: MediaGridZoomLevel,
+) {
+    Days(MediaGridZoomLevel.Days2, MediaGridZoomLevel.Days4),
+    DaysToMonths(MediaGridZoomLevel.Days4, MediaGridZoomLevel.Months6),
+    Months(MediaGridZoomLevel.Months6, MediaGridZoomLevel.Months15),
+    ;
 
-internal data class DaysToMonthsHeaderMetrics(
-    val dayHeaderFraction: Float,
-    val leavingHeaderAlpha: Float,
-    val monthHeaderFraction: Float,
-    val monthTextAlpha: Float,
+    val levelRange: IntRange
+        get() = firstLevel.ordinal..lastLevel.ordinal
+}
+
+internal data class MediaGridZoomFrame(
+    val rawZ: Float,
+    val z: Float,
+    val loLevel: MediaGridZoomLevel,
+    val hiLevel: MediaGridZoomLevel,
+    val t: Float,
+    val tileSizePx: Float,
+    val alphaLo: Float,
+    val alphaHi: Float,
+    val nearestLevel: MediaGridZoomLevel,
 )
+
+internal data class AnchoredZoomWindow(val startSlotIndex: Int, val slots: List<MediaSlot>) {
+    val slotRange: IntRange
+        get() = startSlotIndex until (startSlotIndex + slots.size)
+}
 
 private data class ZoomDaySection(
     val dayId: Int,
@@ -81,13 +106,133 @@ private data class MorphOverlayContext(
 }
 
 @VisibleForTesting
-internal fun daysToMonthsHeaderMetrics(t: Float): DaysToMonthsHeaderMetrics =
-    DaysToMonthsHeaderMetrics(
-        dayHeaderFraction = clampedProgress(from = DayGapCollapseEnd, to = 0f, value = t),
-        leavingHeaderAlpha = clampedProgress(from = LeavingHeaderCutoff, to = 0f, value = t),
-        monthHeaderFraction = clampedProgress(from = MonthHeaderOpenStart, to = 1f, value = t),
-        monthTextAlpha = clampedProgress(from = MonthTextRevealStart, to = 1f, value = t),
+internal fun tileWidthForColumns(
+    viewportWidthPx: Float,
+    columns: Int,
+    horizontalPaddingPx: Float,
+    gapPx: Float,
+): Float {
+    val usable = (viewportWidthPx - horizontalPaddingPx * 2f - gapPx * (columns - 1)).coerceAtLeast(
+        1f,
     )
+    return usable / columns
+}
+
+internal fun gridBodyHeightPx(
+    itemCount: Int,
+    columns: Int,
+    tileSizePx: Float,
+    gapPx: Float,
+): Float {
+    if (itemCount <= 0) return 0f
+    val rows = (itemCount + columns - 1) / columns
+    return rows * tileSizePx + (rows - 1).coerceAtLeast(0) * gapPx
+}
+
+/**
+ * Resolves the active overlay band with hysteresis at integer level boundaries so snapping onto a
+ * boundary (e.g. `Days4 -> Months6` landing on `z = 3.0`) never triggers a 1-frame band swap
+ * right before handoff back to `LazyVerticalGrid`.
+ */
+@VisibleForTesting
+internal fun resolveOverlayBand(
+    rawZ: Float,
+    previousBand: ZoomOverlayBand?,
+    preferLowerBandAtBoundary: Boolean = false,
+): ZoomOverlayBand {
+    val levels = MediaGridZoomLevel.entries
+    if (previousBand != null) {
+        val range = previousBand.levelRange
+        val minAllowed = if (previousBand == ZoomOverlayBand.Days) {
+            Float.NEGATIVE_INFINITY
+        } else {
+            range.first.toFloat() - BandBoundaryEpsilon
+        }
+        val maxAllowed = if (previousBand == ZoomOverlayBand.Months) {
+            Float.POSITIVE_INFINITY
+        } else {
+            range.last.toFloat() + BandBoundaryEpsilon
+        }
+        if (rawZ in minAllowed..maxAllowed) {
+            return previousBand
+        }
+    }
+
+    val maxZ = levels.lastIndex.toFloat()
+    val effectiveZ = if (preferLowerBandAtBoundary && rawZ > 0f && rawZ <= maxZ) {
+        (rawZ - BandBoundaryEpsilon * 2f).coerceAtLeast(0f)
+    } else {
+        rawZ
+    }
+    val clampedZ = effectiveZ.coerceIn(0f, maxZ)
+    val atMax = clampedZ >= maxZ
+    val loIdx = if (atMax) levels.lastIndex else floor(clampedZ).toInt()
+    val hiIdx = if (atMax) levels.lastIndex else min(levels.lastIndex, loIdx + 1)
+    val lo = levels[loIdx]
+    val hi = levels[hiIdx]
+    return when {
+        lo.grouping == MediaGridGrouping.Days && hi.grouping == MediaGridGrouping.Days ->
+            ZoomOverlayBand.Days
+
+        lo.grouping == MediaGridGrouping.Days && hi.grouping == MediaGridGrouping.Months ->
+            ZoomOverlayBand.DaysToMonths
+
+        else -> ZoomOverlayBand.Months
+    }
+}
+
+@VisibleForTesting
+internal fun computeGridZoomFrame(
+    rawZ: Float,
+    viewportWidthPx: Float,
+    horizontalPaddingPx: Float,
+    gapPx: Float,
+    band: ZoomOverlayBand,
+): MediaGridZoomFrame {
+    val levels = MediaGridZoomLevel.entries
+    val maxZ = levels.lastIndex.toFloat()
+    val clampedZ = rawZ.coerceIn(0f, maxZ)
+    val bandMin = band.firstLevel.ordinal
+    val bandMax = band.lastLevel.ordinal
+    val bandZ = clampedZ.coerceIn(bandMin.toFloat(), bandMax.toFloat())
+    val loIdx: Int
+    val hiIdx: Int
+    val t: Float
+    if (bandZ >= bandMax.toFloat()) {
+        loIdx = bandMax - 1
+        hiIdx = bandMax
+        t = 1f
+    } else {
+        loIdx = floor(bandZ).toInt().coerceIn(bandMin, bandMax - 1)
+        hiIdx = (loIdx + 1).coerceAtMost(bandMax)
+        t = (bandZ - loIdx).coerceIn(0f, 1f)
+    }
+    val lo = levels[loIdx]
+    val hi = levels[hiIdx]
+
+    val loTile = tileWidthForColumns(viewportWidthPx, lo.columns, horizontalPaddingPx, gapPx)
+    val hiTile = tileWidthForColumns(viewportWidthPx, hi.columns, horizontalPaddingPx, gapPx)
+    var tileSize = lerp(loTile, hiTile, t)
+
+    // Soft rubber-band resistance past the outermost discrete levels.
+    if (rawZ < 0f) {
+        tileSize *= 1f + min(0.14f, -rawZ * 0.45f)
+    } else if (rawZ > maxZ) {
+        tileSize *= 1f - min(0.10f, (rawZ - maxZ) * 0.35f)
+    }
+
+    return MediaGridZoomFrame(
+        rawZ = rawZ,
+        z = clampedZ,
+        loLevel = lo,
+        hiLevel = hi,
+        t = t,
+        tileSizePx = tileSize,
+        alphaLo = 1f - t,
+        alphaHi = t,
+        nearestLevel = MediaGridZoomLevel.fromOrdinalCoerced(clampedZ.roundToInt()),
+    )
+}
 
 private fun clampedProgress(from: Float, to: Float, value: Float): Float =
     ((value - from) / (to - from)).coerceIn(0f, 1f)
@@ -251,8 +396,8 @@ private fun computeOverlayOffsetY(
  * Per-section morphing overlay shown only while [zoomState] has an active pinch or tap-zoom.
  *
  * Performance architecture:
- * - [MediaGridZoomState.rawZ] is NEVER read in Composition while moving within a band; it is read
- *   only in Placement and Draw phases.
+ * - [MediaGridZoomState.rawZ] is NEVER read directly in Composition; [activeBand] is derived with
+ *   boundary hysteresis so moving within a band triggers zero recompositions.
  * - Every tile is measured ONCE at a fixed `baseTilePx` and resized smoothly via GPU
  *   `placeWithLayer` scaling from `(0, 0)`.
  * - Composed windows are tightly bounded around [MediaGridZoomState.anchor] for the active band,
@@ -267,9 +412,25 @@ internal fun MediaGridZoomOverlay(
     val slots = zoomState.slots
     if (!zoomState.isGestureActive || slots.isEmpty()) return
 
+    val activeBand by remember(zoomState) {
+        var previousBand: ZoomOverlayBand? = null
+        var previousRawZ: Float? = null
+        derivedStateOf {
+            val rawZ = zoomState.rawZ
+            val preferLower = previousRawZ?.let { rawZ < it } ?: false
+            val next = resolveOverlayBand(
+                rawZ = rawZ,
+                previousBand = previousBand,
+                preferLowerBandAtBoundary = preferLower,
+            )
+            previousBand = next
+            previousRawZ = rawZ
+            next
+        }
+    }
+
     val anchor = zoomState.anchor
     val density = LocalDensity.current
-    val activeBand = zoomState.activeBand
 
     BoxWithConstraints(
         modifier = Modifier
@@ -360,13 +521,21 @@ internal fun MediaGridZoomOverlay(
                 }
 
                 ZoomOverlayBand.DaysToMonths -> {
-                    val visibleMonths = rememberAnchoredMonths(
-                        slots = slots,
-                        ctx = ctx,
-                        loColumns = loBandLevel.columns,
-                        maxColumns = hiBandLevel.columns,
-                        sectionKeyOf = { it.dayId },
-                    )
+                    val visibleMonths = remember(slots, ctx, loBandLevel, hiBandLevel) {
+                        val window = sliceAnchoredWindow(
+                            slots = slots,
+                            anchor = ctx.anchor,
+                            viewportWidthPx = ctx.viewportWidthPx,
+                            viewportHeightPx = ctx.viewportHeightPx,
+                            horizontalPaddingPx = ctx.horizontalPaddingPx,
+                            gapPx = ctx.gapPx,
+                            headerHeightPx = ctx.headerHeightPx,
+                            loColumns = loBandLevel.columns,
+                            maxColumnsInBand = hiBandLevel.columns,
+                            sectionKeyOf = { it.dayId },
+                        )
+                        groupWindowByMonth(window)
+                    }
                     DaysToMonthsMorphSections(
                         months = visibleMonths,
                         loColumns = loBandLevel.columns,
@@ -376,13 +545,42 @@ internal fun MediaGridZoomOverlay(
                 }
 
                 ZoomOverlayBand.Months -> {
-                    val visibleMonths = rememberAnchoredMonths(
-                        slots = slots,
-                        ctx = ctx,
-                        loColumns = loBandLevel.columns,
-                        maxColumns = hiBandLevel.columns,
-                        sectionKeyOf = { dayIdToYearMonth(it.dayId) },
-                    )
+                    val (visibleMonths, loSlotRange) = remember(
+                        slots,
+                        ctx,
+                        loBandLevel,
+                        hiBandLevel,
+                    ) {
+                        val sectionKeyOf: (MediaSlot) -> Any = { dayIdToYearMonth(it.dayId) }
+                        val hiWindow = sliceAnchoredWindow(
+                            slots = slots,
+                            anchor = ctx.anchor,
+                            viewportWidthPx = ctx.viewportWidthPx,
+                            viewportHeightPx = ctx.viewportHeightPx,
+                            horizontalPaddingPx = ctx.horizontalPaddingPx,
+                            gapPx = ctx.gapPx,
+                            headerHeightPx = ctx.headerHeightPx,
+                            loColumns = loBandLevel.columns,
+                            maxColumnsInBand = hiBandLevel.columns,
+                            sectionKeyOf = sectionKeyOf,
+                        )
+                        // In the 6 <-> 15 col band, the 15-col window covers ~5x more slots than
+                        // fit on screen at 6 columns. Keep the 6-col (512px) layer tightly bounded
+                        // to what is actually visible at 6 columns.
+                        val loWindow = sliceAnchoredWindow(
+                            slots = slots,
+                            anchor = ctx.anchor,
+                            viewportWidthPx = ctx.viewportWidthPx,
+                            viewportHeightPx = ctx.viewportHeightPx,
+                            horizontalPaddingPx = ctx.horizontalPaddingPx,
+                            gapPx = ctx.gapPx,
+                            headerHeightPx = ctx.headerHeightPx,
+                            loColumns = loBandLevel.columns,
+                            maxColumnsInBand = loBandLevel.columns,
+                            sectionKeyOf = sectionKeyOf,
+                        )
+                        groupWindowByMonth(hiWindow) to loWindow.slotRange
+                    }
                     SameGroupingMorphSections(
                         sections = visibleMonths,
                         startSlotIndexOf = { it.startSlotIndex },
@@ -391,36 +589,13 @@ internal fun MediaGridZoomOverlay(
                         ctx = ctx,
                         loImagePurpose = loBandLevel.imagePurpose,
                         hiImagePurpose = hiBandLevel.imagePurpose,
+                        loSlotRange = loSlotRange,
                     )
                 }
             }
         }
     }
 }
-
-@Composable
-private fun rememberAnchoredMonths(
-    slots: List<MediaSlot>,
-    ctx: MorphOverlayContext,
-    loColumns: Int,
-    maxColumns: Int,
-    sectionKeyOf: (MediaSlot) -> Any,
-): List<ZoomMonthSection> =
-    remember(slots, ctx, loColumns, maxColumns) {
-        val window = sliceAnchoredWindow(
-            slots = slots,
-            anchor = ctx.anchor,
-            viewportWidthPx = ctx.viewportWidthPx,
-            viewportHeightPx = ctx.viewportHeightPx,
-            horizontalPaddingPx = ctx.horizontalPaddingPx,
-            gapPx = ctx.gapPx,
-            headerHeightPx = ctx.headerHeightPx,
-            loColumns = loColumns,
-            maxColumnsInBand = maxColumns,
-            sectionKeyOf = sectionKeyOf,
-        )
-        groupWindowByMonth(window)
-    }
 
 private fun interpolatedBodyHeight(
     loCount: Int,
@@ -456,10 +631,12 @@ private fun <T> SameGroupingMorphSections(
     ctx: MorphOverlayContext,
     loImagePurpose: MediaImagePurpose,
     hiImagePurpose: MediaImagePurpose,
+    loSlotRange: IntRange? = null,
 ) {
     Layout(
         content = {
             sections.fastForEach { section ->
+                val sectionStart = startSlotIndexOf(section)
                 val slots = slotsOf(section)
                 headerContent(section)
                 Box(
@@ -467,13 +644,29 @@ private fun <T> SameGroupingMorphSections(
                         .fillMaxWidth()
                         .clipToMorphBodyHeight(slots.size, slots.size, ctx),
                 ) {
-                    MorphTileGrid(
-                        slots = slots,
-                        ctx = ctx,
-                        columnsOf = { it.loLevel.columns },
-                        alphaOf = { it.alphaLo },
-                        imagePurpose = loImagePurpose,
-                    )
+                    if (loSlotRange == null) {
+                        MorphTileGrid(
+                            slots = slots,
+                            ctx = ctx,
+                            columnsOf = { it.loLevel.columns },
+                            alphaOf = { it.alphaLo },
+                            imagePurpose = loImagePurpose,
+                        )
+                    } else if (!loSlotRange.isEmpty()) {
+                        val localStart = (loSlotRange.first - sectionStart).coerceIn(0, slots.size)
+                        val localEnd = (loSlotRange.last + 1 - sectionStart)
+                            .coerceIn(localStart, slots.size)
+                        if (localStart < localEnd) {
+                            MorphTileGrid(
+                                slots = slots.subList(localStart, localEnd),
+                                ctx = ctx,
+                                columnsOf = { it.loLevel.columns },
+                                alphaOf = { it.alphaLo },
+                                imagePurpose = loImagePurpose,
+                                firstSlotOffset = localStart,
+                            )
+                        }
+                    }
                     MorphTileGrid(
                         slots = slots,
                         ctx = ctx,
@@ -544,6 +737,10 @@ private fun <T> SameGroupingMorphSections(
 
 /**
  * Single-crossfade zipper transition between Days (4 cols) and Months (6 cols).
+ *
+ * Month boundaries keep a constant [MorphOverlayContext.headerHeightPx] gap (day header fades out
+ * in place, month header fades in at the end), while intra-month day gaps linearly converge from
+ * `headerHeightPx` to `gapPx` so rows zip cleanly into the continuous month grid.
  */
 @Composable
 private fun DaysToMonthsMorphSections(
@@ -561,18 +758,20 @@ private fun DaysToMonthsMorphSections(
     Layout(
         content = {
             monthStrips.fastForEach { (month, strips) ->
-                SlidingHeaderSlot(
-                    ctx = ctx,
-                    heightFractionOf = { daysToMonthsHeaderMetrics(it.t).monthHeaderFraction },
-                    textAlphaOf = { daysToMonthsHeaderMetrics(it.t).monthTextAlpha },
-                ) { modifier -> MediaMonthHeader(month.month, modifier = modifier) }
+                MediaMonthHeader(
+                    month = month.month,
+                    modifier = Modifier.graphicsLayer {
+                        alpha = clampedProgress(MonthHeaderRevealStart, 1f, ctx.frameProvider().t)
+                    },
+                )
 
                 strips.fastForEach { strip ->
-                    SlidingHeaderSlot(
-                        ctx = ctx,
-                        heightFractionOf = { daysToMonthsHeaderMetrics(it.t).dayHeaderFraction },
-                        textAlphaOf = { daysToMonthsHeaderMetrics(it.t).leavingHeaderAlpha },
-                    ) { modifier -> MediaDayHeader(strip.dayId, modifier = modifier) }
+                    MediaDayHeader(
+                        dayId = strip.dayId,
+                        modifier = Modifier.graphicsLayer {
+                            alpha = clampedProgress(LeavingHeaderCutoff, 0f, ctx.frameProvider().t)
+                        },
+                    )
 
                     Box(
                         modifier = Modifier
@@ -621,9 +820,7 @@ private fun DaysToMonthsMorphSections(
         layout(constraints.maxWidth, constraints.maxHeight) {
             if (monthStrips.isEmpty()) return@layout
             val frame = ctx.frameProvider()
-            val headerMetrics = daysToMonthsHeaderMetrics(frame.t)
-            val monthHeaderH = ctx.headerHeightPx * headerMetrics.monthHeaderFraction
-            val dayGapH = ctx.headerHeightPx * headerMetrics.dayHeaderFraction
+            val intraMonthGap = lerp(ctx.headerHeightPx, ctx.gapPx, frame.t)
             val step = frame.tileSizePx + ctx.gapPx
             val anchorSlot = ctx.anchor.slotIndex
 
@@ -632,14 +829,8 @@ private fun DaysToMonthsMorphSections(
             var anchorLoY: Float? = null
             var anchorHiY: Float? = null
             for ((_, strips) in monthStrips) {
-                cursorY += monthHeaderH
                 for (stripIndex in strips.indices) {
-                    val gapBeforeStrip = if (stripIndex == 0) {
-                        dayGapH
-                    } else {
-                        lerp(ctx.gapPx, ctx.headerHeightPx, headerMetrics.dayHeaderFraction)
-                    }
-                    cursorY += gapBeforeStrip
+                    cursorY += if (stripIndex == 0) ctx.headerHeightPx else intraMonthGap
                     val strip = strips[stripIndex]
                     val dayEnd = strip.dayStartSlotIndex + strip.daySlots.size
                     if (anchorLoY == null && anchorSlot in strip.dayStartSlotIndex until dayEnd) {
@@ -674,28 +865,27 @@ private fun DaysToMonthsMorphSections(
             )
 
             // Pass 2: place visible headers and strips shifted by offsetY.
+            val showDayHeaders = frame.t < LeavingHeaderCutoff
+            val showMonthHeaders = frame.t > MonthHeaderRevealStart
             var currentY = offsetY
             var pIdx = 0
             for ((_, strips) in monthStrips) {
-                if (currentY >= ctx.viewportHeightPx) break
                 val monthHeaderPlaceable = placeables[pIdx++]
-                if (monthHeaderH > 0.5f && currentY + monthHeaderH > 0f) {
-                    monthHeaderPlaceable.place(x = 0, y = currentY.roundToInt())
-                }
-                currentY += monthHeaderH
+                if (currentY >= ctx.viewportHeightPx) break
 
                 for (stripIndex in strips.indices) {
                     val dayHeaderPlaceable = placeables[pIdx++]
                     val stripBodyPlaceable = placeables[pIdx++]
                     if (currentY >= ctx.viewportHeightPx) continue
 
-                    val gapBeforeStrip = if (stripIndex == 0) {
-                        dayGapH
-                    } else {
-                        lerp(ctx.gapPx, ctx.headerHeightPx, headerMetrics.dayHeaderFraction)
-                    }
-                    if (dayGapH > 0.5f && currentY + dayGapH > 0f) {
-                        dayHeaderPlaceable.place(x = 0, y = currentY.roundToInt())
+                    val gapBeforeStrip = if (stripIndex == 0) ctx.headerHeightPx else intraMonthGap
+                    if (currentY + ctx.headerHeightPx > 0f) {
+                        if (stripIndex == 0 && showMonthHeaders) {
+                            monthHeaderPlaceable.place(x = 0, y = currentY.roundToInt())
+                        }
+                        if (showDayHeaders) {
+                            dayHeaderPlaceable.place(x = 0, y = currentY.roundToInt())
+                        }
                     }
                     currentY += gapBeforeStrip
 
@@ -717,42 +907,13 @@ private fun DaysToMonthsMorphSections(
 }
 
 @Composable
-private fun SlidingHeaderSlot(
-    ctx: MorphOverlayContext,
-    heightFractionOf: (MediaGridZoomFrame) -> Float,
-    textAlphaOf: (MediaGridZoomFrame) -> Float,
-    content: @Composable (Modifier) -> Unit,
-) {
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .drawWithContent {
-                val slotH = ctx.headerHeightPx * heightFractionOf(ctx.frameProvider())
-                if (slotH > 0.5f) {
-                    clipRect(0f, 0f, size.width, slotH) {
-                        this@drawWithContent.drawContent()
-                    }
-                }
-            },
-    ) {
-        content(
-            Modifier.graphicsLayer {
-                val frame = ctx.frameProvider()
-                val slotH = ctx.headerHeightPx * heightFractionOf(frame)
-                translationY = slotH - ctx.headerHeightPx
-                alpha = textAlphaOf(frame)
-            },
-        )
-    }
-}
-
-@Composable
 private fun MorphTileGrid(
     slots: List<MediaSlot>,
     ctx: MorphOverlayContext,
     columnsOf: (MediaGridZoomFrame) -> Int,
     alphaOf: (MediaGridZoomFrame) -> Float,
     imagePurpose: MediaImagePurpose,
+    firstSlotOffset: Int = 0,
 ) {
     Layout(
         content = {
@@ -776,8 +937,9 @@ private fun MorphTileGrid(
             val scale = frame.tileSizePx / ctx.baseTilePx.toFloat()
             val step = frame.tileSizePx + ctx.gapPx
             for (index in placeables.indices) {
-                val col = index % columns
-                val row = index / columns
+                val slotIdx = firstSlotOffset + index
+                val col = slotIdx % columns
+                val row = slotIdx / columns
                 placeables[index].placeWithLayer(
                     x = (col * step).roundToInt(),
                     y = (row * step).roundToInt(),
@@ -819,8 +981,7 @@ private fun MorphTile(
     }
 }
 
+private const val BandBoundaryEpsilon = 0.001f
 private const val ViewportOverscanFactor = 1.15f
 private const val LeavingHeaderCutoff = 0.25f
-private const val DayGapCollapseEnd = 0.85f
-private const val MonthHeaderOpenStart = 0.72f
-private const val MonthTextRevealStart = 0.82f
+private const val MonthHeaderRevealStart = 0.80f
