@@ -293,8 +293,6 @@ class MediaDownloadTest {
                         mediaId = "cloud-stale",
                         fileId = 55L,
                         displayName = "stale.jpg",
-                        mimeType = "image/jpeg",
-                        kind = DownloadMediaKind.Image,
                         takenAtEpochSeconds = 1_700_000_000L,
                         state = DownloadJobState.Downloading,
                         claim = "old-process",
@@ -323,6 +321,25 @@ class MediaDownloadTest {
                 scope.cancel()
             }
         }
+
+    @Test fun `resolveMediaKind derives image or video from mime type or display name`() {
+        assertEquals(
+            DownloadMediaKind.Video,
+            resolveMediaKind("video/mp4", DownloadDisplayName.sanitize("clip")),
+        )
+        assertEquals(
+            DownloadMediaKind.Video,
+            resolveMediaKind(null, DownloadDisplayName.sanitize("VID_202.mp4")),
+        )
+        assertEquals(
+            DownloadMediaKind.Image,
+            resolveMediaKind("image/jpeg", DownloadDisplayName.sanitize("IMG_101.jpg")),
+        )
+        assertEquals(
+            DownloadMediaKind.Image,
+            resolveMediaKind(null, DownloadDisplayName.sanitize("IMG_101.jpg")),
+        )
+    }
 
     @Test fun `DownloadDisplayName sanitize strips paths and handles blank names`() {
         assertEquals("photo.jpg", DownloadDisplayName.sanitize("photo.jpg").value)
