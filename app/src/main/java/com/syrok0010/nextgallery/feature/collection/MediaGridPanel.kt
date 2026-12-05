@@ -31,12 +31,16 @@ internal fun MediaGridPanel(
     tileActivity: (MediaItem) -> MediaTileActivity? = { null },
     gridState: LazyGridState = rememberLazyGridState(),
 ) {
-    val layout = remember(slots, gridState) { MediaGridLayout(slots) { gridState.measuredItems() } }
+    val zoomState = rememberMediaGridZoomState(slots = slots, gridState = gridState)
+    val layout = zoomState.layout
+    val settledLevel = zoomState.settledLevel
     var isDraggingScrollIndicator by remember { mutableStateOf(false) }
+
     PreserveMediaScrollAnchor(
         layout = layout,
         gridState = gridState,
-        isScrollNavigationActive = isDraggingScrollIndicator || revealMediaId != null,
+        isScrollNavigationActive =
+            isDraggingScrollIndicator || revealMediaId != null || zoomState.isGestureActive,
     )
 
     LaunchedEffect(layout) {
@@ -71,15 +75,31 @@ internal fun MediaGridPanel(
                 emptyContent()
             }
         } else {
-            Box(modifier = Modifier.fillMaxSize()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .gridPinchZoom(
+                        zoomState = zoomState,
+                        enabled = !isDraggingScrollIndicator,
+                    ),
+            ) {
                 MediaGrid(
                     layout = layout,
                     gridState = gridState,
                     registerTimelineTile = registerTimelineTile,
-                    onSelect = onSelect,
+                    onSelect = { item ->
+                        zoomState.onTileTap(
+                            item = item,
+                            selectionActive = selection?.active == true,
+                            onOpenViewer = onSelect,
+                        )
+                    },
                     selection = selection,
                     tileActivity = tileActivity,
+                    zoomLevel = settledLevel,
                 )
+
+                MediaGridZoomOverlay(zoomState = zoomState)
 
                 MediaScrollIndicatorHost(
                     layout = layout,
