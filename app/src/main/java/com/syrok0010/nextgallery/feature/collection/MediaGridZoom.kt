@@ -169,7 +169,7 @@ internal class MediaGridZoomState(
         )
     }
 
-    fun onPinchStart(focalYPx: Float? = null) {
+    fun onPinchStart(focalYPx: Float? = null, focalXPx: Float? = null) {
         settleGeneration++
         snapJob?.cancel()
         snapJob = null
@@ -179,7 +179,8 @@ internal class MediaGridZoomState(
             pinchStartLevel = settledLevel
             lastDeltaZ = 0f
             if (!wasSnapping) {
-                anchor = layout.anchorAt(focalYPx) ?: MediaGridZoomAnchor(0, 0)
+                anchor = layout.anchorAt(focalYPx = focalYPx, focalXPx = focalXPx)
+                    ?: MediaGridZoomAnchor(0, 0)
                 layout.measuredHeaderHeightPx()?.let { measuredHeaderHeightPx = it }
             }
             isPinching = true
@@ -302,10 +303,14 @@ internal fun Modifier.gridPinchZoom(zoomState: MediaGridZoomState, enabled: Bool
                                     val totalDelta = spanPx - initialSpan
                                     if (abs(totalDelta) >= touchSlopPx) {
                                         val centroid = event.calculateCentroid(useCurrent = true)
+                                        val focalXPx = if (centroid.isSpecified) centroid.x else null
                                         val focalYPx = if (centroid.isSpecified) centroid.y else null
                                         pinchStarted = true
                                         previousSpanPx = spanPx
-                                        zoomState.onPinchStart(focalYPx = focalYPx)
+                                        zoomState.onPinchStart(
+                                            focalYPx = focalYPx,
+                                            focalXPx = focalXPx,
+                                        )
                                         zoomState.onPinchSpanDelta(
                                             spanDeltaPx = totalDelta.coerceIn(
                                                 -MaxSpanDeltaPerEventPx,
