@@ -1,14 +1,19 @@
 package com.syrok0010.nextgallery.feature.images
 
 import coil3.intercept.Interceptor
+import coil3.memory.MemoryCache
 import coil3.request.ImageResult
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 
-internal class LocalMediaRequestInterceptor : Interceptor {
+internal class LocalMediaRequestInterceptor(private val memoryCache: MemoryCache) : Interceptor {
     private val permits = Semaphore(PERMITS)
 
     override suspend fun intercept(chain: Interceptor.Chain): ImageResult {
+        if (hasMemoryCacheHit(chain)) {
+            return chain.proceed()
+        }
+
         if (chain.request.data is LocalThumbnailRequest) {
             return permits.withPermit { chain.proceed() }
         }
@@ -22,6 +27,12 @@ internal class LocalMediaRequestInterceptor : Interceptor {
         if (!uri.startsWith("content://media/")) return chain.proceed()
 
         return permits.withPermit { chain.proceed() }
+    }
+
+    private fun hasMemoryCacheHit(chain: Interceptor.Chain): Boolean {
+        if (!chain.request.memoryCachePolicy.readEnabled) return false
+        val key = chain.request.memoryCacheKey ?: return false
+        return memoryCache[MemoryCache.Key(key)] != null
     }
 
     companion object {
