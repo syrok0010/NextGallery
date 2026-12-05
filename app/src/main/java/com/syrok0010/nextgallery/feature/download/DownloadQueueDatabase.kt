@@ -25,8 +25,6 @@ internal data class DownloadJobEntity(
     val mediaId: String,
     val fileId: Long,
     val displayName: String,
-    val mimeType: String?,
-    val kind: DownloadMediaKind,
     val takenAtEpochSeconds: Long?,
     val state: DownloadJobState = DownloadJobState.Queued,
     val claim: String? = null,
@@ -58,7 +56,7 @@ internal interface DownloadJobDao {
 }
 
 /** Bump [version] on every schema change: the destructive fallback runs only when it changes. */
-@Database(entities = [DownloadJobEntity::class], version = 1, exportSchema = false)
+@Database(entities = [DownloadJobEntity::class], version = 2, exportSchema = false)
 internal abstract class DownloadQueueDatabase : RoomDatabase() {
     abstract fun jobs(): DownloadJobDao
 
