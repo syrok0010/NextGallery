@@ -58,8 +58,8 @@ internal enum class MediaGridZoomLevel(
     Days3(columns = 3, grouping = MediaGridGrouping.Days, showBadges = true),
     Days4(columns = 4, grouping = MediaGridGrouping.Days, showBadges = true),
     Months6(columns = 6, grouping = MediaGridGrouping.Months, showBadges = false),
-    Months15(
-        columns = 15,
+    Months14(
+        columns = 14,
         grouping = MediaGridGrouping.Months,
         showBadges = false,
         opensViewerOnTap = false,
@@ -127,7 +127,7 @@ internal class MediaGridZoomState(
         get() = isPinching || isSnapping
 
     /**
-     * Routes tile taps based on the active zoom level: dense overview (15-col Months) smoothly
+     * Routes tile taps based on the active zoom level: dense overview (14-col Months) smoothly
      * animates zoom-in to 6-col Months at the tapped item (using the same overlay animation as
      * pinch-in) instead of opening the viewer.
      */

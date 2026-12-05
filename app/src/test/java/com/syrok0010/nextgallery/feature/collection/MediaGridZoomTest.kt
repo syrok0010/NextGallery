@@ -140,16 +140,16 @@ class MediaGridZoomTest {
 
         withZoomHarness(
             initialSlots = slots,
-            initialLevel = MediaGridZoomLevel.Months15,
+            initialLevel = MediaGridZoomLevel.Months14,
         ) { harness ->
-            val maxZ = MediaGridZoomLevel.Months15.ordinal.toFloat()
+            val maxZ = MediaGridZoomLevel.Months14.ordinal.toFloat()
             harness.state.onPinchStart()
             harness.state.onPinchZoom(0.05f)
             assertTrue(harness.state.rawZ > maxZ)
             harness.state.onPinchEnd()
             harness.advancePastAnimation(durationMs = 300)
 
-            assertEquals(MediaGridZoomLevel.Months15, harness.state.settledLevel)
+            assertEquals(MediaGridZoomLevel.Months14, harness.state.settledLevel)
             assertEquals(maxZ, harness.state.rawZ, 0.001f)
             assertFalse(harness.state.isGestureActive)
         }
@@ -171,7 +171,7 @@ class MediaGridZoomTest {
         withZoomHarness(
             initialSlots = slots,
             measured = { measured },
-            initialLevel = MediaGridZoomLevel.Months15,
+            initialLevel = MediaGridZoomLevel.Months14,
         ) { harness ->
             var openedInViewer = false
             val tappedItem = requireNotNull(slots[2].mediaItem)
@@ -210,7 +210,7 @@ class MediaGridZoomTest {
 
         withZoomHarness(
             initialSlots = slots,
-            initialLevel = MediaGridZoomLevel.Months15,
+            initialLevel = MediaGridZoomLevel.Months14,
         ) { harness ->
             var delegated = false
             harness.state.onTileTap(
@@ -220,7 +220,7 @@ class MediaGridZoomTest {
 
             assertTrue(delegated)
             assertFalse(harness.state.isGestureActive)
-            assertEquals(MediaGridZoomLevel.Months15, harness.state.settledLevel)
+            assertEquals(MediaGridZoomLevel.Months14, harness.state.settledLevel)
         }
     }
 
@@ -231,7 +231,7 @@ class MediaGridZoomTest {
 
         withZoomHarness(
             initialSlots = slots,
-            initialLevel = MediaGridZoomLevel.Months15,
+            initialLevel = MediaGridZoomLevel.Months14,
         ) { harness ->
             harness.state.onTileTap(
                 item = requireNotNull(slots.first().mediaItem),
@@ -245,7 +245,7 @@ class MediaGridZoomTest {
             // User catches the animation with a pinch; cancelled snap must NOT jump rawZ to 3.0.
             harness.state.onPinchStart()
             assertEquals(midZ, harness.state.rawZ, 0.001f)
-            assertEquals(MediaGridZoomLevel.Months15, harness.state.settledLevel)
+            assertEquals(MediaGridZoomLevel.Months14, harness.state.settledLevel)
             assertTrue(harness.state.isGestureActive)
 
             harness.state.onPinchEnd()
@@ -398,7 +398,7 @@ class MediaGridZoomTest {
         val overZoomIn = computeGridZoomFrame(-0.2f, viewportWidth, 4f, 2f, ZoomOverlayBand.Days)
         assertTrue(overZoomIn.tileSizePx > atZero.tileSizePx)
 
-        val maxZ = MediaGridZoomLevel.Months15.ordinal.toFloat()
+        val maxZ = MediaGridZoomLevel.Months14.ordinal.toFloat()
         val atMax = computeGridZoomFrame(maxZ, viewportWidth, 4f, 2f, ZoomOverlayBand.Months)
         val overZoomOut =
             computeGridZoomFrame(maxZ + 0.2f, viewportWidth, 4f, 2f, ZoomOverlayBand.Months)

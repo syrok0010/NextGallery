@@ -251,7 +251,7 @@ private fun localRequest(
                 }
 
                 MediaImagePurpose.DenseTimelineThumbnail -> {
-                    // 16x smaller bitmap (128x128) for dense (15-col) grids so hundreds of tiles
+                    // 16x smaller bitmap (128x128) for dense (14-col) grids so hundreds of tiles
                     // fit in Coil's memory cache without evicting visible months.
                     size(DENSE_THUMBNAIL_SIZE, DENSE_THUMBNAIL_SIZE)
                     scale(Scale.FILL)

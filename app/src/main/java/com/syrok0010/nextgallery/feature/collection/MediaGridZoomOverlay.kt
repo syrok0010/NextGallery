@@ -45,7 +45,7 @@ internal enum class ZoomOverlayBand(
 ) {
     Days(MediaGridZoomLevel.Days2, MediaGridZoomLevel.Days4),
     DaysToMonths(MediaGridZoomLevel.Days4, MediaGridZoomLevel.Months6),
-    Months(MediaGridZoomLevel.Months6, MediaGridZoomLevel.Months15),
+    Months(MediaGridZoomLevel.Months6, MediaGridZoomLevel.Months14),
     ;
 
     val levelRange: IntRange
@@ -64,10 +64,7 @@ internal data class MediaGridZoomFrame(
     val nearestLevel: MediaGridZoomLevel,
 )
 
-internal data class AnchoredZoomWindow(val startSlotIndex: Int, val slots: List<MediaSlot>) {
-    val slotRange: IntRange
-        get() = startSlotIndex until (startSlotIndex + slots.size)
-}
+internal data class AnchoredZoomWindow(val startSlotIndex: Int, val slots: List<MediaSlot>)
 
 private data class ZoomDaySection(
     val dayId: Int,
@@ -546,28 +543,13 @@ internal fun MediaGridZoomOverlay(
                 }
 
                 ZoomOverlayBand.Months -> {
-                    val (visibleMonths, loSlotRange) = remember(
+                    val (loMonths, hiMonths) = remember(
                         slots,
                         ctx,
                         loBandLevel,
                         hiBandLevel,
                     ) {
                         val sectionKeyOf: (MediaSlot) -> Any = { dayIdToYearMonth(it.dayId) }
-                        val hiWindow = sliceAnchoredWindow(
-                            slots = slots,
-                            anchor = ctx.anchor,
-                            viewportWidthPx = ctx.viewportWidthPx,
-                            viewportHeightPx = ctx.viewportHeightPx,
-                            horizontalPaddingPx = ctx.horizontalPaddingPx,
-                            gapPx = ctx.gapPx,
-                            headerHeightPx = ctx.headerHeightPx,
-                            loColumns = loBandLevel.columns,
-                            maxColumnsInBand = hiBandLevel.columns,
-                            sectionKeyOf = sectionKeyOf,
-                        )
-                        // In the 6 <-> 15 col band, the 15-col window covers ~5x more slots than
-                        // fit on screen at 6 columns. Keep the 6-col (512px) layer tightly bounded
-                        // to what is actually visible at 6 columns.
                         val loWindow = sliceAnchoredWindow(
                             slots = slots,
                             anchor = ctx.anchor,
@@ -580,18 +562,42 @@ internal fun MediaGridZoomOverlay(
                             maxColumnsInBand = loBandLevel.columns,
                             sectionKeyOf = sectionKeyOf,
                         )
-                        groupWindowByMonth(hiWindow) to loWindow.slotRange
+                        val hiWindow = sliceAnchoredWindow(
+                            slots = slots,
+                            anchor = ctx.anchor,
+                            viewportWidthPx = ctx.viewportWidthPx,
+                            viewportHeightPx = ctx.viewportHeightPx,
+                            horizontalPaddingPx = ctx.horizontalPaddingPx,
+                            gapPx = ctx.gapPx,
+                            headerHeightPx = ctx.headerHeightPx,
+                            loColumns = hiBandLevel.columns,
+                            maxColumnsInBand = hiBandLevel.columns,
+                            sectionKeyOf = sectionKeyOf,
+                        )
+                        groupWindowByMonth(loWindow) to groupWindowByMonth(hiWindow)
                     }
-                    SameGroupingMorphSections(
-                        sections = visibleMonths,
-                        startSlotIndexOf = { it.startSlotIndex },
-                        slotsOf = { it.slots },
-                        headerContent = { MediaMonthHeader(it.month) },
-                        ctx = ctx,
-                        loImagePurpose = loBandLevel.imagePurpose,
-                        hiImagePurpose = hiBandLevel.imagePurpose,
-                        loSlotRange = loSlotRange,
-                    )
+                    // Render two independent full-screen anchored month stacks with shared
+                    // `tileSizePx`: the dense (14-col) stack fills 100% of width and height with
+                    // adjacent months immediately visible (no vertical gaps), and `(14 - 6) / 2 = 4`
+                    // keeps every centered cell border pixel-aligned across both layers.
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        AnchoredMonthLayer(
+                            months = hiMonths,
+                            columns = hiBandLevel.columns,
+                            alphaOf = { it.alphaHi },
+                            headerAlphaOf = { clampedProgress(MonthHeaderRevealStart, 1f, it.t) },
+                            imagePurpose = hiBandLevel.imagePurpose,
+                            ctx = ctx,
+                        )
+                        AnchoredMonthLayer(
+                            months = loMonths,
+                            columns = loBandLevel.columns,
+                            alphaOf = { it.alphaLo },
+                            headerAlphaOf = { clampedProgress(LeavingHeaderCutoff, 0f, it.t) },
+                            imagePurpose = loBandLevel.imagePurpose,
+                            ctx = ctx,
+                        )
+                    }
                 }
             }
         }
@@ -632,7 +638,6 @@ private fun <T> SameGroupingMorphSections(
     ctx: MorphOverlayContext,
     loImagePurpose: MediaImagePurpose,
     hiImagePurpose: MediaImagePurpose,
-    loSlotRange: IntRange? = null,
 ) {
     Layout(
         content = {
@@ -667,31 +672,14 @@ private fun <T> SameGroupingMorphSections(
                         .fillMaxWidth()
                         .clipToMorphBodyHeight(slots.size, slots.size, ctx),
                 ) {
-                    if (loSlotRange == null) {
-                        MorphTileGrid(
-                            slots = slots,
-                            ctx = ctx,
-                            columnsOf = { it.loLevel.columns },
-                            alphaOf = { it.alphaLo },
-                            imagePurpose = loImagePurpose,
-                            offsetYOf = loOffsetYOf,
-                        )
-                    } else if (!loSlotRange.isEmpty()) {
-                        val localStart = (loSlotRange.first - sectionStart).coerceIn(0, slots.size)
-                        val localEnd = (loSlotRange.last + 1 - sectionStart)
-                            .coerceIn(localStart, slots.size)
-                        if (localStart < localEnd) {
-                            MorphTileGrid(
-                                slots = slots.subList(localStart, localEnd),
-                                ctx = ctx,
-                                columnsOf = { it.loLevel.columns },
-                                alphaOf = { it.alphaLo },
-                                imagePurpose = loImagePurpose,
-                                firstSlotOffset = localStart,
-                                offsetYOf = loOffsetYOf,
-                            )
-                        }
-                    }
+                    MorphTileGrid(
+                        slots = slots,
+                        ctx = ctx,
+                        columnsOf = { it.loLevel.columns },
+                        alphaOf = { it.alphaLo },
+                        imagePurpose = loImagePurpose,
+                        offsetYOf = loOffsetYOf,
+                    )
                     MorphTileGrid(
                         slots = slots,
                         ctx = ctx,
@@ -933,13 +921,104 @@ private fun DaysToMonthsMorphSections(
 }
 
 @Composable
+private fun AnchoredMonthLayer(
+    months: List<ZoomMonthSection>,
+    columns: Int,
+    alphaOf: (MediaGridZoomFrame) -> Float,
+    headerAlphaOf: (MediaGridZoomFrame) -> Float,
+    imagePurpose: MediaImagePurpose,
+    ctx: MorphOverlayContext,
+) {
+    Layout(
+        content = {
+            months.fastForEach { month ->
+                MediaMonthHeader(
+                    month = month.month,
+                    modifier = Modifier.graphicsLayer {
+                        alpha = headerAlphaOf(ctx.frameProvider())
+                    },
+                )
+                MorphTileGrid(
+                    slots = month.slots,
+                    ctx = ctx,
+                    columnsOf = { columns },
+                    alphaOf = alphaOf,
+                    imagePurpose = imagePurpose,
+                    centerHorizontally = true,
+                )
+            }
+        },
+        modifier = Modifier.fillMaxSize(),
+    ) { measurables, constraints ->
+        val headerConstraints = Constraints.fixed(constraints.maxWidth, ctx.headerHeightInt)
+        val bodyConstraints = Constraints.fixed(constraints.maxWidth, ctx.viewportHeightInt)
+        val placeables = measurables.fastMapIndexed { index, measurable ->
+            measurable.measure(if (index % 2 == 0) headerConstraints else bodyConstraints)
+        }
+        layout(constraints.maxWidth, constraints.maxHeight) {
+            if (months.isEmpty()) return@layout
+            val frame = ctx.frameProvider()
+            if (alphaOf(frame) <= 0.001f) return@layout
+            val step = frame.tileSizePx + ctx.gapPx
+            val anchorSlot = ctx.anchor.slotIndex
+
+            // Pass 1: locate anchor row in this layer's own coordinates.
+            var cursorY = 0f
+            var anchorYInLayer: Float? = null
+            for (i in months.indices) {
+                val month = months[i]
+                val bodyY = cursorY + ctx.headerHeightPx
+                val count = month.slots.size
+                if (anchorYInLayer == null &&
+                    anchorSlot in month.startSlotIndex until (month.startSlotIndex + count)
+                ) {
+                    val localIdx = anchorSlot - month.startSlotIndex
+                    anchorYInLayer = bodyY + (localIdx / columns) * step
+                }
+                cursorY = bodyY + gridBodyHeightPx(count, columns, frame.tileSizePx, ctx.gapPx)
+            }
+
+            val offsetY = computeOverlayOffsetY(
+                anchorViewportTopPx = ctx.anchor.viewportTopPx,
+                anchorYInOverlay = anchorYInLayer,
+                startsAtTimelineTop = months.first().startSlotIndex == 0,
+            )
+
+            // Pass 2: place visible month headers and bodies.
+            val showHeaders = headerAlphaOf(frame) > 0.001f
+            var currentY = offsetY
+            for (i in months.indices) {
+                val bodyH = gridBodyHeightPx(
+                    months[i].slots.size,
+                    columns,
+                    frame.tileSizePx,
+                    ctx.gapPx,
+                )
+                val sectionBottom = currentY + ctx.headerHeightPx + bodyH
+                if (currentY >= ctx.viewportHeightPx) break
+                if (sectionBottom > 0f) {
+                    if (showHeaders && currentY + ctx.headerHeightPx > 0f) {
+                        placeables[i * 2].place(x = 0, y = currentY.roundToInt())
+                    }
+                    val bodyY = currentY + ctx.headerHeightPx
+                    if (bodyY < ctx.viewportHeightPx && bodyY + bodyH > 0f) {
+                        placeables[i * 2 + 1].place(x = 0, y = bodyY.roundToInt())
+                    }
+                }
+                currentY = sectionBottom
+            }
+        }
+    }
+}
+
+@Composable
 private fun MorphTileGrid(
     slots: List<MediaSlot>,
     ctx: MorphOverlayContext,
     columnsOf: (MediaGridZoomFrame) -> Int,
     alphaOf: (MediaGridZoomFrame) -> Float,
     imagePurpose: MediaImagePurpose,
-    firstSlotOffset: Int = 0,
+    centerHorizontally: Boolean = false,
     offsetYOf: (MediaGridZoomFrame) -> Float = { 0f },
 ) {
     Layout(
@@ -963,13 +1042,16 @@ private fun MorphTileGrid(
             val columns = columnsOf(frame).coerceAtLeast(1)
             val scale = frame.tileSizePx / ctx.baseTilePx.toFloat()
             val step = frame.tileSizePx + ctx.gapPx
-            val gridWidth = columns * frame.tileSizePx + (columns - 1) * ctx.gapPx
-            val offsetX = (constraints.maxWidth - gridWidth) * 0.5f
+            val offsetX = if (centerHorizontally) {
+                val gridWidth = columns * frame.tileSizePx + (columns - 1) * ctx.gapPx
+                (constraints.maxWidth - gridWidth) * 0.5f
+            } else {
+                0f
+            }
             val offsetY = offsetYOf(frame)
             for (index in placeables.indices) {
-                val slotIdx = firstSlotOffset + index
-                val col = slotIdx % columns
-                val row = slotIdx / columns
+                val col = index % columns
+                val row = index / columns
                 placeables[index].placeWithLayer(
                     x = (offsetX + col * step).roundToInt(),
                     y = (offsetY + row * step).roundToInt(),
