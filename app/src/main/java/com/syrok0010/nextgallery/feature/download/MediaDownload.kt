@@ -114,6 +114,7 @@ internal class MediaDownloadRepository(
 ) : OperationStatusSource {
     private val commands = Mutex()
     private val passes = Mutex()
+    private var scheduledOnStartupOrSubmit = false
     private val rows = MutableStateFlow<List<DownloadJobEntity>>(emptyList())
     private val transfer = MutableStateFlow<ByteTransferProgress?>(null)
 
@@ -152,7 +153,10 @@ internal class MediaDownloadRepository(
                         stale.map { it.copy(state = DownloadJobState.Queued, claim = null) },
                     )
                 }
-                if (store.jobs().any { it.state == DownloadJobState.Queued }) {
+                if (!scheduledOnStartupOrSubmit &&
+                    store.jobs().any { it.state == DownloadJobState.Queued }
+                ) {
+                    scheduledOnStartupOrSubmit = true
                     schedule()
                 }
             }
@@ -178,6 +182,7 @@ internal class MediaDownloadRepository(
                 .mapNotNull(::toDownloadJob)
             if (jobs.isEmpty()) return@withLock DownloadEnqueueResult.NothingToDownload
             store.insert(jobs)
+            scheduledOnStartupOrSubmit = true
             schedule()
             DownloadEnqueueResult.Accepted(jobs.size)
         }
