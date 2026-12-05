@@ -241,11 +241,8 @@ internal fun buildMorphPlan(
     )
 
     val maxCols = maxOf(fromLevel.columns, toLevel.columns)
-    val fingerCol = (anchor.focalXFraction * maxCols).toInt().coerceIn(0, maxCols - 1)
-    val fromStartOffset = (fingerCol - fromLevel.columns / 2)
-        .coerceIn(0, maxCols - fromLevel.columns)
-    val toStartOffset = (fingerCol - toLevel.columns / 2)
-        .coerceIn(0, maxCols - toLevel.columns)
+    val fromStartOffset = (maxCols - fromLevel.columns) / 2
+    val toStartOffset = (maxCols - toLevel.columns) / 2
 
     val minRelRow = minOf(fromSnap.minRelRow, toSnap.minRelRow)
     val maxRelRow = maxOf(fromSnap.maxRelRow, toSnap.maxRelRow)
