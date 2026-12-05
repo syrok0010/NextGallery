@@ -28,7 +28,7 @@ class MediaGridZoomTest {
             slot("c", oct15, 0),
         )
         val measured = listOf(
-            MeasuredGridItem("day-header:$nov29", index = 0, bounds = IntRect(0, 0, 1080, 62)),
+            MeasuredGridItem("day-header:$nov29", index = 0, bounds = IntRect(0, -120, 1080, -58)),
             MeasuredGridItem(gridKey("a"), index = 1, bounds = IntRect(0, 100, 360, 200)),
             MeasuredGridItem(gridKey("b"), index = 2, bounds = IntRect(360, 100, 720, 200)),
             MeasuredGridItem(gridKey("c"), index = 4, bounds = IntRect(0, 360, 360, 460)),
@@ -65,6 +65,31 @@ class MediaGridZoomTest {
             assertFalse(harness.state.isGestureActive)
             // Months items: [MonthHeader(2026-11)=0, a=1, b=2, MonthHeader(2026-10)=3, c=4]
             assertEquals(listOf(4 to -360), harness.scrolledTo)
+        }
+    }
+
+    @Test
+    fun `pinch while scrolled to top of timeline pins slot 0 even if fingers are mid-screen`() {
+        val nov29 = LocalDate.of(2026, 11, 29).toEpochDay().toInt()
+        val oct15 = LocalDate.of(2026, 10, 15).toEpochDay().toInt()
+        val slots = listOf(
+            slot("a", nov29, 0),
+            slot("b", nov29, 1),
+            slot("c", oct15, 0),
+        )
+        val measured = listOf(
+            MeasuredGridItem("day-header:$nov29", index = 0, bounds = IntRect(0, 0, 1080, 62)),
+            MeasuredGridItem(gridKey("a"), index = 1, bounds = IntRect(0, 62, 360, 422)),
+            MeasuredGridItem(gridKey("c"), index = 4, bounds = IntRect(0, 500, 360, 860)),
+        )
+
+        withZoomHarness(
+            initialSlots = slots,
+            measured = { measured },
+            initialLevel = MediaGridZoomLevel.Days3,
+        ) { harness ->
+            harness.state.onPinchStart(focalYPx = 600f)
+            assertEquals(MediaGridZoomAnchor(slotIndex = 0, viewportTopPx = 62), harness.state.anchor)
         }
     }
 
