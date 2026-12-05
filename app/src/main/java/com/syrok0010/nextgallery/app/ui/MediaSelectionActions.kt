@@ -12,6 +12,7 @@ import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.syrok0010.nextgallery.R
 import com.syrok0010.nextgallery.core.media.MediaId
 import com.syrok0010.nextgallery.core.media.MediaItem
@@ -89,15 +90,34 @@ internal fun rememberMediaActions(
         if (deleteRequest?.plan?.hasCloudCopies == true) value = trashBin.status()
     }
     val delete = rememberDeleteAction(deletions::delete, onStarted = selection::clear)
+    val downloadActivity by downloads.activity.collectAsStateWithLifecycle()
+    val activeDownloadIds = remember(downloadActivity) {
+        downloadActivity?.activeMediaIds?.toSet().orEmpty()
+    }
+    val uploadOps by uploads.operations.collectAsStateWithLifecycle()
+    val activeUploadIds = remember(uploadOps) {
+        uploadOps
+            .filter { it.running }
+            .flatMapTo(HashSet()) { snap -> snap.media.map { it.mediaId } }
+    }
 
+    val downloadIcon = painterResource(R.drawable.ic_download)
+    val downloadingLabel = stringResource(R.string.media_activity_download)
+    val uploadIcon = painterResource(R.drawable.ic_cloud_upload)
+    val uploadingLabel = stringResource(R.string.media_activity_upload)
     val everywhereIcon = painterResource(R.drawable.ic_cloud_done)
     val everywhereLabel = stringResource(R.string.viewer_everywhere)
     val actions = buildMediaActions(
         context = context,
         download = SelectionAction(
-            icon = painterResource(R.drawable.ic_download),
+            icon = downloadIcon,
             label = stringResource(R.string.download_action),
             visibleFor = { items -> items.any(::canDownload) },
+            done = SelectionActionDone(
+                icon = downloadIcon,
+                label = downloadingLabel,
+                appliesTo = { it.mediaId in activeDownloadIds },
+            ),
         ) { items, onDone ->
             scope.launch {
                 val result = downloads.submit(items.map { it.mediaId })
@@ -106,10 +126,15 @@ internal fun rememberMediaActions(
             }
         },
         upload = SelectionAction(
-            icon = painterResource(R.drawable.ic_cloud_upload),
+            icon = uploadIcon,
             label = stringResource(R.string.upload_action),
             isPrimary = true,
             visibleFor = { items -> items.any(::canUpload) },
+            done = SelectionActionDone(
+                icon = uploadIcon,
+                label = uploadingLabel,
+                appliesTo = { it.mediaId in activeUploadIds },
+            ),
         ) { items, onDone ->
             // A queue that could not be saved keeps the selection, so the user can try again.
             scope.launch {
