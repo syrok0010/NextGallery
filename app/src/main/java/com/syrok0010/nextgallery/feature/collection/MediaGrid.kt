@@ -12,7 +12,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.unit.dp
 import com.syrok0010.nextgallery.core.media.MediaId
 import com.syrok0010.nextgallery.core.media.MediaItem
 import com.syrok0010.nextgallery.feature.images.MediaImageRequestFactory
@@ -26,26 +25,34 @@ internal fun MediaGrid(
     onSelect: (MediaItem) -> Unit,
     selection: MediaSelection? = null,
     tileActivity: (MediaItem) -> MediaTileActivity? = { null },
+    zoomLevel: MediaGridZoomLevel,
     requestFactory: MediaImageRequestFactory = koinInject(),
 ) {
     val drag = selection?.let { rememberGridDragSelection(it, gridState, layout) }
     LazyVerticalGrid(
-        columns = GridCells.Adaptive(116.dp),
+        columns = GridCells.Fixed(zoomLevel.columns),
         state = gridState,
         modifier = Modifier
             .fillMaxSize()
             .then(if (drag != null) Modifier.dragSelection(drag) else Modifier)
             .testTag("media_grid"),
-        contentPadding = PaddingValues(start = 2.dp, end = 2.dp, bottom = 100.dp),
-        verticalArrangement = Arrangement.spacedBy(1.dp),
-        horizontalArrangement = Arrangement.spacedBy(1.dp),
+        contentPadding = PaddingValues(
+            start = MediaGridMetrics.HorizontalPadding,
+            end = MediaGridMetrics.HorizontalPadding,
+            bottom = MediaGridMetrics.BottomPadding,
+        ),
+        verticalArrangement = Arrangement.spacedBy(MediaGridMetrics.TileGap),
+        horizontalArrangement = Arrangement.spacedBy(MediaGridMetrics.TileGap),
     ) {
         itemsIndexed(
             items = layout.items,
             key = { _, item -> item.key },
             span = { _, item ->
                 when (item) {
-                    is MediaGridItem.DayHeader -> GridItemSpan(maxLineSpan)
+                    is MediaGridItem.DayHeader,
+                    is MediaGridItem.MonthHeader,
+                    -> GridItemSpan(maxLineSpan)
+
                     is MediaGridItem.Slot -> GridItemSpan(1)
                 }
             },
@@ -53,12 +60,16 @@ internal fun MediaGrid(
             when (item) {
                 is MediaGridItem.DayHeader -> MediaDayHeader(item.dayId)
 
+                is MediaGridItem.MonthHeader -> MediaMonthHeader(item.month)
+
                 is MediaGridItem.Slot -> MediaSlotTile(
                     slot = item.slot,
                     registerTimelineTile = registerTimelineTile,
                     onSelect = onSelect,
                     selection = selection,
                     tileActivity = tileActivity,
+                    showBadges = zoomLevel.showBadges,
+                    imagePurpose = zoomLevel.imagePurpose,
                     requestFactory = requestFactory,
                 )
             }

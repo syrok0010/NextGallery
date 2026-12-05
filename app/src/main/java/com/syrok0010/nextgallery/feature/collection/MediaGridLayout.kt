@@ -30,6 +30,13 @@ internal data class MediaScrollRestoration(
 /** How far down the list the screen is, and the day at its top. */
 internal data class MediaScrollPosition(val dayId: Int?, val fraction: Float)
 
+/** The slot anchored under the user's fingers, its top offset in viewport px, and horizontal focal fraction. */
+internal data class MediaGridZoomAnchor(
+    val slotIndex: Int,
+    val viewportTopPx: Int,
+    val focalXFraction: Float = 0.5f,
+)
+
 /**
  * The media grid as it is shown: the list of [slots] and what the lazy grid has [measured] of it.
  *
@@ -40,14 +47,15 @@ internal data class MediaScrollPosition(val dayId: Int?, val fraction: Float)
  */
 internal class MediaGridLayout(
     private val slots: List<MediaSlot>,
+    val grouping: MediaGridGrouping = MediaGridGrouping.Days,
     private val measured: () -> List<MeasuredGridItem>,
 ) {
-    /** What the lazy grid draws, in order: a header before every day, then its slots. */
-    val items: List<MediaGridItem> = slots.toMediaGridItems()
+    /** What the lazy grid draws, in order: a header before every day or month, then its slots. */
+    val items: List<MediaGridItem> = slots.toMediaGridItems(grouping)
     private val gridIndexes: Map<String, Int> =
         items.withIndex().associate { (index, item) -> item.key to index }
-    private val slotGridIndexes: IntArray =
-        items.indices.filter { items[it] is MediaGridItem.Slot }.toIntArray()
+    private val slotGridIndexes: List<Int> =
+        items.indices.filter { items[it] is MediaGridItem.Slot }
 
     /** Slots from the first visible to the last; null while nothing measured is in the list. */
     fun visibleSlots(): IntRange? {
@@ -55,6 +63,41 @@ internal class MediaGridLayout(
         val first = indexes.minOrNull() ?: return null
         return first..indexes.max()
     }
+
+    /**
+     * Resolves the visible slot anchored at [focalYPx] (or the top-most visible slot when null),
+     * along with its current top offset in viewport pixels so pinch zoom starts without jumping.
+     */
+    fun anchorAt(focalYPx: Float?, focalXFraction: Float = 0.5f): MediaGridZoomAnchor? {
+        val visible = measured().mapNotNull { measuredItem ->
+            val slot = gridIndexes[measuredItem.key]?.let(items::get) as? MediaGridItem.Slot
+                ?: return@mapNotNull null
+            slot to measuredItem.bounds
+        }
+        if (visible.isEmpty()) return null
+        val chosen = if (focalYPx == null) {
+            visible.minBy { it.first.slotIndex }
+        } else {
+            visible.firstOrNull { (_, bounds) ->
+                focalYPx >= bounds.top && focalYPx <= bounds.bottom
+            } ?: visible.minBy { (_, bounds) ->
+                abs((bounds.top + bounds.bottom) * 0.5f - focalYPx)
+            }
+        }
+        return MediaGridZoomAnchor(
+            slotIndex = chosen.first.slotIndex,
+            viewportTopPx = chosen.second.top,
+            focalXFraction = focalXFraction.coerceIn(0f, 1f),
+        )
+    }
+
+    /** Measured height of a visible section header in pixels, respecting system font scale. */
+    fun measuredHeaderHeightPx(): Float? =
+        measured().firstNotNullOfOrNull { measuredItem ->
+            val item = gridIndexes[measuredItem.key]?.let(items::get)
+            val isHeader = item is MediaGridItem.DayHeader || item is MediaGridItem.MonthHeader
+            measuredItem.bounds.height.takeIf { isHeader && it > 0 }?.toFloat()
+        }
 
     fun scrollPosition(): MediaScrollPosition {
         val top = measuredSlots().minByOrNull { it.slotIndex }
@@ -73,10 +116,58 @@ internal class MediaGridLayout(
     fun gridIndexAt(fraction: Float): Int? = slotGridIndexes.getOrNull(slotAt(fraction))
 
     /** Where the lazy grid scrolls to show [mediaId]; null when the list does not hold it. */
-    fun gridIndexOf(mediaId: MediaId): Int? =
-        items
-            .indexOfFirst { (it as? MediaGridItem.Slot)?.slot?.mediaItem?.mediaId == mediaId }
-            .takeIf { it >= 0 }
+    fun gridIndexOf(mediaId: MediaId): Int? = gridIndexes["media:${mediaId.value}"]
+
+    /** Index of [mediaId] in the full timeline slots; null when this layout does not hold it. */
+    fun slotIndexOf(mediaId: MediaId): Int? =
+        (gridIndexOf(mediaId)?.let(items::get) as? MediaGridItem.Slot)?.slotIndex
+
+    /** Resolves [mediaId]'s slot index and current top offset in viewport pixels (0 if unmeasured). */
+    fun anchorFor(mediaId: MediaId): MediaGridZoomAnchor? {
+        val slotIndex = slotIndexOf(mediaId) ?: return null
+        val key = "media:${mediaId.value}"
+        val visible = measured()
+        val bounds = visible.firstOrNull { it.key == key }?.bounds
+        val viewportWidth = visible.maxOfOrNull { it.bounds.right }?.takeIf { it > 0 }
+        val focalXFraction = if (bounds != null && viewportWidth != null) {
+            ((bounds.left + bounds.right) * 0.5f / viewportWidth).coerceIn(0f, 1f)
+        } else {
+            0.5f
+        }
+        return MediaGridZoomAnchor(
+            slotIndex = slotIndex,
+            viewportTopPx = bounds?.top ?: 0,
+            focalXFraction = focalXFraction,
+        )
+    }
+
+    /**
+     * Where the lazy grid scrolls so that [anchor] stays at its [MediaGridZoomAnchor.viewportTopPx],
+     * or includes its leading section header when anchored at the top of the viewport.
+     */
+    fun scrollTargetFor(anchor: MediaGridZoomAnchor): Pair<Int, Int> {
+        if (items.isEmpty()) return 0 to 0
+        val itemIndex = items.indexOfFirst { item ->
+            item is MediaGridItem.Slot && item.slotIndex >= anchor.slotIndex
+        }
+        if (itemIndex < 0) return 0 to 0
+        return if (anchor.viewportTopPx == 0) {
+            includeLeadingHeader(itemIndex) to 0
+        } else {
+            itemIndex to -anchor.viewportTopPx
+        }
+    }
+
+    private fun includeLeadingHeader(itemIndex: Int): Int {
+        if (itemIndex <= 0) return 0
+        return when (items[itemIndex - 1]) {
+            is MediaGridItem.DayHeader,
+            is MediaGridItem.MonthHeader,
+            -> itemIndex - 1
+
+            is MediaGridItem.Slot -> itemIndex
+        }
+    }
 
     /**
      * The media tile under [point]. Unless [exact], over a header, a gap or the empty end of a row
