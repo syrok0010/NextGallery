@@ -114,10 +114,33 @@ class UploadPartsTest {
             }
         }
 
-    private suspend fun Uploads.create(): CreateFileResult =
-        createInParts(client, "job", target, phone.size.toLong(), partSize = 4L, part = { offset, size ->
-            phone.copyOfRange(offset.toInt(), (offset + size).toInt()).toRequestBody()
-        })
+    @Test fun `assembling parts sends X-OC-Mtime on MOVE only for valid timestamps`() =
+        runBlocking {
+            Uploads().use { uploads ->
+                assertEquals(CreateFileResult.Created(5), uploads.create(modifiedAtEpochSeconds = 1_750_000_000L))
+                val move = uploads.server.requests.last { it.method == "MOVE" }
+                assertEquals("1750000000", move.headers["x-oc-mtime"])
+                val nonMove = uploads.server.requests.filter { it.method != "MOVE" }
+                assertTrue(nonMove.all { it.headers["x-oc-mtime"] == null })
+
+                uploads.server.requests.clear()
+                assertEquals(CreateFileResult.Created(5), uploads.create(modifiedAtEpochSeconds = 86_400L))
+                assertNull(uploads.server.requests.last { it.method == "MOVE" }.headers["x-oc-mtime"])
+            }
+        }
+
+    private suspend fun Uploads.create(modifiedAtEpochSeconds: Long? = null): CreateFileResult =
+        createInParts(
+            client,
+            "job",
+            target,
+            phone.size.toLong(),
+            partSize = 4L,
+            part = { offset, size ->
+                phone.copyOfRange(offset.toInt(), (offset + size).toInt()).toRequestBody()
+            },
+            modifiedAtEpochSeconds = modifiedAtEpochSeconds,
+        )
 
     /** `uploads/anna/job` of a server that assembles the parts in order on `MOVE .file`. */
     private class Uploads : AutoCloseable {
