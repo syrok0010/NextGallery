@@ -33,6 +33,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -46,6 +47,7 @@ class UploadTransferTest {
     private val dbName = "upload-transfer-test.db"
     private val photo = File(context.cacheDir, "upload-transfer-photo.jpg")
     private val requests = CopyOnWriteArrayList<String>()
+    private val recorded = CopyOnWriteArrayList<RecordedRequest>()
 
     /** What the server answers instead of the happy path; null falls through to it. */
     @Volatile private var override: (RecordedRequest) -> MockResponse? = { null }
@@ -68,6 +70,7 @@ class UploadTransferTest {
         photo.writeBytes(ByteArray(PHOTO_SIZE) { it.toByte() })
         server = loopbackServer { request ->
             requests += "${request.method} ${request.target}"
+            recorded += request
             override(request) ?: happyPath(request)
         }
         credentials = AccountCredentials(server.origin, "test", "password", "test")
@@ -293,6 +296,34 @@ class UploadTransferTest {
             )
         }
 
+    @Test fun wholeAndChunkedUploadsSendOriginalTimestampAsMtime() =
+        runBlocking {
+            val dayX = 1_750_000_000L
+            for ((size, method) in listOf(0L to "PUT", 4L to "MOVE")) {
+                partSize = size
+                transfer = newTransfer()
+                recorded.clear()
+
+                assertNotNull(
+                    transfer.upload(
+                        credentials,
+                        claim(takenAtEpochSeconds = dayX, modifiedAtEpochSeconds = dayX + 100),
+                    ) { _, _ -> },
+                )
+
+                val finalWrite = recorded.last { it.method == method }
+                assertEquals("part size $size", dayX.toString(), finalWrite.headers["X-OC-Mtime"])
+            }
+
+            partSize = 0L
+            transfer = newTransfer()
+            recorded.clear()
+            assertNotNull(
+                transfer.upload(credentials, claim(modifiedAtEpochSeconds = 1L)) { _, _ -> },
+            )
+            assertNull(recorded.last { it.method == "PUT" }.headers["X-OC-Mtime"])
+        }
+
     /** Requests that create something on the server, without the reads around them. */
     private fun uploads() =
         requests.filter { it.substringBefore(' ') in setOf("PUT", "MKCOL", "MOVE") }
@@ -307,11 +338,19 @@ class UploadTransferTest {
     }
 
     /** A fresh job claimed by this test, so the transfer pins its own name. */
-    private suspend fun claim(): UploadJob {
+    private suspend fun claim(
+        modifiedAtEpochSeconds: Long? = 1,
+        takenAtEpochSeconds: Long? = null,
+    ): UploadJob {
         val selection = UploadSelection(
-            MediaAssetRef.LocalContent("content://phone/photo/${++jobs}", 1, 1),
+            MediaAssetRef.LocalContent(
+                "content://phone/photo/${++jobs}",
+                modifiedAtEpochSeconds,
+                1,
+            ),
             "photo.jpg",
             "image/jpeg",
+            takenAtEpochSeconds = takenAtEpochSeconds,
         )
         journal.enqueue(listOf(selection), album = null)
         return journal.claimNext(EXECUTOR)!!

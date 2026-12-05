@@ -53,10 +53,24 @@ class UploadsDavClient(
 
     /**
      * Assembles the parts at [target] with `Overwrite: F`, so an existing file is reported, never
-     * replaced. Null when the upload is gone.
+     * replaced. Sends `X-OC-Mtime` when [modifiedAtEpochSeconds] is above [MIN_OC_MTIME_SECONDS].
+     * Null when the upload is gone.
      */
-    suspend fun finish(id: String, target: DavFilePath, total: Long): CreateFileResult? {
-        val response = send(MOVE, id, target, ".file", total, overwrite = false)
+    suspend fun finish(
+        id: String,
+        target: DavFilePath,
+        total: Long,
+        modifiedAtEpochSeconds: Long? = null,
+    ): CreateFileResult? {
+        val response = send(
+            MOVE,
+            id,
+            target,
+            ".file",
+            total,
+            overwrite = false,
+            modifiedAtEpochSeconds = modifiedAtEpochSeconds,
+        )
         return when {
             response.isSuccessful -> CreateFileResult.Created(
                 ocFileId(response.header("OC-FileId")),
@@ -85,12 +99,14 @@ class UploadsDavClient(
         total: Long? = null,
         body: RequestBody? = null,
         overwrite: Boolean? = null,
+        modifiedAtEpochSeconds: Long? = null,
     ): DavResponse {
         val credentials = credentials()
         val headers = buildMap {
             put("Destination", target.url(credentials.serverUrl).toString())
             total?.let { put("OC-Total-Length", it.toString()) }
             overwrite?.let { put("Overwrite", if (it) "T" else "F") }
+            ocMtime(modifiedAtEpochSeconds)?.let { put("X-OC-Mtime", it) }
         }
         return transport.dav(credentials, method, headers, body) {
             upload(credentials, id).newBuilder().apply { child?.let(::addPathSegment) }.build()

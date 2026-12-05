@@ -101,6 +101,12 @@ internal suspend fun <T : Any> NextcloudTransport.propfind(
         }
     }
 
+/** Nextcloud's `MtimeSanitizer` rejects timestamps of one day or less with HTTP 500. */
+internal const val MIN_OC_MTIME_SECONDS = 86_400L
+
+internal fun ocMtime(epochSeconds: Long?): String? =
+    epochSeconds?.takeIf { it > MIN_OC_MTIME_SECONDS }?.toString()
+
 internal fun davRoot(serverUrl: String): HttpUrl.Builder =
     NextcloudTransport
         .normalizeServerOrigin(serverUrl)

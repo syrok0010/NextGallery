@@ -18,6 +18,7 @@ class DurableUploadJournalTest {
             "slice1.jpg",
             "image/jpeg",
             stamp = SourceStamp(123, 1, 2),
+            takenAtEpochSeconds = 1_750_000_000L,
         )
     private val receipt =
         UploadReceipt(listOf("Photos", "slice1.jpg"), true, 42)

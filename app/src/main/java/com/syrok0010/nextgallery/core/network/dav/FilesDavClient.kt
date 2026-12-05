@@ -26,9 +26,20 @@ class FilesDavClient(
     private val transport: NextcloudTransport,
     private val credentials: () -> AccountCredentials,
 ) {
-    /** PUT with `If-None-Match: *`: an existing file is reported, never overwritten. */
-    suspend fun createFile(file: DavFilePath, body: RequestBody): CreateFileResult {
-        val response = transport.dav(credentials(), PUT, mapOf("If-None-Match" to "*"), body) {
+    /**
+     * PUT with `If-None-Match: *`: an existing file is reported, never overwritten. Sends
+     * `X-OC-Mtime` when [modifiedAtEpochSeconds] is above [MIN_OC_MTIME_SECONDS].
+     */
+    suspend fun createFile(
+        file: DavFilePath,
+        body: RequestBody,
+        modifiedAtEpochSeconds: Long? = null,
+    ): CreateFileResult {
+        val headers = buildMap {
+            put("If-None-Match", "*")
+            ocMtime(modifiedAtEpochSeconds)?.let { put("X-OC-Mtime", it) }
+        }
+        val response = transport.dav(credentials(), PUT, headers, body) {
             file.url(it)
         }
         return when {

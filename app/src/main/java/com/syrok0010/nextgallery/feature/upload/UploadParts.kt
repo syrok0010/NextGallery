@@ -23,6 +23,7 @@ internal suspend fun createInParts(
     length: Long,
     partSize: Long,
     part: (offset: Long, size: Long) -> RequestBody,
+    modifiedAtEpochSeconds: Long? = null,
     onSent: () -> Unit = {},
 ): CreateFileResult {
     require(length > 0L && partSize > 0L)
@@ -43,7 +44,7 @@ internal suspend fun createInParts(
             uploads.putPart(id, number, target, length, part((number - 1) * partSize, size(number)))
     }
     if (sent) onSent()
-    val result = if (sent) uploads.finish(id, target, length) else null
+    val result = if (sent) uploads.finish(id, target, length, modifiedAtEpochSeconds) else null
     // Lost, or a taken name: the parts were sent for it, and another name starts its own upload.
     if (result !is CreateFileResult.Created) uploads.cancel(id)
     return result ?: throw IOException("The server lost the upload")

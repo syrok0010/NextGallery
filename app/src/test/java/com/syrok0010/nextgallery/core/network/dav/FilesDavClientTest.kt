@@ -36,8 +36,39 @@ class FilesDavClientTest {
                 val request = fixture.requests.single()
                 assertEquals("PUT", request.method)
                 assertEquals("*", request.headers["if-none-match"])
+                assertNull(request.headers["x-oc-mtime"])
                 // A slash in the name stays inside one segment.
                 assertEquals("/remote.php/dav/files/anna/Photos/Camera/a%2Fb.jpg", request.target)
+            }
+        }
+
+    @Test fun `create sends X-OC-Mtime only for timestamps Nextcloud accepts`() =
+        runBlocking {
+            DavFixtureServer {
+                DavResponseStub(201, mapOf("OC-FileId" to "00000183ocmsigiy9k16"))
+            }.use { fixture ->
+                fixture.client.createFile(
+                    file,
+                    "x".toRequestBody(),
+                    modifiedAtEpochSeconds = 1_750_000_000L,
+                )
+                fixture.client.createFile(
+                    file,
+                    "x".toRequestBody(),
+                    modifiedAtEpochSeconds = 86_401L,
+                )
+                fixture.client.createFile(
+                    file,
+                    "x".toRequestBody(),
+                    modifiedAtEpochSeconds = 86_400L,
+                )
+                fixture.client.createFile(file, "x".toRequestBody(), modifiedAtEpochSeconds = 0L)
+                fixture.client.createFile(file, "x".toRequestBody(), modifiedAtEpochSeconds = -1L)
+
+                assertEquals(
+                    listOf("1750000000", "86401", null, null, null),
+                    fixture.requests.map { it.headers["x-oc-mtime"] },
+                )
             }
         }
 

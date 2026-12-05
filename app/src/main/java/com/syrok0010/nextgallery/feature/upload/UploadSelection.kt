@@ -4,6 +4,7 @@ import com.syrok0010.nextgallery.core.media.MediaAssetRef
 import com.syrok0010.nextgallery.core.media.MediaItem
 import com.syrok0010.nextgallery.core.media.hasRemoteCopy
 import com.syrok0010.nextgallery.core.media.localCopy
+import com.syrok0010.nextgallery.core.network.dav.MIN_OC_MTIME_SECONDS
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -18,11 +19,21 @@ internal data class UploadSelection(
     val mimeType: String?,
     val stamp: SourceStamp? = null,
     val mediaId: String = local.contentUri,
+    val takenAtEpochSeconds: Long? = null,
 ) {
     val contentUri: String get() = local.contentUri
 
     /** The URI the device-wide media index and identity links use for this file. */
     val identityUri: String get() = uploadedLocalIdentityUri(contentUri)
+
+    /**
+     * Timestamp for Nextcloud `X-OC-Mtime`. Memories falls back to file mtime when a video or photo
+     * lacks embedded capture metadata, so prefer the object's timeline timestamp and fall back to
+     * MediaStore `DATE_MODIFIED`.
+     */
+    fun uploadMtimeSeconds(): Long? =
+        listOfNotNull(takenAtEpochSeconds, stamp?.modified, local.modifiedAtEpochSeconds)
+            .firstOrNull { it > MIN_OC_MTIME_SECONDS }
 }
 
 /** Keeps the phone copy in the journal while core/media stays free of serialization. */
@@ -57,6 +68,7 @@ internal fun uploadSelection(item: MediaItem): UploadSelection? =
             displayName = item.displayName,
             mimeType = item.mimeType,
             mediaId = item.mediaId.value,
+            takenAtEpochSeconds = item.takenAtEpochSeconds,
         )
     }
 

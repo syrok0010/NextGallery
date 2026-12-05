@@ -101,14 +101,23 @@ internal class UploadTransfer(
         val dav = FilesDavClient(transport) { account }
         val uploads = UploadsDavClient(transport) { account }
         val partSize = if (length > 0L) partSize(account) else 0L
+        val mtime = selection.uploadMtimeSeconds()
         val create: suspend (DavFilePath) -> CreateFileResult = { target ->
             // Like the Nextcloud web client: only a file larger than one part is chunked.
             if (partSize in 1 until length) {
                 // Named by the job, so a later attempt finds the parts this one stored.
                 // Stored parts send no bytes, so a resumed upload reaches 100 here.
-                createInParts(uploads, id, target, length, partSize, ::body) { onProgress(length, length) }
+                createInParts(
+                    uploads,
+                    id,
+                    target,
+                    length,
+                    partSize,
+                    ::body,
+                    modifiedAtEpochSeconds = mtime,
+                ) { onProgress(length, length) }
             } else {
-                dav.createFile(target, body(0L, length))
+                dav.createFile(target, body(0L, length), modifiedAtEpochSeconds = mtime)
             }
         }
         return try {
