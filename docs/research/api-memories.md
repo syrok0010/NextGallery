@@ -365,6 +365,8 @@ reconciliation. Переименование или перенос папки м
 - Успешный `PUT` с `If-None-Match: *` возвращает `201` и заголовки `ETag`, `OC-ETag` и `OC-FileId`. `OC-FileId` имеет вид `00000183ocmsigiy9k16`: `fileId`, дополненный нулями до восьми цифр, и instance id, начинающийся с `oc`. Этот `fileId` совпадает с `fileid` в Memories.
 - Повторный `PUT` того же имени возвращает `412` без `OC-FileId`.
 - Ответ `days/{id}` в Memories 10.1.0 не содержит `auid` и `buid`. В таблице `oc_memories` есть колонка `buid`, колонки `auid` нет. Значит, объединение local/remote по этим полям здесь не срабатывает (issue #100), хотя раздел «Live-проверка MVP-1 baseline» упоминает `auid` в элементе timeline. Загруженный из приложения файл связывается с локальным по `OC-FileId` (ADR 0002).
+- Для видео и фото без встроенной даты съёмки (`ContentCreateDate`/`CreateDate`/`DateTimeOriginal`) Memories `Exif::getDateTaken` берёт `$file->getMtime()`. Без заголовка `X-OC-Mtime` Nextcloud ставит время загрузки (`now`), и объект после индексации переезжает в «сегодня». Передача `X-OC-Mtime` (Unix seconds) в `PUT` и в финальном `MOVE .file` chunked upload сохраняет исходный `mtime` и `dayid` в Memories (проверено на Nextcloud 34.0.5 + Memories 11.1.4).
+- Nextcloud `MtimeSanitizer` отклоняет значения `X-OC-Mtime <= 86400` (1 сутки) с HTTP `500` уже после записи файла; заголовок можно отправлять только для значений строго больше `86400`.
 
 ### Удаление файлов
 
