@@ -17,6 +17,7 @@ import com.syrok0010.nextgallery.core.ui.UiText
 import com.syrok0010.nextgallery.core.ui.uiText
 import com.syrok0010.nextgallery.feature.library.MediaLibraryIndex
 import java.io.IOException
+import java.net.URLConnection
 import java.util.UUID
 import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.CancellationException
@@ -270,8 +271,8 @@ internal class MediaDownloadRepository(
             val localUri = streamRemote(job.fileId) { body ->
                 val request = DownloadMediaRequest(
                     displayName = displayName,
-                    mimeType = job.mimeType ?: body.mimeType,
-                    kind = job.kind,
+                    mimeType = body.mimeType,
+                    kind = resolveMediaKind(body.mimeType, displayName),
                     takenAtEpochSeconds = job.takenAtEpochSeconds,
                 )
                 val context = currentCoroutineContext()
@@ -359,10 +360,21 @@ private fun toDownloadJob(item: MediaItem): DownloadJobEntity? {
         mediaId = item.mediaId.value,
         fileId = fileId,
         displayName = DownloadDisplayName.sanitize(item.displayName).value,
-        mimeType = item.mimeType,
-        kind = if (item.isVideo) DownloadMediaKind.Video else DownloadMediaKind.Image,
         takenAtEpochSeconds = item.takenAtEpochSeconds,
     )
+}
+
+internal fun resolveMediaKind(
+    mimeType: String?,
+    displayName: DownloadDisplayName,
+): DownloadMediaKind {
+    val effectiveMime = mimeType?.takeIf(String::isNotBlank)
+        ?: URLConnection.guessContentTypeFromName(displayName.value)
+    return if (effectiveMime?.startsWith("video/", ignoreCase = true) == true) {
+        DownloadMediaKind.Video
+    } else {
+        DownloadMediaKind.Image
+    }
 }
 
 private fun downloadActivity(
