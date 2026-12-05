@@ -24,31 +24,18 @@ import androidx.compose.ui.util.lerp
 import com.syrok0010.nextgallery.feature.images.MediaAssetImage
 import com.syrok0010.nextgallery.feature.images.MediaImagePurpose
 import com.syrok0010.nextgallery.feature.images.MediaImageRequestFactory
-import java.time.YearMonth
 import kotlin.math.floor
 import kotlin.math.min
 import kotlin.math.roundToInt
 import org.koin.compose.koinInject
 
-internal sealed interface MorphHeaderKey {
-    data class Day(val dayId: Int) : MorphHeaderKey
-    data class Month(val month: YearMonth) : MorphHeaderKey
-}
-
-internal enum class MorphHeaderMode {
-    Slide,
-    FadeOut,
-    FadeIn,
-}
-
-internal data class MorphHeader(
-    val key: MorphHeaderKey,
-    val fromY: Float,
-    val toY: Float,
-    val mode: MorphHeaderMode,
+internal data class ZoomTransitionHeader(
+    val item: MediaGridItem,
+    val fromY: Float?,
+    val toY: Float?,
 )
 
-internal data class MorphCell(
+internal data class ZoomTransitionCell(
     val fromSlot: MediaSlot?,
     val toSlot: MediaSlot?,
     val fromX: Float,
@@ -63,72 +50,53 @@ internal data class MorphCell(
         }
 }
 
-internal data class MorphPlan(
+internal data class ZoomTransitionPlan(
     val fromLevel: MediaGridZoomLevel,
     val toLevel: MediaGridZoomLevel,
     val fromTileSizePx: Float,
     val toTileSizePx: Float,
-    val cells: List<MorphCell>,
-    val headers: List<MorphHeader>,
+    val cells: List<ZoomTransitionCell>,
+    val headers: List<ZoomTransitionHeader>,
 )
 
-internal data class MorphFrame(
-    val t: Float,
-    val tileSizePx: Float,
-    val alphaFrom: Float,
-    val alphaTo: Float,
-    val headerFadeOutAlpha: Float,
-    val headerFadeInAlpha: Float,
-)
-
-private data class GridRowSnapshot(val relRow: Int, val topYPx: Float, val slots: List<MediaSlot>)
-
-private data class GridHeaderSnapshot(val key: MorphHeaderKey, val topYPx: Float)
-
-private data class GridLevelSnapshot(
+private class LevelSnapshot(
     val columns: Int,
     val tileSizePx: Float,
     val stepPx: Float,
-    val rows: Map<Int, GridRowSnapshot>,
+    val rows: Map<Int, Pair<Float, List<MediaSlot>>>,
     val minRelRow: Int,
     val maxRelRow: Int,
-    val headers: List<GridHeaderSnapshot>,
+    val headers: List<Pair<MediaGridItem, Float>>,
 ) {
     fun rowY(relRow: Int): Float {
-        rows[relRow]?.let { return it.topYPx }
+        rows[relRow]?.let { return it.first }
         return if (relRow < minRelRow) {
-            val firstY = rows.getValue(minRelRow).topYPx
-            firstY - (minRelRow - relRow) * stepPx
+            rows.getValue(minRelRow).first - (minRelRow - relRow) * stepPx
         } else {
-            val lastY = rows.getValue(maxRelRow).topYPx
-            lastY + (relRow - maxRelRow) * stepPx
+            rows.getValue(maxRelRow).first + (relRow - maxRelRow) * stepPx
         }
     }
 
     fun slotAt(relRow: Int, localCol: Int): MediaSlot? {
         if (localCol < 0 || localCol >= columns) return null
-        return rows[relRow]?.slots?.getOrNull(localCol)
+        return rows[relRow]?.second?.getOrNull(localCol)
     }
 }
 
-@VisibleForTesting
-internal fun tileWidthForColumns(
+private fun tileWidthForColumns(
     viewportWidthPx: Float,
     columns: Int,
     horizontalPaddingPx: Float,
     gapPx: Float,
-): Float {
-    val usable = (viewportWidthPx - horizontalPaddingPx * 2f - gapPx * (columns - 1))
-        .coerceAtLeast(1f)
-    return usable / columns
-}
+): Float =
+    (viewportWidthPx - horizontalPaddingPx * 2f - gapPx * (columns - 1)).coerceAtLeast(1f) / columns
 
 /**
  * Resolves the active adjacent level segment `[segment, segment + 1]` with boundary hysteresis so
- * snapping onto an integer level never swaps the composed morph plan right before handoff.
+ * snapping onto an integer level never swaps the composed plan right before handoff.
  */
 @VisibleForTesting
-internal fun resolveMorphSegment(
+internal fun resolveZoomSegment(
     rawZ: Float,
     previousSegment: Int?,
     preferLowerAtBoundary: Boolean = false,
@@ -145,9 +113,7 @@ internal fun resolveMorphSegment(
         } else {
             (previousSegment + 1).toFloat() + SegmentBoundaryEpsilon
         }
-        if (rawZ in minAllowed..maxAllowed) {
-            return previousSegment
-        }
+        if (rawZ in minAllowed..maxAllowed) return previousSegment
     }
 
     val maxZ = MediaGridZoomLevel.entries.lastIndex.toFloat()
@@ -156,48 +122,35 @@ internal fun resolveMorphSegment(
     } else {
         rawZ
     }
-    val clampedZ = effectiveZ.coerceIn(0f, maxZ)
-    return floor(clampedZ).toInt().coerceIn(0, lastSegment)
+    return floor(effectiveZ.coerceIn(0f, maxZ)).toInt().coerceIn(0, lastSegment)
 }
 
 @VisibleForTesting
-internal fun computeMorphFrame(
+internal fun zoomTileSizePx(
     rawZ: Float,
     segment: Int,
     fromTileSizePx: Float,
     toTileSizePx: Float,
-): MorphFrame {
+): Float {
     val maxZ = MediaGridZoomLevel.entries.lastIndex.toFloat()
     val t = (rawZ - segment.toFloat()).coerceIn(0f, 1f)
     var tileSize = lerp(fromTileSizePx, toTileSizePx, t)
-
-    // Soft rubber-band resistance past the outermost discrete levels.
     if (rawZ < 0f) {
         tileSize *= 1f + min(0.14f, -rawZ * 0.45f)
     } else if (rawZ > maxZ) {
         tileSize *= 1f - min(0.10f, (rawZ - maxZ) * 0.35f)
     }
-
-    return MorphFrame(
-        t = t,
-        tileSizePx = tileSize,
-        alphaFrom = 1f - t,
-        alphaTo = t,
-        headerFadeOutAlpha = (1f - t / HeaderFadeWindow).coerceIn(0f, 1f),
-        headerFadeInAlpha = ((t - (1f - HeaderFadeWindow)) / HeaderFadeWindow).coerceIn(0f, 1f),
-    )
+    return tileSize
 }
 
 /**
- * Builds the unified cell-matrix morph plan between [fromLevel] and [toLevel] (Samsung Gallery V3
- * model):
+ * Builds the cell-matrix transition plan between [fromLevel] and [toLevel]:
  * - Both levels anchor the focal row at `relRow = 0` (`anchor.viewportTopPx`), counting data rows
- *   independent of headers so `Days <-> Months` gaps automatically collapse/expand via `lerp(fromY, toY, t)`.
- * - Horizontal columns align around `anchor.focalXFraction`, with off-screen rows and columns
- *   extrapolated so denser grids slide cleanly in from all four edges with 100% cell alignment.
+ *   independent of headers so `Days <-> Months` gaps collapse/expand via `lerp(fromY, toY, t)`.
+ * - Off-screen rows and columns are extrapolated so denser grids slide in cleanly from all edges.
  */
 @VisibleForTesting
-internal fun buildMorphPlan(
+internal fun buildZoomTransitionPlan(
     slots: List<MediaSlot>,
     fromLevel: MediaGridZoomLevel,
     toLevel: MediaGridZoomLevel,
@@ -207,37 +160,30 @@ internal fun buildMorphPlan(
     horizontalPaddingPx: Float,
     gapPx: Float,
     headerHeightPx: Float,
-): MorphPlan {
+): ZoomTransitionPlan {
     if (slots.isEmpty() || viewportWidthPx <= 0f || viewportHeightPx <= 0f) {
-        return MorphPlan(
-            fromLevel = fromLevel,
-            toLevel = toLevel,
-            fromTileSizePx = 1f,
-            toTileSizePx = 1f,
-            cells = emptyList(),
-            headers = emptyList(),
-        )
+        return ZoomTransitionPlan(fromLevel, toLevel, 1f, 1f, emptyList(), emptyList())
     }
 
-    val fromSnap = buildGridLevelSnapshot(
-        slots = slots,
-        level = fromLevel,
-        anchor = anchor,
-        viewportWidthPx = viewportWidthPx,
-        viewportHeightPx = viewportHeightPx,
-        horizontalPaddingPx = horizontalPaddingPx,
-        gapPx = gapPx,
-        headerHeightPx = headerHeightPx,
+    val fromSnap = buildLevelSnapshot(
+        slots,
+        fromLevel,
+        anchor,
+        viewportWidthPx,
+        viewportHeightPx,
+        horizontalPaddingPx,
+        gapPx,
+        headerHeightPx,
     )
-    val toSnap = buildGridLevelSnapshot(
-        slots = slots,
-        level = toLevel,
-        anchor = anchor,
-        viewportWidthPx = viewportWidthPx,
-        viewportHeightPx = viewportHeightPx,
-        horizontalPaddingPx = horizontalPaddingPx,
-        gapPx = gapPx,
-        headerHeightPx = headerHeightPx,
+    val toSnap = buildLevelSnapshot(
+        slots,
+        toLevel,
+        anchor,
+        viewportWidthPx,
+        viewportHeightPx,
+        horizontalPaddingPx,
+        gapPx,
+        headerHeightPx,
     )
 
     val maxCols = maxOf(fromLevel.columns, toLevel.columns)
@@ -247,7 +193,7 @@ internal fun buildMorphPlan(
     val minRelRow = minOf(fromSnap.minRelRow, toSnap.minRelRow)
     val maxRelRow = maxOf(fromSnap.maxRelRow, toSnap.maxRelRow)
 
-    val cells = ArrayList<MorphCell>((maxRelRow - minRelRow + 1) * maxCols)
+    val cells = ArrayList<ZoomTransitionCell>((maxRelRow - minRelRow + 1) * maxCols)
     for (relRow in minRelRow..maxRelRow) {
         val fromY = fromSnap.rowY(relRow)
         val toY = toSnap.rowY(relRow)
@@ -257,7 +203,7 @@ internal fun buildMorphPlan(
             val fromSlot = fromSnap.slotAt(relRow, localFromCol)
             val toSlot = toSnap.slotAt(relRow, localToCol)
             if (fromSlot == null && toSlot == null) continue
-            cells += MorphCell(
+            cells += ZoomTransitionCell(
                 fromSlot = fromSlot,
                 toSlot = toSlot,
                 fromX = localFromCol * fromSnap.stepPx,
@@ -268,13 +214,13 @@ internal fun buildMorphPlan(
         }
     }
 
-    val headers = buildMorphHeaders(
+    val headers = buildTransitionHeaders(
         sameGrouping = fromLevel.grouping == toLevel.grouping,
         fromHeaders = fromSnap.headers,
         toHeaders = toSnap.headers,
     )
 
-    return MorphPlan(
+    return ZoomTransitionPlan(
         fromLevel = fromLevel,
         toLevel = toLevel,
         fromTileSizePx = fromSnap.tileSizePx,
@@ -284,43 +230,42 @@ internal fun buildMorphPlan(
     )
 }
 
-private fun buildMorphHeaders(
+private fun buildTransitionHeaders(
     sameGrouping: Boolean,
-    fromHeaders: List<GridHeaderSnapshot>,
-    toHeaders: List<GridHeaderSnapshot>,
-): List<MorphHeader> {
+    fromHeaders: List<Pair<MediaGridItem, Float>>,
+    toHeaders: List<Pair<MediaGridItem, Float>>,
+): List<ZoomTransitionHeader> {
     if (!sameGrouping) {
-        val result = ArrayList<MorphHeader>(fromHeaders.size + toHeaders.size)
-        fromHeaders.forEach {
-            result += MorphHeader(it.key, it.topYPx, it.topYPx, MorphHeaderMode.FadeOut)
+        return buildList(fromHeaders.size + toHeaders.size) {
+            fromHeaders.forEach { (item, y) ->
+                add(
+                    ZoomTransitionHeader(item, fromY = y, toY = null),
+                )
+            }
+            toHeaders.forEach { (item, y) ->
+                add(
+                    ZoomTransitionHeader(item, fromY = null, toY = y),
+                )
+            }
         }
-        toHeaders.forEach {
-            result += MorphHeader(it.key, it.topYPx, it.topYPx, MorphHeaderMode.FadeIn)
-        }
-        return result
     }
 
-    val toByKey = toHeaders.associateBy { it.key }
-    val seen = HashSet<MorphHeaderKey>(fromHeaders.size + toHeaders.size)
-    val result = ArrayList<MorphHeader>(fromHeaders.size + toHeaders.size)
-    fromHeaders.forEach { from ->
-        seen += from.key
-        val to = toByKey[from.key]
-        if (to != null) {
-            result += MorphHeader(from.key, from.topYPx, to.topYPx, MorphHeaderMode.Slide)
-        } else {
-            result += MorphHeader(from.key, from.topYPx, from.topYPx, MorphHeaderMode.FadeOut)
+    val toByKey = toHeaders.associate { (item, y) -> item.key to y }
+    val seen = HashSet<String>(fromHeaders.size + toHeaders.size)
+    return buildList(fromHeaders.size + toHeaders.size) {
+        fromHeaders.forEach { (item, fromY) ->
+            seen += item.key
+            add(ZoomTransitionHeader(item, fromY = fromY, toY = toByKey[item.key]))
+        }
+        toHeaders.forEach { (item, toY) ->
+            if (item.key !in seen) {
+                add(ZoomTransitionHeader(item, fromY = null, toY = toY))
+            }
         }
     }
-    toHeaders.forEach { to ->
-        if (to.key !in seen) {
-            result += MorphHeader(to.key, to.topYPx, to.topYPx, MorphHeaderMode.FadeIn)
-        }
-    }
-    return result
 }
 
-private fun buildGridLevelSnapshot(
+private fun buildLevelSnapshot(
     slots: List<MediaSlot>,
     level: MediaGridZoomLevel,
     anchor: MediaGridZoomAnchor,
@@ -329,7 +274,7 @@ private fun buildGridLevelSnapshot(
     horizontalPaddingPx: Float,
     gapPx: Float,
     headerHeightPx: Float,
-): GridLevelSnapshot {
+): LevelSnapshot {
     val cols = level.columns
     val tileSize = tileWidthForColumns(viewportWidthPx, cols, horizontalPaddingPx, gapPx)
     val step = tileSize + gapPx
@@ -341,23 +286,17 @@ private fun buildGridLevelSnapshot(
     )
     val anchorRowInSec = (clampedAnchor - anchorSecStart) / cols
 
-    val rows = LinkedHashMap<Int, GridRowSnapshot>()
-    val headers = ArrayList<GridHeaderSnapshot>()
+    val rows = LinkedHashMap<Int, Pair<Float, List<MediaSlot>>>()
+    val headers = ArrayList<Pair<MediaGridItem, Float>>()
     var timelineTopHeaderY: Float? = null
 
     fun rowSlice(secStart: Int, secEnd: Int, rowInSec: Int): List<MediaSlot> {
         val from = secStart + rowInSec * cols
-        val to = min(secEnd, from + cols)
-        return slots.subList(from, to)
+        return slots.subList(from, min(secEnd, from + cols))
     }
 
-    // RelRow 0: anchored row pinned at anchor.viewportTopPx.
     val anchorY = anchor.viewportTopPx.toFloat()
-    rows[0] = GridRowSnapshot(
-        relRow = 0,
-        topYPx = anchorY,
-        slots = rowSlice(anchorSecStart, anchorSecEnd, anchorRowInSec),
-    )
+    rows[0] = anchorY to rowSlice(anchorSecStart, anchorSecEnd, anchorRowInSec)
 
     // Walk UP from relRow = 0 until above viewport (or start of timeline).
     var upSecStart = anchorSecStart
@@ -370,18 +309,11 @@ private fun buildGridLevelSnapshot(
             upRowInSec--
             upY -= step
             minRelRow--
-            rows[minRelRow] = GridRowSnapshot(
-                relRow = minRelRow,
-                topYPx = upY,
-                slots = rowSlice(upSecStart, upSecEnd, upRowInSec),
-            )
+            rows[minRelRow] = upY to rowSlice(upSecStart, upSecEnd, upRowInSec)
             if (upY + tileSize <= 0f && !(upSecStart == 0 && upRowInSec == 0)) break
         } else {
             val headerY = upY - headerHeightPx
-            headers += GridHeaderSnapshot(
-                key = headerKeyFor(slots[upSecStart], level.grouping),
-                topYPx = headerY,
-            )
+            headers += headerItemFor(slots[upSecStart], level.grouping) to headerY
             if (upSecStart == 0) {
                 timelineTopHeaderY = headerY
                 break
@@ -394,15 +326,10 @@ private fun buildGridLevelSnapshot(
             )
             upSecStart = prevStart
             upSecEnd = prevEnd
-            val prevRows = (prevEnd - prevStart + cols - 1) / cols
-            upRowInSec = prevRows - 1
+            upRowInSec = (prevEnd - prevStart + cols - 1) / cols - 1
             upY = headerY - step
             minRelRow--
-            rows[minRelRow] = GridRowSnapshot(
-                relRow = minRelRow,
-                topYPx = upY,
-                slots = rowSlice(upSecStart, upSecEnd, upRowInSec),
-            )
+            rows[minRelRow] = upY to rowSlice(upSecStart, upSecEnd, upRowInSec)
             if (upY + tileSize <= 0f && !(upSecStart == 0 && upRowInSec == 0)) break
         }
     }
@@ -420,60 +347,39 @@ private fun buildGridLevelSnapshot(
             downRowInSec++
             downY += step
             maxRelRow++
-            rows[maxRelRow] = GridRowSnapshot(
-                relRow = maxRelRow,
-                topYPx = downY,
-                slots = rowSlice(downSecStart, downSecEnd, downRowInSec),
-            )
+            rows[maxRelRow] = downY to rowSlice(downSecStart, downSecEnd, downRowInSec)
         } else {
             if (downSecEnd >= slots.size) break
             val headerY = downY + step
             val (nextStart, nextEnd) = sectionBoundsContaining(slots, downSecEnd, level.grouping)
-            headers += GridHeaderSnapshot(
-                key = headerKeyFor(slots[nextStart], level.grouping),
-                topYPx = headerY,
-            )
-            if (headerY >= viewportHeightPx) break
+            headers += headerItemFor(slots[nextStart], level.grouping) to headerY
+            if (headerY >= viewportHeightPx + topShift) break
             downSecStart = nextStart
             downSecEnd = nextEnd
             downRowInSec = 0
             downY = headerY + headerHeightPx
             maxRelRow++
-            rows[maxRelRow] = GridRowSnapshot(
-                relRow = maxRelRow,
-                topYPx = downY,
-                slots = rowSlice(downSecStart, downSecEnd, downRowInSec),
-            )
+            rows[maxRelRow] = downY to rowSlice(downSecStart, downSecEnd, downRowInSec)
         }
     }
 
-    // Never leave empty space above the very top of the timeline.
     if (topShift > 0f) {
-        val shiftedRows = LinkedHashMap<Int, GridRowSnapshot>(rows.size)
-        for ((rel, row) in rows) {
-            shiftedRows[rel] = row.copy(topYPx = row.topYPx - topShift)
+        val shiftedRows = LinkedHashMap<Int, Pair<Float, List<MediaSlot>>>(rows.size)
+        for ((rel, entry) in rows) {
+            shiftedRows[rel] = (entry.first - topShift) to entry.second
         }
-        val shiftedHeaders = headers.map { it.copy(topYPx = it.topYPx - topShift) }
-        return GridLevelSnapshot(
+        return LevelSnapshot(
             columns = cols,
             tileSizePx = tileSize,
             stepPx = step,
             rows = shiftedRows,
             minRelRow = minRelRow,
             maxRelRow = maxRelRow,
-            headers = shiftedHeaders,
+            headers = headers.map { (item, y) -> item to (y - topShift) },
         )
     }
 
-    return GridLevelSnapshot(
-        columns = cols,
-        tileSizePx = tileSize,
-        stepPx = step,
-        rows = rows,
-        minRelRow = minRelRow,
-        maxRelRow = maxRelRow,
-        headers = headers,
-    )
+    return LevelSnapshot(cols, tileSize, step, rows, minRelRow, maxRelRow, headers)
 }
 
 private fun sectionBoundsContaining(
@@ -481,32 +387,24 @@ private fun sectionBoundsContaining(
     index: Int,
     grouping: MediaGridGrouping,
 ): Pair<Int, Int> {
-    val key = headerKeyFor(slots[index], grouping)
+    val key = headerItemFor(slots[index], grouping).key
     var start = index
-    while (start > 0 && headerKeyFor(slots[start - 1], grouping) == key) {
-        start--
-    }
+    while (start > 0 && headerItemFor(slots[start - 1], grouping).key == key) start--
     var end = index + 1
-    while (end < slots.size && headerKeyFor(slots[end], grouping) == key) {
-        end++
-    }
+    while (end < slots.size && headerItemFor(slots[end], grouping).key == key) end++
     return start to end
 }
 
-private fun headerKeyFor(slot: MediaSlot, grouping: MediaGridGrouping): MorphHeaderKey =
+private fun headerItemFor(slot: MediaSlot, grouping: MediaGridGrouping): MediaGridItem =
     when (grouping) {
-        MediaGridGrouping.Days -> MorphHeaderKey.Day(slot.dayId)
-        MediaGridGrouping.Months -> MorphHeaderKey.Month(dayIdToYearMonth(slot.dayId))
+        MediaGridGrouping.Days -> MediaGridItem.DayHeader(slot.dayId)
+        MediaGridGrouping.Months -> MediaGridItem.MonthHeader(dayIdToYearMonth(slot.dayId))
     }
 
 /**
- * Unified cell-matrix pinch-to-zoom overlay shown only while [zoomState] has an active gesture.
- *
- * Performance architecture:
- * - [MediaGridZoomState.rawZ] is NEVER read directly in Composition; [activeSegment] is derived
- *   with boundary hysteresis so moving within a level pair triggers zero recompositions.
- * - Every tile is measured ONCE at `baseTilePx` and smoothly positioned/scaled via GPU
- *   `placeWithLayer` (`pivot = (0, 0)`).
+ * Pinch-to-zoom transition overlay mounted only while [zoomState] has an active gesture.
+ * Reads [MediaGridZoomState.rawZ] only in Placement so moving within a level pair triggers
+ * zero recompositions and zero tile re-measurements.
  */
 @Composable
 internal fun MediaGridZoomOverlay(
@@ -522,7 +420,7 @@ internal fun MediaGridZoomOverlay(
         derivedStateOf {
             val rawZ = zoomState.rawZ
             val preferLower = previousRawZ?.let { rawZ < it } ?: false
-            val next = resolveMorphSegment(
+            val next = resolveZoomSegment(
                 rawZ = rawZ,
                 previousSegment = previousSegment,
                 preferLowerAtBoundary = preferLower,
@@ -564,7 +462,7 @@ internal fun MediaGridZoomOverlay(
             gapPx,
             headerHeightPx,
         ) {
-            buildMorphPlan(
+            buildZoomTransitionPlan(
                 slots = slots,
                 fromLevel = fromLevel,
                 toLevel = toLevel,
@@ -582,17 +480,11 @@ internal fun MediaGridZoomOverlay(
                 .fillMaxSize()
                 .padding(horizontal = MediaGridMetrics.HorizontalPadding),
         ) {
-            MorphPlanView(
+            ZoomTransitionView(
                 plan = plan,
                 headerHeightPx = headerHeightPx,
-                frameProvider = {
-                    computeMorphFrame(
-                        rawZ = zoomState.rawZ,
-                        segment = activeSegment,
-                        fromTileSizePx = plan.fromTileSizePx,
-                        toTileSizePx = plan.toTileSizePx,
-                    )
-                },
+                segment = activeSegment,
+                rawZProvider = { zoomState.rawZ },
                 requestFactory = requestFactory,
             )
         }
@@ -600,10 +492,11 @@ internal fun MediaGridZoomOverlay(
 }
 
 @Composable
-private fun MorphPlanView(
-    plan: MorphPlan,
+private fun ZoomTransitionView(
+    plan: ZoomTransitionPlan,
     headerHeightPx: Float,
-    frameProvider: () -> MorphFrame,
+    segment: Int,
+    rawZProvider: () -> Float,
     requestFactory: MediaImageRequestFactory,
 ) {
     val baseTilePx = maxOf(plan.fromTileSizePx, plan.toTileSizePx).roundToInt().coerceAtLeast(1)
@@ -613,32 +506,21 @@ private fun MorphPlanView(
         content = {
             plan.cells.fastForEach { cell ->
                 if (cell.hasSameMedia) {
-                    MorphTile(
-                        slot = requireNotNull(cell.fromSlot),
-                        imagePurpose = plan.fromLevel.imagePurpose,
-                        requestFactory = requestFactory,
+                    ZoomTile(
+                        requireNotNull(cell.fromSlot),
+                        plan.fromLevel.imagePurpose,
+                        requestFactory,
                     )
                 } else {
-                    cell.fromSlot?.let { slot ->
-                        MorphTile(
-                            slot = slot,
-                            imagePurpose = plan.fromLevel.imagePurpose,
-                            requestFactory = requestFactory,
-                        )
-                    }
-                    cell.toSlot?.let { slot ->
-                        MorphTile(
-                            slot = slot,
-                            imagePurpose = plan.toLevel.imagePurpose,
-                            requestFactory = requestFactory,
-                        )
-                    }
+                    cell.fromSlot?.let { ZoomTile(it, plan.fromLevel.imagePurpose, requestFactory) }
+                    cell.toSlot?.let { ZoomTile(it, plan.toLevel.imagePurpose, requestFactory) }
                 }
             }
             plan.headers.fastForEach { header ->
-                when (val key = header.key) {
-                    is MorphHeaderKey.Day -> MediaDayHeader(key.dayId)
-                    is MorphHeaderKey.Month -> MediaMonthHeader(key.month)
+                when (val item = header.item) {
+                    is MediaGridItem.DayHeader -> MediaDayHeader(item.dayId)
+                    is MediaGridItem.MonthHeader -> MediaMonthHeader(item.month)
+                    is MediaGridItem.Slot -> Unit
                 }
             }
         },
@@ -657,10 +539,14 @@ private fun MorphPlanView(
         }
 
         layout(constraints.maxWidth, constraints.maxHeight) {
-            val frame = frameProvider()
-            val t = frame.t
-            val tileSize = frame.tileSizePx
+            val rawZ = rawZProvider()
+            val t = (rawZ - segment.toFloat()).coerceIn(0f, 1f)
+            val tileSize = zoomTileSizePx(rawZ, segment, plan.fromTileSizePx, plan.toTileSizePx)
             val scale = tileSize / baseTilePx.toFloat()
+            val alphaFrom = 1f - t
+            val alphaTo = t
+            val fadeOutAlpha = (1f - t / HeaderFadeWindow).coerceIn(0f, 1f)
+            val fadeInAlpha = ((t - (1f - HeaderFadeWindow)) / HeaderFadeWindow).coerceIn(0f, 1f)
             val viewportW = constraints.maxWidth.toFloat()
             val viewportH = constraints.maxHeight.toFloat()
 
@@ -686,23 +572,23 @@ private fun MorphPlanView(
                 } else {
                     if (cell.fromSlot != null) {
                         val placeable = placeables[pIdx++]
-                        if (visible && frame.alphaFrom > 0.001f) {
+                        if (visible && alphaFrom > 0.001f) {
                             placeable.placeWithLayer(x = x.roundToInt(), y = y.roundToInt()) {
                                 transformOrigin = TransformOrigin(0f, 0f)
                                 scaleX = scale
                                 scaleY = scale
-                                alpha = frame.alphaFrom
+                                alpha = alphaFrom
                             }
                         }
                     }
                     if (cell.toSlot != null) {
                         val placeable = placeables[pIdx++]
-                        if (visible && frame.alphaTo > 0.001f) {
+                        if (visible && alphaTo > 0.001f) {
                             placeable.placeWithLayer(x = x.roundToInt(), y = y.roundToInt()) {
                                 transformOrigin = TransformOrigin(0f, 0f)
                                 scaleX = scale
                                 scaleY = scale
-                                alpha = frame.alphaTo
+                                alpha = alphaTo
                             }
                         }
                     }
@@ -712,13 +598,29 @@ private fun MorphPlanView(
             for (i in plan.headers.indices) {
                 val header = plan.headers[i]
                 val placeable = placeables[pIdx++]
-                val headerAlpha = when (header.mode) {
-                    MorphHeaderMode.Slide -> 1f
-                    MorphHeaderMode.FadeOut -> frame.headerFadeOutAlpha
-                    MorphHeaderMode.FadeIn -> frame.headerFadeInAlpha
+                val fromY = header.fromY
+                val toY = header.toY
+                val headerAlpha: Float
+                val y: Float
+                when {
+                    fromY != null && toY != null -> {
+                        headerAlpha = 1f
+                        y = lerp(fromY, toY, t)
+                    }
+
+                    fromY != null -> {
+                        headerAlpha = fadeOutAlpha
+                        y = fromY
+                    }
+
+                    toY != null -> {
+                        headerAlpha = fadeInAlpha
+                        y = toY
+                    }
+
+                    else -> continue
                 }
                 if (headerAlpha <= 0.001f) continue
-                val y = lerp(header.fromY, header.toY, t)
                 if (y + headerHeightPx > 0f && y < viewportH) {
                     placeable.placeWithLayer(x = 0, y = y.roundToInt()) {
                         alpha = headerAlpha
@@ -730,7 +632,7 @@ private fun MorphPlanView(
 }
 
 @Composable
-private fun MorphTile(
+private fun ZoomTile(
     slot: MediaSlot,
     imagePurpose: MediaImagePurpose,
     requestFactory: MediaImageRequestFactory,

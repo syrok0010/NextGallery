@@ -39,9 +39,9 @@ class MediaGridZoomTest {
             measured = { measured },
             initialLevel = MediaGridZoomLevel.Days3,
         ) { harness ->
-            harness.state.onPinchStart(focalYPx = 410f, focalXFraction = 0.25f)
+            harness.state.onPinchStart(focalYPx = 410f)
             assertEquals(
-                MediaGridZoomAnchor(slotIndex = 2, viewportTopPx = 360, focalXFraction = 0.25f),
+                MediaGridZoomAnchor(slotIndex = 2, viewportTopPx = 360),
                 harness.state.anchor,
             )
             assertEquals(62f, harness.state.measuredHeaderHeightPx)
@@ -339,56 +339,44 @@ class MediaGridZoomTest {
     }
 
     @Test
-    fun `resolveMorphSegment keeps active segment at integer boundaries to avoid snap flicker`() {
-        assertEquals(2, resolveMorphSegment(rawZ = 3.0f, previousSegment = 2))
-        assertEquals(3, resolveMorphSegment(rawZ = 3.05f, previousSegment = 2))
-        assertEquals(3, resolveMorphSegment(rawZ = 3.0f, previousSegment = 3))
-        assertEquals(2, resolveMorphSegment(rawZ = 3.0f, previousSegment = null, preferLowerAtBoundary = true))
+    fun `resolveZoomSegment keeps active segment at integer boundaries to avoid snap flicker`() {
+        assertEquals(2, resolveZoomSegment(rawZ = 3.0f, previousSegment = 2))
+        assertEquals(3, resolveZoomSegment(rawZ = 3.05f, previousSegment = 2))
+        assertEquals(3, resolveZoomSegment(rawZ = 3.0f, previousSegment = 3))
+        assertEquals(
+            2,
+            resolveZoomSegment(rawZ = 3.0f, previousSegment = null, preferLowerAtBoundary = true),
+        )
     }
 
     @Test
-    fun `computeMorphFrame interpolates tile size, rubber-band overscroll, and 15 percent header fades`() {
-        val mid = computeMorphFrame(rawZ = 1.5f, segment = 1, fromTileSizePx = 300f, toTileSizePx = 200f)
-        assertEquals(0.5f, mid.t, 0.001f)
-        assertEquals(250f, mid.tileSizePx, 0.01f)
-        assertEquals(0.5f, mid.alphaFrom, 0.001f)
-        assertEquals(0.5f, mid.alphaTo, 0.001f)
-        assertEquals(0f, mid.headerFadeOutAlpha, 0.001f)
-        assertEquals(0f, mid.headerFadeInAlpha, 0.001f)
-
-        val early = computeMorphFrame(rawZ = 2.075f, segment = 2, fromTileSizePx = 200f, toTileSizePx = 120f)
-        assertEquals(0.5f, early.headerFadeOutAlpha, 0.02f)
-        assertEquals(0f, early.headerFadeInAlpha, 0.001f)
-
-        val late = computeMorphFrame(rawZ = 2.925f, segment = 2, fromTileSizePx = 200f, toTileSizePx = 120f)
-        assertEquals(0f, late.headerFadeOutAlpha, 0.001f)
-        assertEquals(0.5f, late.headerFadeInAlpha, 0.02f)
-
-        val overIn = computeMorphFrame(rawZ = -0.2f, segment = 0, fromTileSizePx = 1000f, toTileSizePx = 330f)
-        assertTrue(overIn.tileSizePx > 1000f)
+    fun `zoomTileSizePx interpolates linearly and applies rubber-band overscroll`() {
+        assertEquals(250f, zoomTileSizePx(1.5f, segment = 1, 300f, 200f), 0.01f)
+        assertTrue(zoomTileSizePx(-0.2f, segment = 0, 500f, 330f) > 500f)
 
         val maxZ = MediaGridZoomLevel.Months12.ordinal.toFloat()
-        val overOut = computeMorphFrame(
-            rawZ = maxZ + 0.2f,
-            segment = MediaGridZoomLevel.entries.lastIndex - 1,
-            fromTileSizePx = 150f,
-            toTileSizePx = 90f,
+        assertTrue(
+            zoomTileSizePx(
+                rawZ = maxZ + 0.2f,
+                segment = MediaGridZoomLevel.entries.lastIndex - 1,
+                fromTileSizePx = 150f,
+                toTileSizePx = 90f,
+            ) < 90f,
         )
-        assertTrue(overOut.tileSizePx < 90f)
     }
 
     @Test
-    fun `buildMorphPlan aligns Days4 to Months7 headers as fade out and fade in and zips day gaps`() {
+    fun `buildZoomTransitionPlan aligns Days4 to Months7 headers and zips day gaps`() {
         val nov29 = LocalDate.of(2026, 11, 29).toEpochDay().toInt()
         val nov28 = LocalDate.of(2026, 11, 28).toEpochDay().toInt()
         val slots = (0 until 4).map { slot("d1-$it", nov29, it) } +
             (0 until 10).map { slot("d2-$it", nov28, it) }
 
-        val plan = buildMorphPlan(
+        val plan = buildZoomTransitionPlan(
             slots = slots,
             fromLevel = MediaGridZoomLevel.Days4,
             toLevel = MediaGridZoomLevel.Months7,
-            anchor = MediaGridZoomAnchor(slotIndex = 0, viewportTopPx = 44, focalXFraction = 0.5f),
+            anchor = MediaGridZoomAnchor(slotIndex = 0, viewportTopPx = 44),
             viewportWidthPx = 700f,
             viewportHeightPx = 1000f,
             horizontalPaddingPx = 0f,
@@ -396,29 +384,27 @@ class MediaGridZoomTest {
             headerHeightPx = 44f,
         )
 
-        val dayHeaders = plan.headers.filter { it.key is MorphHeaderKey.Day }
-        val monthHeaders = plan.headers.filter { it.key is MorphHeaderKey.Month }
+        val dayHeaders = plan.headers.filter { it.item is MediaGridItem.DayHeader }
+        val monthHeaders = plan.headers.filter { it.item is MediaGridItem.MonthHeader }
         assertTrue(dayHeaders.isNotEmpty())
         assertTrue(monthHeaders.isNotEmpty())
-        assertTrue(dayHeaders.all { it.mode == MorphHeaderMode.FadeOut })
-        assertTrue(monthHeaders.all { it.mode == MorphHeaderMode.FadeIn })
+        assertTrue(dayHeaders.all { it.fromY != null && it.toY == null })
+        assertTrue(monthHeaders.all { it.fromY == null && it.toY != null })
 
-        // Row +1 in Days4 starts after nov28's DayHeader (44 + 175 + 44 = 263),
-        // while in Months7 it is immediately below row 0 (44 + 100 = 144) — gap zips shut!
         val row1Cell = plan.cells.first { it.fromSlot?.mediaItem?.mediaId == MediaId("d2-0") }
         assertTrue("Expected row 1 to move up as day gap collapses", row1Cell.toY < row1Cell.fromY)
     }
 
     @Test
-    fun `buildMorphPlan extrapolates off-screen columns and rows for Months7 to Months12`() {
+    fun `buildZoomTransitionPlan extrapolates off-screen columns and rows for Months7 to Months12`() {
         val nov29 = LocalDate.of(2026, 11, 29).toEpochDay().toInt()
         val slots = (0 until 240).map { slot("m-$it", nov29, it) }
 
-        val plan = buildMorphPlan(
+        val plan = buildZoomTransitionPlan(
             slots = slots,
             fromLevel = MediaGridZoomLevel.Months7,
             toLevel = MediaGridZoomLevel.Months12,
-            anchor = MediaGridZoomAnchor(slotIndex = 100, viewportTopPx = 400, focalXFraction = 0.5f),
+            anchor = MediaGridZoomAnchor(slotIndex = 100, viewportTopPx = 400),
             viewportWidthPx = 720f,
             viewportHeightPx = 1000f,
             horizontalPaddingPx = 0f,
@@ -426,12 +412,9 @@ class MediaGridZoomTest {
             headerHeightPx = 44f,
         )
 
-        // Centered around focalXFraction = 0.5: Months7 sits inside Months12 with off-screen
-        // columns on both left (fromX < 0) and right (fromX >= viewportWidth) sliding in.
         assertTrue(plan.cells.any { it.fromX < 0f && it.toX >= 0f })
         assertTrue(plan.cells.any { it.fromX >= 720f && it.toX < 720f })
-        // Same grouping: any matched month header slides cleanly.
-        assertTrue(plan.headers.all { it.mode != MorphHeaderMode.Slide || it.key is MorphHeaderKey.Month })
+        assertTrue(plan.headers.all { it.item is MediaGridItem.MonthHeader })
     }
 
     private class ZoomHarness(
