@@ -69,13 +69,19 @@ internal class MediaGridLayout(
      * along with its current top offset in viewport pixels so pinch zoom starts without jumping.
      */
     fun anchorAt(focalYPx: Float?, focalXFraction: Float = 0.5f): MediaGridZoomAnchor? {
-        val visible = measured().mapNotNull { measuredItem ->
+        val shown = measured()
+        val visible = shown.mapNotNull { measuredItem ->
             val slot = gridIndexes[measuredItem.key]?.let(items::get) as? MediaGridItem.Slot
                 ?: return@mapNotNull null
             slot to measuredItem.bounds
         }
         if (visible.isEmpty()) return null
-        val chosen = if (focalYPx == null) {
+        val firstKey = items.firstOrNull()?.key
+        val atTimelineTop = firstKey != null &&
+            shown.any {
+                it.key == firstKey && it.bounds.top >= 0
+            }
+        val chosen = if (focalYPx == null || atTimelineTop) {
             visible.minBy { it.first.slotIndex }
         } else {
             visible.firstOrNull { (_, bounds) ->
