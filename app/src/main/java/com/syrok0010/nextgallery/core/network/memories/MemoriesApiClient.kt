@@ -1,16 +1,20 @@
 package com.syrok0010.nextgallery.core.network.memories
 
 import com.syrok0010.nextgallery.core.network.NextcloudTransport
+import com.syrok0010.nextgallery.core.network.awaitUse
 import com.syrok0010.nextgallery.core.session.AccountCredentials
+import java.io.IOException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.ResponseBody
 import okhttp3.coroutines.executeAsync
+import okio.BufferedSource
 import retrofit2.HttpException
 import retrofit2.http.GET
 import retrofit2.http.Headers
@@ -99,6 +103,38 @@ class MemoriesApiClient(
             MemoriesPreviewDto(fileId, body.contentType()?.toString().orEmpty(), body.bytes())
         }
 
+    /**
+     * Streams the original file for [fileId] to [read] as an Okio [MediaStreamBody].
+     */
+    suspend fun <T> stream(fileId: Long, read: suspend (MediaStreamBody) -> T): T =
+        withContext(Dispatchers.IO) {
+            val account = credentials()
+            val httpRequest = transport
+                .authenticatedRequestBuilder(
+                    account,
+                    "${transport.normalizeBaseUrl(
+                        account.serverUrl,
+                    )}apps/memories/api/stream/$fileId",
+                    accept = "*/*",
+                ).get()
+                .build()
+            transport.baseClient.newCall(httpRequest).awaitUse { response ->
+                if (!response.isSuccessful) {
+                    throw MemoriesStreamHttpException(response.code)
+                }
+                val body = response.body
+                body.source().use { source ->
+                    read(
+                        MediaStreamBody(
+                            source = source,
+                            contentLengthBytes = body.contentLength().takeIf { it > 0L },
+                            mimeType = body.contentType()?.let { "${it.type}/${it.subtype}" },
+                        ),
+                    )
+                }
+            }
+        }
+
     private fun api(): MemoriesApi {
         val account = credentials()
         return transport
@@ -108,6 +144,18 @@ class MemoriesApiClient(
             ).create(MemoriesApi::class.java)
     }
 }
+
+class MemoriesStreamHttpException(val code: Int) : IOException("Stream failed with HTTP $code")
+
+/**
+ * Opened remote media stream. [contentLengthBytes] is null when the server omits `Content-Length`
+ * or reports a non-positive size.
+ */
+class MediaStreamBody(
+    val source: BufferedSource,
+    val contentLengthBytes: Long?,
+    val mimeType: String?,
+)
 
 private interface MemoriesApi {
     @GET("apps/memories/api/describe")

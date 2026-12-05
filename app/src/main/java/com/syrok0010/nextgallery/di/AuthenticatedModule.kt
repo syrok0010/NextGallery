@@ -28,6 +28,12 @@ import com.syrok0010.nextgallery.feature.deletion.CloudTrash
 import com.syrok0010.nextgallery.feature.deletion.MediaDeletionRepository
 import com.syrok0010.nextgallery.feature.deletion.MemoriesCloudTrash
 import com.syrok0010.nextgallery.feature.deletion.NextcloudTrashBin
+import com.syrok0010.nextgallery.feature.download.AndroidPhoneMediaSaver
+import com.syrok0010.nextgallery.feature.download.DownloadJobDao
+import com.syrok0010.nextgallery.feature.download.DownloadQueueDatabase
+import com.syrok0010.nextgallery.feature.download.DownloadWorker
+import com.syrok0010.nextgallery.feature.download.MediaDownloadRepository
+import com.syrok0010.nextgallery.feature.download.PhoneMediaSaver
 import com.syrok0010.nextgallery.feature.images.MediaImageRequestFactory
 import com.syrok0010.nextgallery.feature.images.RemoteImageCache
 import com.syrok0010.nextgallery.feature.images.RemoteImageRepository
@@ -77,6 +83,8 @@ internal fun authenticatedModule() =
             scoped { NextGalleryDatabase.create(get()) } onClose { it?.close() }
             scoped { UploadQueueDatabase.open(get()) } onClose { it?.close() }
             scoped<UploadJournal>()
+            scoped { DownloadQueueDatabase.open(get()) } onClose { it?.close() }
+            scoped<DownloadJobDao> { get<DownloadQueueDatabase>().jobs() }
             scoped<ThumbnailFileStore>()
             scoped<RoomMediaIdentityRegistry>() bind MediaIdentityRegistry::class
             scoped<TimelineCacheRepository>()
@@ -115,7 +123,12 @@ internal fun authenticatedModule() =
             scoped<MemoriesCloudTrash>() bind CloudTrash::class
             scoped<NextcloudTrashBin>()
             scoped { create(::mediaDeletion) }
+            scoped<PhoneMediaSaver> { AndroidPhoneMediaSaver(get<Context>().contentResolver) }
+            scoped { create(::mediaDownload) }
             scoped<OperationStatusSource>(named<UploadQueue>()) { get<UploadQueue>() }
+            scoped<OperationStatusSource>(named<MediaDownloadRepository>()) {
+                get<MediaDownloadRepository>()
+            }
             scoped<OperationStatusSource>(named<Albums>()) { get<Albums>() }
             scoped<OperationStatusSource>(
                 named<MediaDeletionRepository>(),
@@ -203,6 +216,25 @@ private fun mediaDeletion(
     scope,
     onCloudDeleted = albums::onCloudDeleted,
     onDeleted = coordinator::refresh,
+)
+private fun mediaDownload(
+    library: MediaLibraryIndex,
+    store: DownloadJobDao,
+    memories: MemoriesApiClient,
+    saver: PhoneMediaSaver,
+    identities: MediaIdentityRegistry,
+    scope: CoroutineScope,
+    context: Context,
+    coordinator: MediaLibraryCoordinator,
+) = MediaDownloadRepository(
+    library = library,
+    store = store,
+    streamRemote = memories::stream,
+    saver = saver,
+    identities = identities,
+    scope = scope,
+    onDownloaded = coordinator::refreshLocal,
+    schedule = { DownloadWorker.schedule(context) },
 )
 private fun libraryCoordinator(
     library: MediaLibraryIndex,
