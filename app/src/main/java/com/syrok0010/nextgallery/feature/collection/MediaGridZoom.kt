@@ -169,7 +169,7 @@ internal class MediaGridZoomState(
         )
     }
 
-    fun onPinchStart(focalYPx: Float? = null, focalXFraction: Float = 0.5f) {
+    fun onPinchStart(focalYPx: Float? = null) {
         settleGeneration++
         snapJob?.cancel()
         snapJob = null
@@ -179,8 +179,7 @@ internal class MediaGridZoomState(
             pinchStartLevel = settledLevel
             lastDeltaZ = 0f
             if (!wasSnapping) {
-                anchor = layout.anchorAt(focalYPx, focalXFraction)
-                    ?: MediaGridZoomAnchor(0, 0, focalXFraction)
+                anchor = layout.anchorAt(focalYPx) ?: MediaGridZoomAnchor(0, 0)
                 layout.measuredHeaderHeightPx()?.let { measuredHeaderHeightPx = it }
             }
             isPinching = true
@@ -304,17 +303,9 @@ internal fun Modifier.gridPinchZoom(zoomState: MediaGridZoomState, enabled: Bool
                                     if (abs(totalDelta) >= touchSlopPx) {
                                         val centroid = event.calculateCentroid(useCurrent = true)
                                         val focalYPx = if (centroid.isSpecified) centroid.y else null
-                                        val focalXFraction = if (centroid.isSpecified) {
-                                            (centroid.x / viewportWidthPx).coerceIn(0f, 1f)
-                                        } else {
-                                            0.5f
-                                        }
                                         pinchStarted = true
                                         previousSpanPx = spanPx
-                                        zoomState.onPinchStart(
-                                            focalYPx = focalYPx,
-                                            focalXFraction = focalXFraction,
-                                        )
+                                        zoomState.onPinchStart(focalYPx = focalYPx)
                                         zoomState.onPinchSpanDelta(
                                             spanDeltaPx = totalDelta.coerceIn(
                                                 -MaxSpanDeltaPerEventPx,

@@ -30,12 +30,8 @@ internal data class MediaScrollRestoration(
 /** How far down the list the screen is, and the day at its top. */
 internal data class MediaScrollPosition(val dayId: Int?, val fraction: Float)
 
-/** The slot anchored under the user's fingers, its top offset in viewport px, and horizontal focal fraction. */
-internal data class MediaGridZoomAnchor(
-    val slotIndex: Int,
-    val viewportTopPx: Int,
-    val focalXFraction: Float = 0.5f,
-)
+/** The slot anchored under the user's fingers and its top offset in viewport pixels. */
+internal data class MediaGridZoomAnchor(val slotIndex: Int, val viewportTopPx: Int)
 
 /**
  * The media grid as it is shown: the list of [slots] and what the lazy grid has [measured] of it.
@@ -68,7 +64,7 @@ internal class MediaGridLayout(
      * Resolves the visible slot anchored at [focalYPx] (or the top-most visible slot when null),
      * along with its current top offset in viewport pixels so pinch zoom starts without jumping.
      */
-    fun anchorAt(focalYPx: Float?, focalXFraction: Float = 0.5f): MediaGridZoomAnchor? {
+    fun anchorAt(focalYPx: Float?): MediaGridZoomAnchor? {
         val shown = measured()
         val visible = shown.mapNotNull { measuredItem ->
             val slot = gridIndexes[measuredItem.key]?.let(items::get) as? MediaGridItem.Slot
@@ -93,7 +89,6 @@ internal class MediaGridLayout(
         return MediaGridZoomAnchor(
             slotIndex = chosen.first.slotIndex,
             viewportTopPx = chosen.second.top,
-            focalXFraction = focalXFraction.coerceIn(0f, 1f),
         )
     }
 
@@ -132,19 +127,8 @@ internal class MediaGridLayout(
     fun anchorFor(mediaId: MediaId): MediaGridZoomAnchor? {
         val slotIndex = slotIndexOf(mediaId) ?: return null
         val key = "media:${mediaId.value}"
-        val visible = measured()
-        val bounds = visible.firstOrNull { it.key == key }?.bounds
-        val viewportWidth = visible.maxOfOrNull { it.bounds.right }?.takeIf { it > 0 }
-        val focalXFraction = if (bounds != null && viewportWidth != null) {
-            ((bounds.left + bounds.right) * 0.5f / viewportWidth).coerceIn(0f, 1f)
-        } else {
-            0.5f
-        }
-        return MediaGridZoomAnchor(
-            slotIndex = slotIndex,
-            viewportTopPx = bounds?.top ?: 0,
-            focalXFraction = focalXFraction,
-        )
+        val topPx = measured().firstOrNull { it.key == key }?.bounds?.top ?: 0
+        return MediaGridZoomAnchor(slotIndex = slotIndex, viewportTopPx = topPx)
     }
 
     /**
