@@ -8,6 +8,7 @@ import androidx.compose.ui.unit.IntRect
 import com.syrok0010.nextgallery.core.media.MediaId
 import java.time.LocalDate
 import java.time.YearMonth
+import kotlin.math.sqrt
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -385,7 +386,7 @@ class MediaGridZoomTest {
         )
         assertEquals(MediaGridZoomLevel.Days3, mid.loLevel)
         assertEquals(MediaGridZoomLevel.Days4, mid.hiLevel)
-        assertEquals((tile3 + tile4) / 2f, mid.tileSizePx, 0.01f)
+        assertEquals(sqrt(tile3 * tile4), mid.tileSizePx, 0.01f)
         assertEquals(0.5f, mid.alphaLo, 0.001f)
         assertEquals(0.5f, mid.alphaHi, 0.001f)
     }

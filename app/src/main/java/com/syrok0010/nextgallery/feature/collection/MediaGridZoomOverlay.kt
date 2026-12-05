@@ -35,6 +35,7 @@ import java.time.YearMonth
 import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.min
+import kotlin.math.pow
 import kotlin.math.roundToInt
 import org.koin.compose.koinInject
 
@@ -212,7 +213,7 @@ internal fun computeGridZoomFrame(
 
     val loTile = tileWidthForColumns(viewportWidthPx, lo.columns, horizontalPaddingPx, gapPx)
     val hiTile = tileWidthForColumns(viewportWidthPx, hi.columns, horizontalPaddingPx, gapPx)
-    var tileSize = lerp(loTile, hiTile, t)
+    var tileSize = loTile * (hiTile / loTile).pow(t)
 
     // Soft rubber-band resistance past the outermost discrete levels.
     if (rawZ < 0f) {
@@ -638,6 +639,28 @@ private fun <T> SameGroupingMorphSections(
             sections.fastForEach { section ->
                 val sectionStart = startSlotIndexOf(section)
                 val slots = slotsOf(section)
+                val anchorLocalIdx = (ctx.anchor.slotIndex - sectionStart)
+                    .takeIf { it in slots.indices }
+                val loOffsetYOf: (MediaGridZoomFrame) -> Float = if (anchorLocalIdx != null) {
+                    { frame ->
+                        val step = frame.tileSizePx + ctx.gapPx
+                        val loY = (anchorLocalIdx / frame.loLevel.columns) * step
+                        val hiY = (anchorLocalIdx / frame.hiLevel.columns) * step
+                        lerp(loY, hiY, frame.t) - loY
+                    }
+                } else {
+                    { 0f }
+                }
+                val hiOffsetYOf: (MediaGridZoomFrame) -> Float = if (anchorLocalIdx != null) {
+                    { frame ->
+                        val step = frame.tileSizePx + ctx.gapPx
+                        val loY = (anchorLocalIdx / frame.loLevel.columns) * step
+                        val hiY = (anchorLocalIdx / frame.hiLevel.columns) * step
+                        lerp(loY, hiY, frame.t) - hiY
+                    }
+                } else {
+                    { 0f }
+                }
                 headerContent(section)
                 Box(
                     modifier = Modifier
@@ -651,6 +674,7 @@ private fun <T> SameGroupingMorphSections(
                             columnsOf = { it.loLevel.columns },
                             alphaOf = { it.alphaLo },
                             imagePurpose = loImagePurpose,
+                            offsetYOf = loOffsetYOf,
                         )
                     } else if (!loSlotRange.isEmpty()) {
                         val localStart = (loSlotRange.first - sectionStart).coerceIn(0, slots.size)
@@ -664,6 +688,7 @@ private fun <T> SameGroupingMorphSections(
                                 alphaOf = { it.alphaLo },
                                 imagePurpose = loImagePurpose,
                                 firstSlotOffset = localStart,
+                                offsetYOf = loOffsetYOf,
                             )
                         }
                     }
@@ -673,6 +698,7 @@ private fun <T> SameGroupingMorphSections(
                         columnsOf = { it.hiLevel.columns },
                         alphaOf = { it.alphaHi },
                         imagePurpose = hiImagePurpose,
+                        offsetYOf = hiOffsetYOf,
                     )
                 }
             }
@@ -914,6 +940,7 @@ private fun MorphTileGrid(
     alphaOf: (MediaGridZoomFrame) -> Float,
     imagePurpose: MediaImagePurpose,
     firstSlotOffset: Int = 0,
+    offsetYOf: (MediaGridZoomFrame) -> Float = { 0f },
 ) {
     Layout(
         content = {
@@ -936,13 +963,16 @@ private fun MorphTileGrid(
             val columns = columnsOf(frame).coerceAtLeast(1)
             val scale = frame.tileSizePx / ctx.baseTilePx.toFloat()
             val step = frame.tileSizePx + ctx.gapPx
+            val gridWidth = columns * frame.tileSizePx + (columns - 1) * ctx.gapPx
+            val offsetX = (constraints.maxWidth - gridWidth) * 0.5f
+            val offsetY = offsetYOf(frame)
             for (index in placeables.indices) {
                 val slotIdx = firstSlotOffset + index
                 val col = slotIdx % columns
                 val row = slotIdx / columns
                 placeables[index].placeWithLayer(
-                    x = (col * step).roundToInt(),
-                    y = (row * step).roundToInt(),
+                    x = (offsetX + col * step).roundToInt(),
+                    y = (offsetY + row * step).roundToInt(),
                 ) {
                     transformOrigin = TransformOrigin(0f, 0f)
                     scaleX = scale
