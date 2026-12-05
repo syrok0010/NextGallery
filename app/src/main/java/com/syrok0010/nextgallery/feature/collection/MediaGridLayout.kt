@@ -7,6 +7,7 @@ import androidx.compose.ui.unit.toIntRect
 import com.syrok0010.nextgallery.core.media.MediaId
 import com.syrok0010.nextgallery.core.media.MediaItem
 import kotlin.math.abs
+import kotlin.math.hypot
 
 /**
  * A grid item the lazy grid has measured on screen: its [key], its [index] in the list the grid
@@ -61,10 +62,11 @@ internal class MediaGridLayout(
     }
 
     /**
-     * Resolves the visible slot anchored at [focalYPx] (or the top-most visible slot when null),
-     * along with its current top offset in viewport pixels so pinch zoom starts without jumping.
+     * Resolves the visible slot anchored at ([focalXPx], [focalYPx]) (or the top-most visible slot
+     * when scrolled to the top of the timeline or when coordinates are null), along with its
+     * current top offset in viewport pixels so pinch zoom starts without jumping.
      */
-    fun anchorAt(focalYPx: Float?): MediaGridZoomAnchor? {
+    fun anchorAt(focalYPx: Float?, focalXPx: Float? = null): MediaGridZoomAnchor? {
         val shown = measured()
         val visible = shown.mapNotNull { measuredItem ->
             val slot = gridIndexes[measuredItem.key]?.let(items::get) as? MediaGridItem.Slot
@@ -77,10 +79,22 @@ internal class MediaGridLayout(
             shown.any {
                 it.key == firstKey && it.bounds.top >= 0
             }
-        val chosen = if (focalYPx == null || atTimelineTop) {
-            visible.minBy { it.first.slotIndex }
-        } else {
-            visible.firstOrNull { (_, bounds) ->
+        val chosen = when {
+            focalYPx == null || atTimelineTop -> visible.minBy { it.first.slotIndex }
+
+            focalXPx != null -> visible.firstOrNull { (_, bounds) ->
+                focalXPx >= bounds.left &&
+                    focalXPx <= bounds.right &&
+                    focalYPx >= bounds.top &&
+                    focalYPx <= bounds.bottom
+            } ?: visible.minBy { (_, bounds) ->
+                hypot(
+                    (bounds.left + bounds.right) * 0.5f - focalXPx,
+                    (bounds.top + bounds.bottom) * 0.5f - focalYPx,
+                )
+            }
+
+            else -> visible.firstOrNull { (_, bounds) ->
                 focalYPx >= bounds.top && focalYPx <= bounds.bottom
             } ?: visible.minBy { (_, bounds) ->
                 abs((bounds.top + bounds.bottom) * 0.5f - focalYPx)

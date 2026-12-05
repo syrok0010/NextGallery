@@ -94,6 +94,31 @@ class MediaGridZoomTest {
     }
 
     @Test
+    fun `pinch anchors exact tile under focalX and focalY instead of leftmost column`() {
+        val nov29 = LocalDate.of(2026, 11, 29).toEpochDay().toInt()
+        val slots = (0 until 7).map { slot("m-$it", nov29, it) }
+        val measured = listOf(
+            MeasuredGridItem("month-header:2026-11", index = 0, bounds = IntRect(0, -100, 700, -56)),
+        ) + slots.mapIndexed { idx, s ->
+            MeasuredGridItem(
+                key = gridKey("m-$idx"),
+                index = idx + 1,
+                bounds = IntRect(idx * 100, 400, (idx + 1) * 100, 500),
+            )
+        }
+
+        withZoomHarness(
+            initialSlots = slots,
+            measured = { measured },
+            initialLevel = MediaGridZoomLevel.Months7,
+        ) { harness ->
+            // Pinch over column 5 (x=550, y=450), not column 0.
+            harness.state.onPinchStart(focalYPx = 450f, focalXPx = 550f)
+            assertEquals(MediaGridZoomAnchor(slotIndex = 5, viewportTopPx = 400), harness.state.anchor)
+        }
+    }
+
+    @Test
     fun `pinch at top of screen includes leading header on handoff`() {
         val nov29 = LocalDate.of(2026, 11, 29).toEpochDay().toInt()
         val oct15 = LocalDate.of(2026, 10, 15).toEpochDay().toInt()
