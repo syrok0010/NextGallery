@@ -155,7 +155,7 @@ class MediaGridZoomTest {
     }
 
     @Test
-    fun `tap on dense overview animates zoom to 6-col months and scrolls to tapped item`() {
+    fun `tap on dense overview animates zoom to 6-col months anchored at tapped tile viewport offset`() {
         val nov29 = LocalDate.of(2026, 11, 29).toEpochDay().toInt()
         val oct15 = LocalDate.of(2026, 10, 15).toEpochDay().toInt()
         val slots = listOf(
@@ -163,9 +163,13 @@ class MediaGridZoomTest {
             slot("b", nov29, 1),
             slot("c", oct15, 0),
         )
+        val measured = listOf(
+            MeasuredGridItem(gridKey("c"), index = 4, bounds = IntRect(0, 420, 72, 492)),
+        )
 
         withZoomHarness(
             initialSlots = slots,
+            measured = { measured },
             initialLevel = MediaGridZoomLevel.Months15,
         ) { harness ->
             var openedInViewer = false
@@ -177,7 +181,7 @@ class MediaGridZoomTest {
 
             assertFalse(openedInViewer)
             assertTrue(harness.state.isGestureActive)
-            assertEquals(MediaGridZoomAnchor(slotIndex = 2, viewportTopPx = 0), harness.state.anchor)
+            assertEquals(MediaGridZoomAnchor(slotIndex = 2, viewportTopPx = 420), harness.state.anchor)
 
             harness.advancePastAnimation(durationMs = 500)
             assertEquals(MediaGridZoomLevel.Months6, harness.state.settledLevel)
@@ -186,7 +190,8 @@ class MediaGridZoomTest {
             harness.advanceHandoffFrames()
             assertFalse(harness.state.isGestureActive)
             // Months items: [MonthHeader(2026-11)=0, a=1, b=2, MonthHeader(2026-10)=3, c=4]
-            assertEquals(listOf(3 to 0), harness.scrolledTo)
+            // Preserves tapped tile's viewport offset (-420) so there is zero vertical jump.
+            assertEquals(listOf(4 to -420), harness.scrolledTo)
 
             // Once settled at 6-col Months, tapping opens the viewer instead of zooming.
             harness.state.onTileTap(

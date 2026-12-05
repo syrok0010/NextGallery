@@ -117,6 +117,14 @@ internal class MediaGridLayout(
     fun slotIndexOf(mediaId: MediaId): Int? =
         (gridIndexOf(mediaId)?.let(items::get) as? MediaGridItem.Slot)?.slotIndex
 
+    /** Resolves [mediaId]'s slot index and current top offset in viewport pixels (0 if unmeasured). */
+    fun anchorFor(mediaId: MediaId): MediaGridZoomAnchor? {
+        val slotIndex = slotIndexOf(mediaId) ?: return null
+        val key = "media:${mediaId.value}"
+        val topPx = measured().firstOrNull { it.key == key }?.bounds?.top ?: 0
+        return MediaGridZoomAnchor(slotIndex = slotIndex, viewportTopPx = topPx)
+    }
+
     /**
      * Where the lazy grid scrolls so that [anchor] stays at its [MediaGridZoomAnchor.viewportTopPx],
      * or includes its leading section header when anchored at the top of the viewport.
@@ -132,12 +140,6 @@ internal class MediaGridLayout(
         } else {
             itemIndex to -anchor.viewportTopPx
         }
-    }
-
-    /** Where the lazy grid scrolls to show [mediaId] along with its leading section header. */
-    fun scrollTargetFor(mediaId: MediaId): Pair<Int, Int>? {
-        val itemIndex = gridIndexOf(mediaId) ?: return null
-        return includeLeadingHeader(itemIndex) to 0
     }
 
     private fun includeLeadingHeader(itemIndex: Int): Int {

@@ -23,7 +23,6 @@ import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
-import com.syrok0010.nextgallery.core.media.MediaId
 import com.syrok0010.nextgallery.core.media.MediaItem
 import com.syrok0010.nextgallery.feature.images.MediaImagePurpose
 import java.time.LocalDate
@@ -137,15 +136,13 @@ internal class MediaGridZoomState(
             onOpenViewer(item)
             return
         }
-        anchor = MediaGridZoomAnchor(
-            slotIndex = layout.slotIndexOf(item.mediaId) ?: 0,
-            viewportTopPx = 0,
-        )
+        val tapAnchor = layout.anchorFor(item.mediaId) ?: MediaGridZoomAnchor(0, 0)
+        anchor = tapAnchor
         layout.measuredHeaderHeightPx()?.let { measuredHeaderHeightPx = it }
         settleTo(
             target = MediaGridZoomLevel.MonthsTapTarget,
             durationMs = TapZoomDurationMs,
-            scrollTarget = ScrollTarget.MediaAnchor(item.mediaId),
+            scrollAnchor = tapAnchor,
         )
     }
 
@@ -175,19 +172,18 @@ internal class MediaGridZoomState(
     fun onPinchEnd() {
         if (!isPinching) return
         val target = MediaGridZoomLevel.fromOrdinalCoerced(rawZ.roundToInt())
-        val scrollTarget = if (target != pinchStartLevel) {
-            ScrollTarget.SlotAnchor(anchor)
-        } else {
-            ScrollTarget.None
-        }
         settleTo(
             target = target,
             durationMs = SnapDurationMs,
-            scrollTarget = scrollTarget,
+            scrollAnchor = anchor.takeIf { target != pinchStartLevel },
         )
     }
 
-    private fun settleTo(target: MediaGridZoomLevel, durationMs: Int, scrollTarget: ScrollTarget) {
+    private fun settleTo(
+        target: MediaGridZoomLevel,
+        durationMs: Int,
+        scrollAnchor: MediaGridZoomAnchor?,
+    ) {
         val targetZ = target.ordinal.toFloat()
         val generation = ++settleGeneration
         snapJob?.cancel()
@@ -209,19 +205,13 @@ internal class MediaGridZoomState(
                 }
                 rawZ = targetZ
                 settledLevel = target
-                if (scrollTarget != ScrollTarget.None) {
+                if (scrollAnchor != null) {
                     // `layout` already reflects `target.grouping` via `derivedStateOf`. Wait one
                     // frame for `LazyVerticalGrid` to recompose with the new layout/columns, align
                     // scroll, and wait one more frame to draw behind the overlay before revealing.
-                    val scrollPosition = when (scrollTarget) {
-                        ScrollTarget.None -> null
-                        is ScrollTarget.SlotAnchor -> layout.scrollTargetFor(scrollTarget.anchor)
-                        is ScrollTarget.MediaAnchor -> layout.scrollTargetFor(scrollTarget.mediaId)
-                    }
+                    val scrollPosition = layout.scrollTargetFor(scrollAnchor)
                     withFrameNanos { }
-                    if (scrollPosition != null) {
-                        scrollToGridItem(scrollPosition.first, scrollPosition.second)
-                    }
+                    scrollToGridItem(scrollPosition.first, scrollPosition.second)
                     withFrameNanos { }
                 }
             } finally {
@@ -231,12 +221,6 @@ internal class MediaGridZoomState(
                 }
             }
         }
-    }
-
-    private sealed interface ScrollTarget {
-        data object None : ScrollTarget
-        data class SlotAnchor(val anchor: MediaGridZoomAnchor) : ScrollTarget
-        data class MediaAnchor(val mediaId: MediaId) : ScrollTarget
     }
 }
 
