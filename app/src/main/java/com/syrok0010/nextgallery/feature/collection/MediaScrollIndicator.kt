@@ -26,6 +26,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.IntOffset
@@ -40,7 +42,10 @@ import kotlinx.coroutines.launch
 
 private val TimelineScrollThumbHeight = 48.dp
 private val TimelineScrollThumbWidth = 4.dp
-private val TimelineScrollDragWidth = 40.dp
+private val TimelineScrollHandleHeight = 56.dp
+private val TimelineScrollHandleWidth = 32.dp
+private val TimelineScrollThumbEndPadding = 8.dp
+private val TimelineScrollTooltipEndPadding = 24.dp
 
 @Composable
 internal fun MediaScrollIndicator(
@@ -51,24 +56,24 @@ internal fun MediaScrollIndicator(
     onFractionChange: (Float) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val thumbHeightPx = with(LocalDensity.current) {
-        TimelineScrollThumbHeight.toPx()
+    val handleHeightPx = with(LocalDensity.current) {
+        TimelineScrollHandleHeight.toPx()
     }
     val currentOnDragStateChange = rememberUpdatedState(onDragStateChange)
     val currentOnFractionChange = rememberUpdatedState(onFractionChange)
+    var trackCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    var handleCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
 
     BoxWithConstraints(
         modifier = modifier
             .fillMaxHeight()
-            .widthIn(min = 150.dp)
-            .padding(end = 8.dp),
+            .widthIn(min = 158.dp)
+            .onGloballyPositioned { trackCoords = it },
     ) {
-        val thumbOffset = Modifier.offset {
-            val availableHeightPx = (maxHeight - TimelineScrollThumbHeight)
+        val handleOffset = Modifier.offset {
+            val availableHeightPx = (maxHeight - TimelineScrollHandleHeight)
                 .roundToPx()
-                .coerceAtLeast(
-                    0,
-                )
+                .coerceAtLeast(0)
             IntOffset(
                 x = 0,
                 y = (availableHeightPx * fraction().coerceIn(0f, 1f)).roundToInt(),
@@ -80,26 +85,24 @@ internal fun MediaScrollIndicator(
             isVisible = isTooltipVisible,
             modifier = Modifier
                 .align(Alignment.TopEnd)
-                .then(thumbOffset),
+                .then(handleOffset),
         )
 
         Box(
             modifier = Modifier
                 .align(Alignment.TopEnd)
-                .fillMaxHeight()
-                .width(TimelineScrollDragWidth)
-                .testTag("media_scroll_track")
-                .pointerInput(thumbHeightPx) {
-                    fun scrollFraction(y: Float): Float {
-                        val availableHeight = (size.height - thumbHeightPx).coerceAtLeast(1f)
-                        return ((y - thumbHeightPx / 2f) / availableHeight).coerceIn(0f, 1f)
-                    }
-
+                .then(handleOffset)
+                .width(TimelineScrollHandleWidth)
+                .height(TimelineScrollHandleHeight)
+                .systemGestureExclusion()
+                .testTag("media_scroll_thumb")
+                .onGloballyPositioned { handleCoords = it }
+                .pointerInput(handleHeightPx) {
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
                         down.consume()
+                        val grabOffsetY = down.position.y
                         currentOnDragStateChange.value(true)
-                        currentOnFractionChange.value(scrollFraction(down.position.y))
                         try {
                             while (true) {
                                 val event = awaitPointerEvent()
@@ -108,7 +111,22 @@ internal fun MediaScrollIndicator(
                                     change.consume()
                                     break
                                 }
-                                currentOnFractionChange.value(scrollFraction(change.position.y))
+                                val track = trackCoords
+                                val handle = handleCoords
+                                if (track != null &&
+                                    handle != null &&
+                                    track.isAttached &&
+                                    handle.isAttached
+                                ) {
+                                    val availableHeight =
+                                        (track.size.height - handleHeightPx).coerceAtLeast(1f)
+                                    val fingerYInTrack =
+                                        track.localPositionOf(handle, change.position).y
+                                    val nextFraction =
+                                        ((fingerYInTrack - grabOffsetY) / availableHeight)
+                                            .coerceIn(0f, 1f)
+                                    currentOnFractionChange.value(nextFraction)
+                                }
                                 change.consume()
                             }
                         } finally {
@@ -116,12 +134,11 @@ internal fun MediaScrollIndicator(
                         }
                     }
                 },
-            contentAlignment = Alignment.TopEnd,
+            contentAlignment = Alignment.CenterEnd,
         ) {
             Box(
                 modifier = Modifier
-                    .then(thumbOffset)
-                    .systemGestureExclusion()
+                    .padding(end = TimelineScrollThumbEndPadding)
                     .width(TimelineScrollThumbWidth)
                     .height(TimelineScrollThumbHeight)
                     .background(
@@ -161,7 +178,7 @@ private fun TimelineScrollTooltip(
     Text(
         text = label,
         modifier = modifier
-            .padding(end = 16.dp)
+            .padding(end = TimelineScrollTooltipEndPadding)
             .background(
                 color = MaterialTheme.colorScheme.inverseSurface,
                 shape = MaterialTheme.shapes.small,
@@ -225,6 +242,13 @@ internal fun MediaScrollIndicatorHost(
             dragFraction = fraction
             scrollDispatcher.scrollToFraction(fraction)
         }
+    }
+
+    val isScrollable by remember(gridState) {
+        derivedStateOf { gridState.canScrollForward || gridState.canScrollBackward }
+    }
+    if (!isScrollable && !isDragging) {
+        return
     }
 
     MediaScrollIndicator(
