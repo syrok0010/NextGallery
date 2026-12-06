@@ -59,10 +59,20 @@ internal enum class MediaGridZoomLevel(
     val opensViewerOnTap: Boolean = true,
     val imagePurpose: MediaImagePurpose = MediaImagePurpose.TimelineThumbnail,
 ) {
-    Days2(columns = 2, grouping = MediaGridGrouping.Days, showBadges = true),
+    Days2(
+        columns = 2,
+        grouping = MediaGridGrouping.Days,
+        showBadges = true,
+        imagePurpose = MediaImagePurpose.LargeTimelineThumbnail,
+    ),
     Days3(columns = 3, grouping = MediaGridGrouping.Days, showBadges = true),
     Days4(columns = 4, grouping = MediaGridGrouping.Days, showBadges = true),
-    Months7(columns = 7, grouping = MediaGridGrouping.Months, showBadges = false),
+    Months7(
+        columns = 7,
+        grouping = MediaGridGrouping.Months,
+        showBadges = false,
+        imagePurpose = MediaImagePurpose.CompactTimelineThumbnail,
+    ),
     Months12(
         columns = 12,
         grouping = MediaGridGrouping.Months,

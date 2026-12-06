@@ -10,6 +10,7 @@ import coil3.fetch.SourceFetchResult
 import coil3.key.Keyer
 import coil3.memory.MemoryCache
 import coil3.request.Options
+import coil3.request.allowRgb565
 import coil3.video.VideoFrameDecoder
 import java.io.File
 import okio.Path.Companion.toPath
@@ -25,6 +26,7 @@ internal fun createNextGalleryImageLoader(
         .build()
     return ImageLoader
         .Builder(context)
+        .allowRgb565(true)
         .components {
             add(LocalMediaRequestInterceptor(memoryCache))
             add(LocalThumbnailFetcher.Factory())
@@ -96,4 +98,4 @@ internal suspend fun resolveThumbnailFile(
     return file.takeIf(File::isFile)
 }
 
-private const val THUMBNAIL_MEMORY_CACHE_PERCENT = 0.15
+private const val THUMBNAIL_MEMORY_CACHE_PERCENT = 0.25
