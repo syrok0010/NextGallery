@@ -18,13 +18,13 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * One-time initial warmup of [LocalThumbnailDiskCache] in timeline order (newest first) through
+ * One-time initial warmup of [ThumbnailDiskCache] in timeline order (newest first) through
  * Coil's [ImageLoader] with memory caching disabled, so viewport traffic keeps cold-decode
  * priority and RAM cache stays untouched. Stops permanently once the library pass finishes or the
  * disk cache reaches capacity, and resumes across app restarts only if interrupted before that.
  */
 internal class LocalThumbnailPrewarmer(
-    private val diskCache: LocalThumbnailDiskCache,
+    private val diskCache: ThumbnailDiskCache,
     private val requestFactory: MediaImageRequestFactory,
     private val imageLoader: ImageLoader,
 ) {

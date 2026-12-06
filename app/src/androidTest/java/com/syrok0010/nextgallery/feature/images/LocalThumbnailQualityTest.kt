@@ -30,7 +30,7 @@ class LocalThumbnailQualityTest {
             put(MediaStore.Video.Media.IS_PENDING, 1)
         }))
         val cacheDir = File(context.cacheDir, "thumbnail-quality-video-${System.nanoTime()}").apply { mkdirs() }
-        val diskCache = LocalThumbnailDiskCache(cacheDir)
+        val diskCache = ThumbnailDiskCache(cacheDir)
         try {
             instrumentation.context.assets.open("local-video.mp4").use { input ->
                 resolver.openOutputStream(uri)!!.use { input.copyTo(it) }
@@ -67,7 +67,7 @@ class LocalThumbnailQualityTest {
                 put(MediaStore.Images.Media.IS_PENDING, 1)
             }))
             val cacheDir = File(context.cacheDir, "thumbnail-quality-$width-$height-${System.nanoTime()}").apply { mkdirs() }
-            val diskCache = LocalThumbnailDiskCache(cacheDir)
+            val diskCache = ThumbnailDiskCache(cacheDir)
             try {
                 resolver.openOutputStream(uri)!!.use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
                 bitmap.recycle()

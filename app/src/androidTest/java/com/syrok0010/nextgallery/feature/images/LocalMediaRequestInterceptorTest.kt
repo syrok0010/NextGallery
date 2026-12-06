@@ -48,7 +48,7 @@ class LocalMediaRequestInterceptorTest {
         val release = CountDownLatch(1)
         val memoryCache = MemoryCache.Builder().maxSizeBytes(4 * 1024 * 1024).build()
         val cacheDir = File(context.cacheDir, "interceptor-mem-test-${System.nanoTime()}").apply { mkdirs() }
-        val diskCache = LocalThumbnailDiskCache(cacheDir)
+        val diskCache = ThumbnailDiskCache(cacheDir)
         val cachedKey = "cached-local-thumb"
         memoryCache[MemoryCache.Key(cachedKey)] = MemoryCache.Value(
             Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888).asImage(),
@@ -119,7 +119,7 @@ class LocalMediaRequestInterceptorTest {
         val maxConcurrentPrefetch = AtomicInteger()
         val memoryCache = MemoryCache.Builder().maxSizeBytes(4 * 1024 * 1024).build()
         val cacheDir = File(context.cacheDir, "interceptor-prefetch-test-${System.nanoTime()}").apply { mkdirs() }
-        val diskCache = LocalThumbnailDiskCache(cacheDir)
+        val diskCache = ThumbnailDiskCache(cacheDir)
         val loader = ImageLoader.Builder(context)
             .components {
                 add(LocalMediaRequestInterceptor(memoryCache, diskCache))
@@ -200,7 +200,7 @@ class LocalMediaRequestInterceptorTest {
         }
         val memoryCache = MemoryCache.Builder().maxSizeBytes(1024 * 1024).build()
         val cacheDir = File(context.cacheDir, "interceptor-cancel-test-${System.nanoTime()}").apply { mkdirs() }
-        val diskCache = LocalThumbnailDiskCache(cacheDir)
+        val diskCache = ThumbnailDiskCache(cacheDir)
         val loader = ImageLoader.Builder(context)
             .components {
                 add(Interceptor { chain -> arrived.countDown(); chain.proceed() })

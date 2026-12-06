@@ -3,23 +3,19 @@ package com.syrok0010.nextgallery.feature.timeline.persistence
 import androidx.room.withTransaction
 import com.syrok0010.nextgallery.core.database.LoadedDayEntity
 import com.syrok0010.nextgallery.core.database.NextGalleryDatabase
-import com.syrok0010.nextgallery.core.database.ThumbnailCacheEntity
 import com.syrok0010.nextgallery.core.media.MediaIdentityRegistry
 import com.syrok0010.nextgallery.core.media.MediaItem
 import com.syrok0010.nextgallery.core.media.MediaSourceKind
 import com.syrok0010.nextgallery.core.network.NextcloudTransport
 import com.syrok0010.nextgallery.core.session.AccountCredentials
-import com.syrok0010.nextgallery.feature.images.ThumbnailFileStore
 import com.syrok0010.nextgallery.feature.timeline.TimelineSnapshot
 import com.syrok0010.nextgallery.feature.timeline.TimelineSnapshotAssembler
 
 class TimelineCacheRepository(
     private val database: NextGalleryDatabase,
-    private val thumbnailFileStore: ThumbnailFileStore,
     private val identityRegistry: MediaIdentityRegistry,
 ) {
     private val timelineDao = database.memoriesTimelineDao()
-    private val thumbnailDao = database.thumbnailCacheDao()
 
     suspend fun loadTimelineSnapshot(credentials: AccountCredentials): TimelineSnapshot? =
         database.withTransaction {
@@ -46,12 +42,11 @@ class TimelineCacheRepository(
         val newCounts = snapshot.days.associate { it.dayId to it.count }
         val now = System.currentTimeMillis()
 
-        val staleThumbnailRows = database.withTransaction {
+        database.withTransaction {
             val oldCounts = timelineDao.timelineDayCounts().associate { it.dayId to it.count }
             val invalidatedDayIds = oldCounts
                 .filter { (dayId, oldCount) -> newCounts[dayId] != oldCount }
                 .keys
-            val staleThumbnails = thumbnailRowsForDays(invalidatedDayIds)
             timelineDao.upsertMetadata(
                 requireNotNull(snapshot.config) { "Only a Memories timeline can be cached" }
                     .toCacheMetadataEntity(normalizedServerUrl, now),
@@ -63,10 +58,6 @@ class TimelineCacheRepository(
 
             if (invalidatedDayIds.isNotEmpty()) {
                 timelineDao.deleteLoadedDays(invalidatedDayIds)
-            }
-
-            if (staleThumbnails.isNotEmpty()) {
-                thumbnailDao.deleteForFileIds(staleThumbnails.map { it.fileId })
             }
 
             val itemsByDay = snapshot.items.groupBy { it.dayId }
@@ -85,9 +76,7 @@ class TimelineCacheRepository(
                 deleteCompletedDaysInTransaction(snapshot.loadedDayIds)
             }
             saveSnapshotDetailsInTransaction(snapshot, now)
-            staleThumbnails
         }
-        thumbnailFileStore.delete(staleThumbnailRows.map { it.relativePath })
     }
 
     suspend fun saveDayDetails(items: List<MediaItem>, loadedDayIds: Set<Int>) {
@@ -119,19 +108,6 @@ class TimelineCacheRepository(
         completedDayIds.toList().chunked(500).forEach { dayIds ->
             timelineDao.deleteMediaItemsForDays(dayIds)
         }
-    }
-
-    private suspend fun thumbnailRowsForDays(dayIds: Collection<Int>): List<ThumbnailCacheEntity> {
-        if (dayIds.isEmpty()) {
-            return emptyList()
-        }
-
-        val fileIds = timelineDao.fileIdsForDays(dayIds)
-        if (fileIds.isEmpty()) {
-            return emptyList()
-        }
-
-        return thumbnailDao.rowsForFileIds(fileIds)
     }
 
     private suspend fun saveSnapshotDetailsInTransaction(snapshot: TimelineSnapshot, now: Long) {

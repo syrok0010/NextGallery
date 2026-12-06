@@ -12,14 +12,14 @@ import coil3.memory.MemoryCache
 import coil3.request.Options
 import coil3.request.allowRgb565
 import coil3.video.VideoFrameDecoder
-import java.io.File
-import okio.Path.Companion.toPath
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 internal fun createNextGalleryImageLoader(
     context: Context,
     ensureAvailable: suspend (ThumbnailRequest) -> Boolean,
-    thumbnailFileStore: ThumbnailFileStore,
-    localThumbnailDiskCache: LocalThumbnailDiskCache,
+    remoteDiskCache: ThumbnailDiskCache,
+    localDiskCache: ThumbnailDiskCache,
 ): ImageLoader {
     val memoryCache = MemoryCache
         .Builder()
@@ -29,10 +29,10 @@ internal fun createNextGalleryImageLoader(
         .Builder(context)
         .allowRgb565(true)
         .components {
-            add(LocalMediaRequestInterceptor(memoryCache, localThumbnailDiskCache))
-            add(LocalThumbnailFetcher.Factory(localThumbnailDiskCache))
+            add(LocalMediaRequestInterceptor(memoryCache, localDiskCache))
+            add(LocalThumbnailFetcher.Factory(localDiskCache))
             add(ThumbnailRequestKeyer)
-            add(ThumbnailFetcher.Factory(ensureAvailable, thumbnailFileStore))
+            add(ThumbnailFetcher.Factory(ensureAvailable, remoteDiskCache))
             add(VideoFrameDecoder.Factory())
         }.memoryCache { memoryCache }
         .build()
@@ -47,19 +47,25 @@ private class ThumbnailFetcher(
     private val data: ThumbnailRequest,
     private val options: Options,
     private val ensureAvailable: suspend (ThumbnailRequest) -> Boolean,
-    private val thumbnailFileStore: ThumbnailFileStore,
+    private val remoteDiskCache: ThumbnailDiskCache,
 ) : Fetcher {
     override suspend fun fetch(): FetchResult? {
-        val file = resolveThumbnailFile(
+        val snapshot = resolveCachedThumbnail(
             request = data,
-            thumbnailFile = thumbnailFileStore::fileFor,
+            readCached = { key ->
+                withContext(Dispatchers.IO) {
+                    remoteDiskCache.openSnapshot(key.coilMemoryCacheKey())
+                }
+            },
             ensureAvailable = ensureAvailable,
         ) ?: return null
 
         return SourceFetchResult(
             source = ImageSource(
-                file = file.absolutePath.toPath(),
+                file = snapshot.data,
                 fileSystem = options.fileSystem,
+                diskCacheKey = data.key.coilMemoryCacheKey(),
+                closeable = snapshot,
             ),
             mimeType = null,
             dataSource = DataSource.DISK,
@@ -68,7 +74,7 @@ private class ThumbnailFetcher(
 
     class Factory(
         private val ensureAvailable: suspend (ThumbnailRequest) -> Boolean,
-        private val thumbnailFileStore: ThumbnailFileStore,
+        private val remoteDiskCache: ThumbnailDiskCache,
     ) : Fetcher.Factory<ThumbnailRequest> {
         override fun create(
             data: ThumbnailRequest,
@@ -79,24 +85,21 @@ private class ThumbnailFetcher(
                 data = data,
                 options = options,
                 ensureAvailable = ensureAvailable,
-                thumbnailFileStore = thumbnailFileStore,
+                remoteDiskCache = remoteDiskCache,
             )
     }
 }
 
-internal suspend fun resolveThumbnailFile(
+internal suspend fun <T> resolveCachedThumbnail(
     request: ThumbnailRequest,
-    thumbnailFile: (ThumbnailKey) -> File,
+    readCached: suspend (ThumbnailKey) -> T?,
     ensureAvailable: suspend (ThumbnailRequest) -> Boolean,
-): File? {
-    val file = thumbnailFile(request.key)
-    if (file.isFile) {
-        return file
-    }
+): T? {
+    readCached(request.key)?.let { return it }
     if (!ensureAvailable(request)) {
         return null
     }
-    return file.takeIf(File::isFile)
+    return readCached(request.key)
 }
 
 private const val THUMBNAIL_MEMORY_CACHE_PERCENT = 0.25

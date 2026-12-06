@@ -10,11 +10,7 @@ import com.syrok0010.nextgallery.core.media.MediaIdentityCandidate
 import com.syrok0010.nextgallery.core.media.MediaItem
 import com.syrok0010.nextgallery.core.media.MediaSourceIdentity
 import com.syrok0010.nextgallery.core.media.MediaSourceKind
-import com.syrok0010.nextgallery.core.network.memories.MemoriesPreviewDto
 import com.syrok0010.nextgallery.core.session.AccountCredentials
-import com.syrok0010.nextgallery.feature.images.RemoteImageCache
-import com.syrok0010.nextgallery.feature.images.ThumbnailFileStore
-import com.syrok0010.nextgallery.feature.images.ThumbnailKey
 import com.syrok0010.nextgallery.feature.timeline.MemoriesConfig
 import com.syrok0010.nextgallery.feature.timeline.TimelineDay
 import com.syrok0010.nextgallery.feature.timeline.TimelineSnapshotAssembler
@@ -33,12 +29,7 @@ class TimelineCacheRepositoryOfflineTest {
     private lateinit var context: Context
     private lateinit var database: NextGalleryDatabase
     private lateinit var identityRegistry: RoomMediaIdentityRegistry
-    private val imageCache get() = com.syrok0010.nextgallery.feature.images.RemoteImageCache(
-        database,
-        thumbnailFileStore,
-    )
     private lateinit var repository: TimelineCacheRepository
-    private lateinit var thumbnailFileStore: ThumbnailFileStore
 
     @Before
     fun setUp() {
@@ -51,10 +42,8 @@ class TimelineCacheRepositoryOfflineTest {
                 DATABASE_NAME,
             ).build()
         identityRegistry = RoomMediaIdentityRegistry(database) { MediaId("remote-42") }
-        thumbnailFileStore = ThumbnailFileStore(context)
         repository = TimelineCacheRepository(
             database = database,
-            thumbnailFileStore = thumbnailFileStore,
             identityRegistry = identityRegistry,
         )
     }
@@ -137,7 +126,7 @@ class TimelineCacheRepositoryOfflineTest {
         }
 
     @Test
-    fun dayWhoseCountChangedLosesItsLoadedMarkAndThumbnails() =
+    fun dayWhoseCountChangedLosesItsLoadedMark() =
         runBlocking {
             val changed = remoteItem()
             val unchanged = remoteItem().copy(
@@ -166,16 +155,6 @@ class TimelineCacheRepositoryOfflineTest {
                     loadedDayIds = setOf(changed.dayId, unchanged.dayId),
                 ),
             )
-            imageCache.saveThumbnails(
-                previews = listOf(changed, unchanged).map {
-                    MemoriesPreviewDto(it.remoteFileId!!, "image/jpeg", byteArrayOf(1))
-                },
-                keys = listOf(changed, unchanged).map { it.thumbnailKey() },
-            )
-            assertEquals(
-                listOf(FILE_ID, OTHER_FILE_ID),
-                cachedThumbnails(changed, unchanged).sorted(),
-            )
 
             // The server now counts one more photo on the first day; its details are not loaded yet.
             repository.saveTimelineSnapshot(
@@ -190,7 +169,6 @@ class TimelineCacheRepositoryOfflineTest {
                 setOf(unchanged.dayId),
                 repository.loadTimelineSnapshot(credentials)?.loadedDayIds,
             )
-            assertEquals(listOf(OTHER_FILE_ID), cachedThumbnails(changed, unchanged))
         }
 
     private fun remoteItem() =
@@ -214,32 +192,6 @@ class TimelineCacheRepositoryOfflineTest {
             assetRef = MediaAssetRef.MemoriesFile(FILE_ID),
         )
 
-    @Test
-    fun reindexingInvalidatesDiskThumbnailWithoutChangingEtag() =
-        runBlocking {
-            val old = remoteItem().copy(indexedAtEpochSeconds = 100).thumbnailKey()
-            val reindexed = old.copy(indexedAtEpochSeconds = 200)
-            imageCache.saveThumbnails(
-                listOf(MemoriesPreviewDto(old.fileId, "image/jpeg", byteArrayOf(1))),
-                listOf(old),
-            )
-            assertEquals(listOf(old), imageCache.loadThumbnailKeys(listOf(old)))
-
-            // A new repository instance models restoring the persisted cache after restart.
-            val reopened = RemoteImageCache(database, ThumbnailFileStore(context))
-            assertEquals(emptyList<ThumbnailKey>(), reopened.loadThumbnailKeys(listOf(reindexed)))
-            assertFalse(thumbnailFileStore.fileFor(old).exists())
-            reopened.saveThumbnails(
-                listOf(MemoriesPreviewDto(reindexed.fileId, "image/jpeg", byteArrayOf(2))),
-                listOf(reindexed),
-            )
-            assertEquals(listOf(reindexed), reopened.loadThumbnailKeys(listOf(reindexed)))
-            org.junit.Assert.assertArrayEquals(
-                byteArrayOf(2),
-                thumbnailFileStore.fileFor(reindexed).readBytes(),
-            )
-        }
-
     private fun MediaItem.sourceIdentity(): MediaSourceIdentity =
         when (val asset = assetRef) {
             is MediaAssetRef.MemoriesFile -> MediaSourceIdentity(
@@ -254,22 +206,6 @@ class TimelineCacheRepositoryOfflineTest {
 
             is MediaAssetRef.LocalFirst -> error("Cache integration test expects source copies")
         }
-
-    /** Thumbnails the cache still serves for [items], in their order. */
-    private suspend fun cachedThumbnails(vararg items: MediaItem) =
-        imageCache
-            .loadThumbnailKeys(
-                keys = items.map { it.thumbnailKey() },
-            ).map { it.fileId }
-
-    private fun MediaItem.thumbnailKey() =
-        ThumbnailKey(
-            remoteFileId!!,
-            THUMBNAIL_SIZE,
-            THUMBNAIL_SIZE,
-            etag,
-            indexedAtEpochSeconds,
-        )
 
     private fun memoriesConfig() =
         MemoriesConfig(
@@ -289,7 +225,6 @@ class TimelineCacheRepositoryOfflineTest {
         const val INDEX_ONLY_DAY_ID = 19_869
         const val FILE_ID = 42L
         const val OTHER_FILE_ID = 43L
-        const val THUMBNAIL_SIZE = 512
 
         val credentials = AccountCredentials(
             serverUrl = "https://cloud.example.test",
