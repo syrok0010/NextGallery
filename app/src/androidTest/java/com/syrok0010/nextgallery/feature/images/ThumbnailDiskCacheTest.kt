@@ -19,6 +19,7 @@ import coil3.fetch.ImageFetchResult
 import coil3.memory.MemoryCache
 import coil3.request.ImageRequest
 import coil3.request.Options
+import coil3.size.Dimension
 import coil3.size.Scale
 import coil3.size.Size
 import com.syrok0010.nextgallery.core.media.MediaAssetRef
@@ -36,6 +37,7 @@ import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -378,6 +380,95 @@ class ThumbnailDiskCacheTest {
             cacheDir.deleteRecursively()
         }
     }
+
+    @Test
+    fun remoteGridRequestsDecodeToScreenTileSizesWithDistinctMemoryKeys() =
+        runBlocking {
+            val context = InstrumentationRegistry.getInstrumentation().targetContext
+            val credentials =
+                AccountCredentials("https://cloud.example.com", "user", "pass", "user")
+            val item = MediaItem(
+                mediaId = MediaId("remote-42"),
+                dayId = 20_000,
+                displayName = "IMG_0042.jpg",
+                mimeType = "image/jpeg",
+                width = 4000,
+                height = 3000,
+                etag = "etag-42",
+                livePhotoId = null,
+                auid = null,
+                buid = null,
+                sharedBy = null,
+                takenAtEpochSeconds = 1_700_000_000L,
+                isVideo = false,
+                videoDurationSeconds = null,
+                isFavorite = false,
+                isHidden = false,
+                assetRef = MediaAssetRef.MemoriesFile(photoFileId = 42L),
+                indexedAtEpochSeconds = 100L,
+            )
+            val fhdSizes = LocalThumbnailSizes.fromPortraitWidth(1080)
+            val qhdSizes = LocalThumbnailSizes.fromPortraitWidth(1440)
+
+            val fhdLarge = mediaImageRequestPlan(
+                context = context,
+                item = item,
+                credentials = credentials,
+                purpose = MediaImagePurpose.LargeTimelineThumbnail,
+                thumbnailSizes = fhdSizes,
+                memoryCache = null,
+            ).primary
+            val fhdTimeline = mediaImageRequestPlan(
+                context = context,
+                item = item,
+                credentials = credentials,
+                purpose = MediaImagePurpose.TimelineThumbnail,
+                thumbnailSizes = fhdSizes,
+                memoryCache = null,
+            ).primary
+            val fhdCompact = mediaImageRequestPlan(
+                context = context,
+                item = item,
+                credentials = credentials,
+                purpose = MediaImagePurpose.CompactTimelineThumbnail,
+                thumbnailSizes = fhdSizes,
+                memoryCache = null,
+            ).primary
+            val fhdDense = mediaImageRequestPlan(
+                context = context,
+                item = item,
+                credentials = credentials,
+                purpose = MediaImagePurpose.DenseTimelineThumbnail,
+                thumbnailSizes = fhdSizes,
+                memoryCache = null,
+            ).primary
+
+            assertEquals(Size(Dimension(576), Dimension(576)), fhdLarge.sizeResolver.size())
+            assertEquals(Size(Dimension(384), Dimension(384)), fhdTimeline.sizeResolver.size())
+            assertEquals(Size(Dimension(192), Dimension(192)), fhdCompact.sizeResolver.size())
+            assertEquals(Size(Dimension(96), Dimension(96)), fhdDense.sizeResolver.size())
+            assertNotEquals(fhdLarge.memoryCacheKey, fhdTimeline.memoryCacheKey)
+            assertEquals(fhdTimeline.memoryCacheKey, fhdLarge.placeholderMemoryCacheKey?.key)
+
+            val qhdLarge = mediaImageRequestPlan(
+                context = context,
+                item = item,
+                credentials = credentials,
+                purpose = MediaImagePurpose.LargeTimelineThumbnail,
+                thumbnailSizes = qhdSizes,
+                memoryCache = null,
+            ).primary
+            val qhdTimeline = mediaImageRequestPlan(
+                context = context,
+                item = item,
+                credentials = credentials,
+                purpose = MediaImagePurpose.TimelineThumbnail,
+                thumbnailSizes = qhdSizes,
+                memoryCache = null,
+            ).primary
+            assertEquals(Size(Dimension(768), Dimension(768)), qhdLarge.sizeResolver.size())
+            assertEquals(Size(Dimension(512), Dimension(512)), qhdTimeline.sizeResolver.size())
+        }
 
     private fun insertTestJpeg(width: Int, height: Int, name: String): Uri {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
