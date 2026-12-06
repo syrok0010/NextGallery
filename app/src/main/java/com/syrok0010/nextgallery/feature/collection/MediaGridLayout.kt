@@ -61,6 +61,37 @@ internal class MediaGridLayout(
         return first..indexes.max()
     }
 
+    /** Up to [limit] media items after [slotIndex] in timeline order matching [predicate]. */
+    fun mediaAfter(
+        slotIndex: Int,
+        limit: Int,
+        predicate: (MediaItem) -> Boolean = { true },
+    ): List<MediaItem> =
+        mediaIn((slotIndex + 1).coerceAtLeast(0)..slots.lastIndex, limit, predicate)
+
+    /** Up to [limit] media items before [slotIndex] in reverse timeline order matching [predicate]. */
+    fun mediaBefore(
+        slotIndex: Int,
+        limit: Int,
+        predicate: (MediaItem) -> Boolean = { true },
+    ): List<MediaItem> =
+        mediaIn((slotIndex - 1).coerceAtMost(slots.lastIndex) downTo 0, limit, predicate)
+
+    private fun mediaIn(
+        range: IntProgression,
+        limit: Int,
+        predicate: (MediaItem) -> Boolean,
+    ): List<MediaItem> {
+        if (limit <= 0 || slots.isEmpty()) return emptyList()
+        val result = ArrayList<MediaItem>(limit.coerceAtMost(slots.size))
+        for (index in range) {
+            if (result.size >= limit) break
+            val item = slots[index].mediaItem ?: continue
+            if (predicate(item)) result += item
+        }
+        return result
+    }
+
     /**
      * Resolves the visible slot anchored at ([focalXPx], [focalYPx]) (or the top-most visible slot
      * when scrolled to the top of the timeline or when coordinates are null), along with its

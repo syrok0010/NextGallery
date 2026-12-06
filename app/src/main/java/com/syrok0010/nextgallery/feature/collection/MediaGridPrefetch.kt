@@ -1,0 +1,117 @@
+package com.syrok0010.nextgallery.feature.collection
+
+import androidx.annotation.VisibleForTesting
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.snapshotFlow
+import coil3.ImageLoader
+import coil3.request.Disposable
+import com.syrok0010.nextgallery.core.media.MediaId
+import com.syrok0010.nextgallery.core.media.MediaItem
+import com.syrok0010.nextgallery.core.media.localCopy
+import com.syrok0010.nextgallery.feature.images.MediaImagePurpose
+import com.syrok0010.nextgallery.feature.images.MediaImageRequestFactory
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.runningFold
+import org.koin.compose.koinInject
+
+/**
+ * Prefetches local thumbnails just outside the visible grid viewport via Coil's [ImageLoader.enqueue]
+ * so scrolling reveals tiles straight from Coil's memory cache without placeholder flicker.
+ */
+@Composable
+internal fun MediaGridPrefetchEffect(
+    layout: MediaGridLayout,
+    zoomLevel: MediaGridZoomLevel,
+    enabled: Boolean,
+    requestFactory: MediaImageRequestFactory = koinInject(),
+    imageLoader: ImageLoader = koinInject(),
+) {
+    if (!enabled) return
+    LaunchedEffect(layout, zoomLevel, requestFactory, imageLoader) {
+        val activeRequests = LinkedHashMap<MediaId, Disposable>()
+        try {
+            snapshotFlow { layout.visibleSlots() }
+                .filterNotNull()
+                .distinctUntilChanged()
+                .runningFold<IntRange, PrefetchViewport?>(null) { previous, visibleSlots ->
+                    val scrollingDown = when {
+                        previous == null -> true
+
+                        visibleSlots.first != previous.visibleSlots.first ->
+                            visibleSlots.first > previous.visibleSlots.first
+
+                        else -> previous.scrollingDown
+                    }
+                    PrefetchViewport(visibleSlots, scrollingDown)
+                }.filterNotNull()
+                .collect { viewport ->
+                    val candidates = selectLocalPrefetchCandidates(
+                        layout = layout,
+                        visibleSlots = viewport.visibleSlots,
+                        columns = zoomLevel.columns,
+                        scrollingDown = viewport.scrollingDown,
+                    )
+                    reconcilePrefetchRequests(
+                        activeRequests = activeRequests,
+                        candidates = candidates,
+                        purpose = zoomLevel.imagePurpose,
+                        requestFactory = requestFactory,
+                        imageLoader = imageLoader,
+                    )
+                }
+        } finally {
+            activeRequests.values.forEach(Disposable::dispose)
+        }
+    }
+}
+
+private data class PrefetchViewport(val visibleSlots: IntRange, val scrollingDown: Boolean)
+
+private fun reconcilePrefetchRequests(
+    activeRequests: MutableMap<MediaId, Disposable>,
+    candidates: List<MediaItem>,
+    purpose: MediaImagePurpose,
+    requestFactory: MediaImageRequestFactory,
+    imageLoader: ImageLoader,
+) {
+    val desiredIds = candidates.mapTo(HashSet(candidates.size)) { it.mediaId }
+    val iterator = activeRequests.entries.iterator()
+    while (iterator.hasNext()) {
+        val entry = iterator.next()
+        if (entry.key !in desiredIds || entry.value.isDisposed) {
+            entry.value.dispose()
+            iterator.remove()
+        }
+    }
+    for (item in candidates) {
+        if (item.mediaId in activeRequests) continue
+        val request = requestFactory.localThumbnailPrefetchRequest(item, purpose) ?: continue
+        activeRequests[item.mediaId] = imageLoader.enqueue(request)
+    }
+}
+
+@VisibleForTesting
+internal fun selectLocalPrefetchCandidates(
+    layout: MediaGridLayout,
+    visibleSlots: IntRange,
+    columns: Int,
+    scrollingDown: Boolean,
+): List<MediaItem> {
+    if (visibleSlots.isEmpty() || columns <= 0) return emptyList()
+    val visibleCount = (visibleSlots.last - visibleSlots.first + 1).coerceAtLeast(columns * 4)
+    val aheadBudget = (visibleCount * 2).coerceIn(0, MAX_PREFETCH_AHEAD)
+    val behindBudget = (visibleCount / 2).coerceIn(0, MAX_PREFETCH_BEHIND)
+    val isLocal: (MediaItem) -> Boolean = { it.localCopy != null }
+    return if (scrollingDown) {
+        layout.mediaAfter(visibleSlots.last, aheadBudget, isLocal) +
+            layout.mediaBefore(visibleSlots.first, behindBudget, isLocal)
+    } else {
+        layout.mediaBefore(visibleSlots.first, aheadBudget, isLocal) +
+            layout.mediaAfter(visibleSlots.last, behindBudget, isLocal)
+    }
+}
+
+private const val MAX_PREFETCH_AHEAD = 60
+private const val MAX_PREFETCH_BEHIND = 18
