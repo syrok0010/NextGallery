@@ -192,7 +192,7 @@ internal fun rememberFallbackImageRequest(
     }
 }
 
-private fun mediaImageRequestPlan(
+internal fun mediaImageRequestPlan(
     context: Context,
     item: MediaItem,
     credentials: AccountCredentials?,
@@ -256,29 +256,21 @@ private fun remoteRequestPlan(
     memoryCache: MemoryCache?,
 ): MediaImageRequestPlan {
     val urls = MemoriesAssetUrlFactory.urlsFor(assetRef, credentials.serverUrl)
+    val req = thumbnailRequest(
+        credentials,
+        assetRef.photoFileId,
+        item.etag,
+        indexedAtEpochSeconds = item.indexedAtEpochSeconds,
+    )
+    val fullKey = req.key.coilMemoryCacheKey()
     return when (purpose) {
         MediaImagePurpose.LargeTimelineThumbnail,
         MediaImagePurpose.TimelineThumbnail,
         MediaImagePurpose.CompactTimelineThumbnail,
         MediaImagePurpose.DenseTimelineThumbnail,
         -> {
-            val req = thumbnailRequest(
-                credentials,
-                assetRef.photoFileId,
-                item.etag,
-                indexedAtEpochSeconds = item.indexedAtEpochSeconds,
-            )
-            val fullKey = req.key.coilMemoryCacheKey()
             val memoryKey = remoteMemoryKey(fullKey, purpose)
-            val sizePx = when (purpose) {
-                MediaImagePurpose.LargeTimelineThumbnail,
-                MediaImagePurpose.TimelineThumbnail,
-                -> DEFAULT_THUMBNAIL_SIZE
-
-                MediaImagePurpose.CompactTimelineThumbnail -> thumbnailSizes.compactPx
-
-                MediaImagePurpose.DenseTimelineThumbnail -> thumbnailSizes.densePx
-            }
+            val sizePx = requireNotNull(thumbnailSizes.sizeFor(purpose))
             val placeholderCandidates = purpose
                 .placeholderFallbacks()
                 .map { remoteMemoryKey(fullKey, it) }
@@ -300,14 +292,11 @@ private fun remoteRequestPlan(
             primary = authenticatedImageRequest(context, urls.detailPreviewUrl, credentials),
             preview = ImageRequest
                 .Builder(context)
-                .data(
-                    thumbnailRequest(
-                        credentials,
-                        assetRef.photoFileId,
-                        item.etag,
-                        indexedAtEpochSeconds = item.indexedAtEpochSeconds,
-                    ),
-                ).build(),
+                .data(req)
+                .memoryCacheKey(remoteMemoryKey(fullKey, MediaImagePurpose.TimelineThumbnail))
+                .size(thumbnailSizes.canonicalPx, thumbnailSizes.canonicalPx)
+                .scale(Scale.FILL)
+                .build(),
         )
 
         MediaImagePurpose.Original -> MediaImageRequestPlan(
@@ -419,17 +408,7 @@ private fun MediaImagePurpose.placeholderFallbacks(): List<MediaImagePurpose> =
     }
 
 private fun remoteMemoryKey(fullKey: String, purpose: MediaImagePurpose): String =
-    when (purpose) {
-        MediaImagePurpose.CompactTimelineThumbnail -> "$fullKey:compact"
-
-        MediaImagePurpose.DenseTimelineThumbnail -> "$fullKey:dense"
-
-        MediaImagePurpose.LargeTimelineThumbnail,
-        MediaImagePurpose.TimelineThumbnail,
-        MediaImagePurpose.DetailPreview,
-        MediaImagePurpose.Original,
-        -> fullKey
-    }
+    "$fullKey:$purpose"
 
 private fun firstCachedKey(memoryCache: MemoryCache?, candidates: List<String>): String {
     if (memoryCache != null) {
