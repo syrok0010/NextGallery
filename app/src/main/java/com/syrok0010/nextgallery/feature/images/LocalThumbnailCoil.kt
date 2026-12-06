@@ -1,7 +1,10 @@
 package com.syrok0010.nextgallery.feature.images
 
+import android.content.ContentResolver
+import android.graphics.Bitmap
 import android.graphics.ImageDecoder
 import android.graphics.Rect
+import android.net.Uri
 import android.os.CancellationSignal
 import android.util.Size
 import androidx.core.net.toUri
@@ -15,13 +18,17 @@ import coil3.size.Dimension
 import coil3.size.Scale
 import coil3.size.Size as CoilSize
 import kotlin.math.ceil
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
 /** The local thumbnail path is deliberately separate from the original content URI path. */
-internal data class LocalThumbnailRequest(val contentUri: String, val cacheKey: String)
+internal data class LocalThumbnailRequest(
+    val contentUri: String,
+    val cacheKey: String,
+    val isVideo: Boolean? = null,
+)
 
 internal class LocalThumbnailFetcher(
     private val data: LocalThumbnailRequest,
@@ -36,29 +43,10 @@ internal class LocalThumbnailFetcher(
                 val resolver = options.context.contentResolver
                 val uri = data.contentUri.toUri()
                 val target = localThumbnailTargetSize(options.size)
-                val thumbnail = resolver.loadThumbnail(
-                    uri,
-                    target,
-                    cancellationSignal,
-                )
-                if (options.scale != Scale.FILL ||
-                    (thumbnail.width >= target.width && thumbnail.height >= target.height) ||
-                    resolver.getType(uri)?.startsWith("image/") != true
-                ) {
-                    thumbnail
+                if (options.scale != Scale.FILL || isVideoAsset(resolver, uri, data)) {
+                    resolver.loadThumbnail(uri, target, cancellationSignal)
                 } else {
-                    // A fit thumbnail can leave only a few pixels across a long screenshot.
-                    // ImageDecoder crops after scaling and allocates only the requested region.
-                    try {
-                        coroutineContext.ensureActive()
-                        ImageDecoder.decodeBitmap(
-                            ImageDecoder.createSource(resolver, uri),
-                        ) { decoder, info, _ ->
-                            decoder.configureThumbnailCrop(info.size, target)
-                        }
-                    } finally {
-                        thumbnail.recycle()
-                    }
+                    decodeStillImageThumbnail(resolver, uri, target, cancellationSignal)
                 }
             } finally {
                 cancellationHandle?.dispose()
@@ -85,18 +73,50 @@ internal class LocalThumbnailFetcher(
     }
 }
 
+private fun decodeStillImageThumbnail(
+    resolver: ContentResolver,
+    uri: Uri,
+    target: Size,
+    cancellationSignal: CancellationSignal,
+): Bitmap =
+    try {
+        ImageDecoder.decodeBitmap(ImageDecoder.createSource(resolver, uri)) { decoder, info, _ ->
+            decoder.memorySizePolicy = ImageDecoder.MEMORY_POLICY_LOW_RAM
+            decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+            decoder.configureThumbnailCrop(info.size, target)
+        }
+    } catch (cancellation: CancellationException) {
+        throw cancellation
+    } catch (_: Exception) {
+        // Fallback for unusual image formats (e.g. some RAW/DNG) handled by MediaProvider.
+        resolver.loadThumbnail(uri, target, cancellationSignal)
+    }
+
+private fun isVideoAsset(
+    resolver: ContentResolver,
+    uri: Uri,
+    request: LocalThumbnailRequest,
+): Boolean {
+    request.isVideo?.let { return it }
+    val uriText = request.contentUri
+    if (uriText.startsWith("content://media/")) {
+        if (uriText.contains("/images/")) return false
+        if (uriText.contains("/video/")) return true
+    }
+    return resolver.getType(uri)?.startsWith("image/") != true
+}
+
 private fun ImageDecoder.configureThumbnailCrop(source: Size, target: Size) {
     val scale = maxOf(
         target.width.toDouble() / source.width,
         target.height.toDouble() / source.height,
     ).coerceAtMost(1.0)
-    val width = ceil(source.width * scale).toInt()
-    val height = ceil(source.height * scale).toInt()
+    val width = ceil(source.width * scale).toInt().coerceAtLeast(1)
+    val height = ceil(source.height * scale).toInt().coerceAtLeast(1)
     val cropWidth = target.width.coerceAtMost(width)
     val cropHeight = target.height.coerceAtMost(height)
     val left = (width - cropWidth) / 2
     val top = (height - cropHeight) / 2
-    allocator = ImageDecoder.ALLOCATOR_SOFTWARE
     setTargetSize(width, height)
     crop = Rect(left, top, left + cropWidth, top + cropHeight)
 }
