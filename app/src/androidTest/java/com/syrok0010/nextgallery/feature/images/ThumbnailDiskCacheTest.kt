@@ -33,6 +33,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -40,13 +41,13 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
-class LocalThumbnailDiskCacheTest {
+class ThumbnailDiskCacheTest {
     @Test
     fun canonicalDiskCacheServesAllZoomTiersWithoutReopeningSource() =
         runBlocking {
             val context = InstrumentationRegistry.getInstrumentation().targetContext
             val cacheDir = File(context.cacheDir, "local-thumb-test-${System.nanoTime()}")
-            val diskCache = LocalThumbnailDiskCache(cacheDir)
+            val diskCache = ThumbnailDiskCache(cacheDir)
             val uri = insertTestJpeg(4000, 3000, "disk-cache-tiers.jpg")
             try {
                 val request = LocalThumbnailRequest(
@@ -109,12 +110,12 @@ class LocalThumbnailDiskCacheTest {
         runBlocking {
             val context = InstrumentationRegistry.getInstrumentation().targetContext
             val cacheDir = File(context.cacheDir, "local-thumb-bypass-${System.nanoTime()}")
-            val diskCache = LocalThumbnailDiskCache(cacheDir)
+            val diskCache = ThumbnailDiskCache(cacheDir)
             val cachedKey = "disk-cached-thumb"
             val seedBitmap = Bitmap.createBitmap(384, 384, Bitmap.Config.RGB_565).apply {
                 eraseColor(Color.BLUE)
             }
-            diskCache.put(cachedKey, seedBitmap, forceOpaque = true)
+            diskCache.putBitmap(cachedKey, seedBitmap, forceOpaque = true)
             seedBitmap.recycle()
 
             val permits = LocalMediaRequestInterceptor.PERMITS
@@ -194,7 +195,7 @@ class LocalThumbnailDiskCacheTest {
             val context = instrumentation.targetContext
             val resolver = context.contentResolver
             val cacheDir = File(context.cacheDir, "local-thumb-video-${System.nanoTime()}")
-            val diskCache = LocalThumbnailDiskCache(cacheDir)
+            val diskCache = ThumbnailDiskCache(cacheDir)
             val uri = checkNotNull(
                 resolver.insert(
                     MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
@@ -262,7 +263,7 @@ class LocalThumbnailDiskCacheTest {
             val context = InstrumentationRegistry.getInstrumentation().targetContext
             val testRoot = File(context.cacheDir, "local-thumb-prewarm-${System.nanoTime()}")
             val cacheDir = File(testRoot, "cache")
-            val diskCache = LocalThumbnailDiskCache(cacheDir)
+            val diskCache = ThumbnailDiskCache(cacheDir)
             val memoryCache = MemoryCache.Builder().maxSizeBytes(4 * 1024 * 1024).build()
             val loader = ImageLoader
                 .Builder(context)
@@ -338,6 +339,45 @@ class LocalThumbnailDiskCacheTest {
                 testRoot.deleteRecursively()
             }
         }
+
+    @Test
+    fun remoteBytesPersistAcrossReopenAndReindexingInvalidatesKey() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val cacheDir = File(context.cacheDir, "remote-thumb-test-${System.nanoTime()}")
+        try {
+            val oldKey = ThumbnailKey(
+                fileId = 42L,
+                width = DEFAULT_THUMBNAIL_SIZE,
+                height = DEFAULT_THUMBNAIL_SIZE,
+                etag = "etag-42",
+                indexedAtEpochSeconds = 100L,
+            )
+            val reindexedKey = oldKey.copy(indexedAtEpochSeconds = 200L)
+            val cache = ThumbnailDiskCache(
+                directory = cacheDir,
+                canonicalSizePx = DEFAULT_THUMBNAIL_SIZE,
+                maxSizeBytes = ThumbnailDiskCache.DEFAULT_REMOTE_MAX_SIZE_BYTES,
+            )
+            assertTrue(cache.putBytes(oldKey.coilMemoryCacheKey(), byteArrayOf(1, 2, 3)))
+            assertTrue(cache.contains(oldKey.coilMemoryCacheKey()))
+
+            // A fresh instance models restoring the persisted LRU cache after app restart.
+            val reopened = ThumbnailDiskCache(
+                directory = cacheDir,
+                canonicalSizePx = DEFAULT_THUMBNAIL_SIZE,
+                maxSizeBytes = ThumbnailDiskCache.DEFAULT_REMOTE_MAX_SIZE_BYTES,
+            )
+            assertTrue(reopened.contains(oldKey.coilMemoryCacheKey()))
+            assertFalse(reopened.contains(reindexedKey.coilMemoryCacheKey()))
+
+            assertTrue(reopened.putBytes(reindexedKey.coilMemoryCacheKey(), byteArrayOf(4, 5)))
+            reopened.openSnapshot(reindexedKey.coilMemoryCacheKey())!!.use { snapshot ->
+                assertArrayEquals(byteArrayOf(4, 5), snapshot.data.toFile().readBytes())
+            }
+        } finally {
+            cacheDir.deleteRecursively()
+        }
+    }
 
     private fun insertTestJpeg(width: Int, height: Int, name: String): Uri {
         val context = InstrumentationRegistry.getInstrumentation().targetContext

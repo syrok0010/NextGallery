@@ -15,7 +15,6 @@ import com.syrok0010.nextgallery.core.media.MediaSourceKind
 import com.syrok0010.nextgallery.core.network.NextcloudTransport
 import com.syrok0010.nextgallery.core.network.memories.MemoriesApiClient
 import com.syrok0010.nextgallery.core.session.AccountCredentials
-import com.syrok0010.nextgallery.feature.images.ThumbnailFileStore
 import com.syrok0010.nextgallery.feature.library.local.LocalMediaBatch
 import com.syrok0010.nextgallery.feature.library.local.LocalMediaChangeObserver
 import com.syrok0010.nextgallery.feature.library.local.LocalMediaIndexProgress
@@ -427,7 +426,7 @@ class VanishedSourceAliasesTest {
         database = Room.databaseBuilder(context, NextGalleryDatabase::class.java, DATABASE_NAME).build()
         registry = RoomMediaIdentityRegistry(database)
         localProjection = LocalMediaProjectionRepository(database)
-        cloudCache = TimelineCacheRepository(database, ThumbnailFileStore(context), registry)
+        cloudCache = TimelineCacheRepository(database, registry)
     }
 
     private class CloudResponses : AutoCloseable {

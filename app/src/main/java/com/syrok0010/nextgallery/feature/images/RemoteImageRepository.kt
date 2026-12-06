@@ -4,12 +4,14 @@ import com.syrok0010.nextgallery.core.network.bestEffort
 import com.syrok0010.nextgallery.core.network.memories.MemoriesApiClient
 import com.syrok0010.nextgallery.core.network.memories.MemoriesPreviewDto
 import com.syrok0010.nextgallery.core.session.AccountCredentials
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.withContext
 
 internal class RemoteImageRepository(
     private val memories: MemoriesApiClient,
-    private val cacheRepository: RemoteImageCache,
+    private val diskCache: ThumbnailDiskCache,
 ) {
     /**
      * Emits each key once its thumbnail is in the cache: cached keys first, then remote ones as
@@ -31,23 +33,20 @@ internal class RemoteImageRepository(
             }
             val keysByFileId = requestedKeys.distinctBy { it.fileId }.associateBy { it.fileId }
             val distinctFileIds = keysByFileId.keys.toList()
-            val cachedKeys = bestEffort {
-                cacheRepository.loadThumbnailKeys(
-                    keys = keysByFileId.values.toList(),
-                )
-            }.getOrDefault(emptyList())
+            val cachedKeys = withContext(Dispatchers.IO) {
+                keysByFileId.values.filter { diskCache.contains(it.coilMemoryCacheKey()) }
+            }
             cachedKeys.forEach { emit(it) }
             val cachedFileIds = cachedKeys.mapTo(mutableSetOf()) { it.fileId }
             val missingFileIds = distinctFileIds.filterNot { it in cachedFileIds }
             if (missingFileIds.isEmpty()) return@flow
 
-            suspend fun store(preview: MemoriesPreviewDto): Boolean =
-                bestEffort {
-                    cacheRepository.saveThumbnails(
-                        previews = listOf(preview),
-                        keys = keysByFileId.values.toList(),
-                    )
-                }.isSuccess
+            suspend fun store(preview: MemoriesPreviewDto): Boolean {
+                val key = keysByFileId[preview.fileId] ?: return false
+                return withContext(Dispatchers.IO) {
+                    diskCache.putBytes(key.coilMemoryCacheKey(), preview.bytes)
+                }
+            }
 
             val receivedFileIds = mutableSetOf<Long>()
             memories

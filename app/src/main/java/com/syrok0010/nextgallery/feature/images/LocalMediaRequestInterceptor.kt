@@ -19,7 +19,7 @@ internal val LocalRequestPriorityKey = Extras.Key(default = LocalRequestPriority
 
 internal class LocalMediaRequestInterceptor(
     private val memoryCache: MemoryCache,
-    private val diskCache: LocalThumbnailDiskCache,
+    private val diskCache: ThumbnailDiskCache,
 ) : Interceptor {
     private val permits = Semaphore(PERMITS)
     private val prefetchPermits = Semaphore(PREFETCH_PERMITS)

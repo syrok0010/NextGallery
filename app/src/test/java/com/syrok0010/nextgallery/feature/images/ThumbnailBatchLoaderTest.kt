@@ -324,9 +324,9 @@ class ThumbnailBatchLoaderTest {
         val cachedFile = fileFor(request.key).apply { writeText("cached") }
         var ensureCalls = 0
 
-        val resolvedFile = resolveThumbnailFile(
+        val resolvedFile = resolveCachedThumbnail(
             request = request,
-            thumbnailFile = ::fileFor,
+            readCached = { fileFor(it).takeIf(File::isFile) },
             ensureAvailable = {
                 ensureCalls += 1
                 false
@@ -341,9 +341,9 @@ class ThumbnailBatchLoaderTest {
     fun `thumbnail resolver reads file after successful batch`() = runTest {
         val request = thumbnailRequest(credentials(), fileId = 8, etag = "etag-8")
 
-        val resolvedFile = resolveThumbnailFile(
+        val resolvedFile = resolveCachedThumbnail(
             request = request,
-            thumbnailFile = ::fileFor,
+            readCached = { fileFor(it).takeIf(File::isFile) },
             ensureAvailable = {
                 fileFor(it.key).writeText("loaded")
                 true
@@ -357,9 +357,9 @@ class ThumbnailBatchLoaderTest {
     fun `thumbnail resolver returns null when batch cannot provide file`() = runTest {
         val request = thumbnailRequest(credentials(), fileId = 9, etag = "etag-9")
 
-        val resolvedFile = resolveThumbnailFile(
+        val resolvedFile = resolveCachedThumbnail(
             request = request,
-            thumbnailFile = ::fileFor,
+            readCached = { fileFor(it).takeIf(File::isFile) },
             ensureAvailable = { false },
         )
 

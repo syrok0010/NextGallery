@@ -6,22 +6,21 @@ import android.graphics.ImageDecoder
 import android.util.Size
 import coil3.disk.DiskCache
 import java.io.File
+import java.io.OutputStream
 import kotlinx.coroutines.CancellationException
 import okio.Path.Companion.toOkioPath
 
 /**
- * Bounded LRU disk cache for local media thumbnails backed by Coil's [DiskCache].
+ * Bounded LRU disk cache for media thumbnails backed by Coil's [DiskCache].
  *
- * Stores one canonical thumbnail ([canonicalSizePx], sized to the device's 3-column grid) per
- * local copy + modified timestamp. All grid tiers up to [canonicalSizePx] (`Days3`, `Days4`,
- * `Months7`, `Months12`) decode from this single compact cached file instead of re-opening
- * multi-megabyte originals or invoking MediaProvider IPC. Larger `Days2` tiles bypass this cache
- * and decode directly into RAM.
+ * Instantiated separately for local and remote thumbnails so both share one storage and eviction
+ * implementation while keeping independent LRU budgets (local scroll/prewarm cannot evict
+ * network-fetched remote previews).
  */
-internal class LocalThumbnailDiskCache(
+internal class ThumbnailDiskCache(
     directory: File,
     val canonicalSizePx: Int = LocalThumbnailSizes.Default.canonicalPx,
-    maxSizeBytes: Long = DEFAULT_MAX_SIZE_BYTES,
+    maxSizeBytes: Long = DEFAULT_LOCAL_MAX_SIZE_BYTES,
 ) {
     private val diskCache: DiskCache = DiskCache
         .Builder()
@@ -58,6 +57,9 @@ internal class LocalThumbnailDiskCache(
             diskCache.size >= (diskCache.maxSize * WARMUP_CAPACITY_RATIO).toLong()
         }.getOrDefault(true)
 
+    fun openSnapshot(cacheKey: String): DiskCache.Snapshot? =
+        runCatching { diskCache.openSnapshot(entryKey(cacheKey)) }.getOrNull()
+
     fun decode(cacheKey: String, target: Size): Bitmap? {
         val key = entryKey(cacheKey)
         val snapshot = runCatching { diskCache.openSnapshot(key) }.getOrNull() ?: return null
@@ -85,42 +87,54 @@ internal class LocalThumbnailDiskCache(
         }
     }
 
-    fun put(cacheKey: String, bitmap: Bitmap, forceOpaque: Boolean = false) {
+    fun putBytes(cacheKey: String, bytes: ByteArray): Boolean =
+        writeEntry(cacheKey) { output ->
+            output.write(bytes)
+            true
+        }
+
+    fun putBitmap(cacheKey: String, bitmap: Bitmap, forceOpaque: Boolean = false) {
         if (bitmap.isRecycled || bitmap.config == Bitmap.Config.HARDWARE) return
-        val editor = runCatching { diskCache.openEditor(entryKey(cacheKey)) }.getOrNull() ?: return
+        val useAlpha = !forceOpaque && bitmap.hasAlpha()
+        val format = if (useAlpha) {
+            Bitmap.CompressFormat.WEBP_LOSSY
+        } else {
+            Bitmap.CompressFormat.JPEG
+        }
+        val quality = if (useAlpha) WEBP_QUALITY else JPEG_QUALITY
+        writeEntry(cacheKey) { output -> bitmap.compress(format, quality, output) }
+    }
+
+    private inline fun writeEntry(cacheKey: String, write: (OutputStream) -> Boolean): Boolean {
+        val editor = runCatching { diskCache.openEditor(entryKey(cacheKey)) }.getOrNull()
+            ?: return false
         var committed = false
         try {
-            val useAlpha = !forceOpaque && bitmap.hasAlpha()
-            val format = if (useAlpha) {
-                Bitmap.CompressFormat.WEBP_LOSSY
-            } else {
-                Bitmap.CompressFormat.JPEG
-            }
-            val quality = if (useAlpha) WEBP_QUALITY else JPEG_QUALITY
-            val encoded = editor.data.toFile().outputStream().buffered().use { output ->
-                bitmap.compress(format, quality, output)
-            }
-            if (encoded) {
+            val written = editor.data.toFile().outputStream().buffered().use(write)
+            if (written) {
                 editor.commit()
                 committed = true
             }
         } catch (cancellation: CancellationException) {
             throw cancellation
         } catch (_: Exception) {
-            // Disk cache is best-effort; decode result is still valid in memory.
+            // Disk cache is best-effort; callers can still use decoded bitmaps or retry later.
         } finally {
             if (!committed) {
                 runCatching { editor.abort() }
             }
         }
+        return committed
     }
 
     /** Namespaces entries by canonical size so screen resolution switches never serve undersized files. */
     private fun entryKey(cacheKey: String): String = "v1-$canonicalSizePx:$cacheKey"
 
     companion object {
-        const val DIRECTORY_NAME = "local-thumbnail-cache"
-        const val DEFAULT_MAX_SIZE_BYTES = 150L * 1024 * 1024
+        const val LOCAL_DIRECTORY_NAME = "local-thumbnail-cache"
+        const val REMOTE_DIRECTORY_NAME = "remote-thumbnail-cache"
+        const val DEFAULT_LOCAL_MAX_SIZE_BYTES = 150L * 1024 * 1024
+        const val DEFAULT_REMOTE_MAX_SIZE_BYTES = 200L * 1024 * 1024
         private const val WARMUP_CAPACITY_RATIO = 0.85
         private const val JPEG_QUALITY = 82
         private const val WEBP_QUALITY = 85

@@ -2,6 +2,7 @@ package com.syrok0010.nextgallery.di
 
 import android.content.Context
 import android.provider.MediaStore
+import coil3.ImageLoader
 import com.syrok0010.nextgallery.app.library.LibraryPublicationStore
 import com.syrok0010.nextgallery.app.library.MediaLibraryCoordinator
 import com.syrok0010.nextgallery.app.library.TimelineProjectionStore
@@ -28,14 +29,16 @@ import com.syrok0010.nextgallery.feature.deletion.CloudTrash
 import com.syrok0010.nextgallery.feature.deletion.MediaDeletionRepository
 import com.syrok0010.nextgallery.feature.deletion.MemoriesCloudTrash
 import com.syrok0010.nextgallery.feature.deletion.NextcloudTrashBin
-import com.syrok0010.nextgallery.feature.images.LocalThumbnailDiskCache
+import com.syrok0010.nextgallery.feature.images.DEFAULT_THUMBNAIL_SIZE
 import com.syrok0010.nextgallery.feature.images.LocalThumbnailPrewarmer
+import com.syrok0010.nextgallery.feature.images.LocalThumbnailRequest
 import com.syrok0010.nextgallery.feature.images.LocalThumbnailSizes
 import com.syrok0010.nextgallery.feature.images.MediaImageRequestFactory
-import com.syrok0010.nextgallery.feature.images.RemoteImageCache
 import com.syrok0010.nextgallery.feature.images.RemoteImageRepository
 import com.syrok0010.nextgallery.feature.images.ThumbnailBatchLoader
-import com.syrok0010.nextgallery.feature.images.ThumbnailFileStore
+import com.syrok0010.nextgallery.feature.images.ThumbnailDiskCache
+import com.syrok0010.nextgallery.feature.images.ThumbnailRequest
+import com.syrok0010.nextgallery.feature.images.createNextGalleryImageLoader
 import com.syrok0010.nextgallery.feature.library.MediaLibraryIndex
 import com.syrok0010.nextgallery.feature.library.local.AndroidMediaStoreChangeObserver
 import com.syrok0010.nextgallery.feature.library.local.AndroidMediaStoreReader
@@ -81,10 +84,8 @@ internal fun authenticatedModule() =
             scoped { NextGalleryDatabase.create(get()) } onClose { it?.close() }
             scoped { UploadQueueDatabase.open(get()) } onClose { it?.close() }
             scoped<UploadJournal>()
-            scoped<ThumbnailFileStore>()
             scoped<RoomMediaIdentityRegistry>() bind MediaIdentityRegistry::class
             scoped<TimelineCacheRepository>()
-            scoped<RemoteImageCache>()
             scoped<LocalMediaProjectionRepository>() bind LocalMediaProjectionStore::class
             scoped {
                 CoroutineScope(
@@ -133,7 +134,12 @@ internal fun authenticatedModule() =
                 AndroidMediaStoreChangeObserver(get<Context>().contentResolver)
             }
             scoped<LocalMediaSource>()
-            scoped<RemoteImageRepository>()
+            scoped {
+                RemoteImageRepository(
+                    memories = get(),
+                    diskCache = get(named<ThumbnailRequest>()),
+                )
+            }
             scoped<MemoriesRepository>()
             viewModel { AlbumsViewModel(get()) }
             viewModel { (location: AlbumLocation) -> AlbumContentsViewModel(location, get()) }
@@ -153,21 +159,45 @@ internal fun authenticatedModule() =
                 MediaImageRequestFactory(
                     context = get(),
                     credentials = get(),
-                    memoryCache = { get<coil3.ImageLoader>().memoryCache },
+                    memoryCache = { get<ImageLoader>().memoryCache },
                     thumbnailSizes = get(),
                 )
             }
-            scoped {
-                LocalThumbnailDiskCache(
+            scoped(named<LocalThumbnailRequest>()) {
+                ThumbnailDiskCache(
                     directory = File(
                         get<Context>().cacheDir,
-                        LocalThumbnailDiskCache.DIRECTORY_NAME,
+                        ThumbnailDiskCache.LOCAL_DIRECTORY_NAME,
                     ),
                     canonicalSizePx = get<LocalThumbnailSizes>().canonicalPx,
+                    maxSizeBytes = ThumbnailDiskCache.DEFAULT_LOCAL_MAX_SIZE_BYTES,
                 )
             }
-            scoped<coil3.ImageLoader> { create(::imageLoader) } onClose { it?.shutdown() }
-            scoped<LocalThumbnailPrewarmer>()
+            scoped(named<ThumbnailRequest>()) {
+                ThumbnailDiskCache(
+                    directory = File(
+                        get<Context>().cacheDir,
+                        ThumbnailDiskCache.REMOTE_DIRECTORY_NAME,
+                    ),
+                    canonicalSizePx = DEFAULT_THUMBNAIL_SIZE,
+                    maxSizeBytes = ThumbnailDiskCache.DEFAULT_REMOTE_MAX_SIZE_BYTES,
+                )
+            }
+            scoped<ImageLoader> {
+                createNextGalleryImageLoader(
+                    context = get(),
+                    ensureAvailable = get<ThumbnailBatchLoader>()::ensureAvailable,
+                    remoteDiskCache = get(named<ThumbnailRequest>()),
+                    localDiskCache = get(named<LocalThumbnailRequest>()),
+                )
+            } onClose { it?.shutdown() }
+            scoped {
+                LocalThumbnailPrewarmer(
+                    diskCache = get(named<LocalThumbnailRequest>()),
+                    requestFactory = get(),
+                    imageLoader = get(),
+                )
+            }
         }
     }
 
@@ -249,14 +279,3 @@ private fun mediaReader(
             check(it.isNotEmpty()) { "No mounted media volumes" }
         }
 })
-private fun imageLoader(
-    context: Context,
-    thumbnails: ThumbnailBatchLoader,
-    files: ThumbnailFileStore,
-    localDiskCache: LocalThumbnailDiskCache,
-) = com.syrok0010.nextgallery.feature.images.createNextGalleryImageLoader(
-    context,
-    thumbnails::ensureAvailable,
-    files,
-    localDiskCache,
-)

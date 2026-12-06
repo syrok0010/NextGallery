@@ -34,9 +34,6 @@ interface MemoriesTimelineDao {
     @Query("SELECT dayId FROM memories_loaded_days")
     suspend fun loadedDayIds(): List<Int>
 
-    @Query("SELECT fileId FROM memories_media WHERE dayId IN (:dayIds)")
-    suspend fun fileIdsForDays(dayIds: Collection<Int>): List<Long>
-
     @Query("SELECT fileId FROM memories_media")
     suspend fun fileIds(): List<Long>
 

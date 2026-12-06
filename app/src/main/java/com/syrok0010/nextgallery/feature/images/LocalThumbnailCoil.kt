@@ -10,6 +10,7 @@ import android.net.Uri
 import android.os.CancellationSignal
 import android.util.Size
 import androidx.core.net.toUri
+import coil3.ImageLoader
 import coil3.asImage
 import coil3.decode.DataSource
 import coil3.fetch.FetchResult
@@ -36,7 +37,7 @@ internal data class LocalThumbnailRequest(
 internal class LocalThumbnailFetcher(
     private val data: LocalThumbnailRequest,
     private val options: Options,
-    private val diskCache: LocalThumbnailDiskCache,
+    private val diskCache: ThumbnailDiskCache,
 ) : Fetcher {
     override suspend fun fetch(): FetchResult {
         val canonicalSizePx = diskCache.canonicalSizePx
@@ -80,7 +81,7 @@ internal class LocalThumbnailFetcher(
             }
 
             if (willWriteDiskCache) {
-                diskCache.put(data.cacheKey, canonical, forceOpaque = isVideo)
+                diskCache.putBitmap(data.cacheKey, canonical, forceOpaque = isVideo)
             }
 
             if (target.width < canonical.width || target.height < canonical.height) {
@@ -100,12 +101,12 @@ internal class LocalThumbnailFetcher(
         )
     }
 
-    internal class Factory(private val diskCache: LocalThumbnailDiskCache) :
+    internal class Factory(private val diskCache: ThumbnailDiskCache) :
         Fetcher.Factory<LocalThumbnailRequest> {
         override fun create(
             data: LocalThumbnailRequest,
             options: Options,
-            imageLoader: coil3.ImageLoader,
+            imageLoader: ImageLoader,
         ): Fetcher = LocalThumbnailFetcher(data, options, diskCache)
     }
 }

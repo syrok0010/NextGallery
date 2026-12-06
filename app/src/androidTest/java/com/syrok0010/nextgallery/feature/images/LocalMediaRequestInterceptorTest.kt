@@ -1,5 +1,6 @@
 package com.syrok0010.nextgallery.feature.images
 
+import android.content.Context
 import android.graphics.Bitmap
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -42,13 +43,13 @@ class LocalMediaRequestInterceptorTest {
 
     @Test
     fun memoryCacheHitBypassesBlockedPermits() = runBlocking {
-        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val context = ApplicationProvider.getApplicationContext<Context>()
         val permits = LocalMediaRequestInterceptor.PERMITS
         val entered = CountDownLatch(permits)
         val release = CountDownLatch(1)
         val memoryCache = MemoryCache.Builder().maxSizeBytes(4 * 1024 * 1024).build()
         val cacheDir = File(context.cacheDir, "interceptor-mem-test-${System.nanoTime()}").apply { mkdirs() }
-        val diskCache = LocalThumbnailDiskCache(cacheDir)
+        val diskCache = ThumbnailDiskCache(cacheDir)
         val cachedKey = "cached-local-thumb"
         memoryCache[MemoryCache.Key(cachedKey)] = MemoryCache.Value(
             Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888).asImage(),
@@ -111,7 +112,7 @@ class LocalMediaRequestInterceptorTest {
 
     @Test
     fun prefetchRequestsAreCappedToLeaveColdPermitsForVisibleTiles() = runBlocking {
-        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val context = ApplicationProvider.getApplicationContext<Context>()
         val prefetchCap = LocalMediaRequestInterceptor.PREFETCH_PERMITS
         val enteredPrefetch = CountDownLatch(prefetchCap)
         val releasePrefetch = CountDownLatch(1)
@@ -119,7 +120,7 @@ class LocalMediaRequestInterceptorTest {
         val maxConcurrentPrefetch = AtomicInteger()
         val memoryCache = MemoryCache.Builder().maxSizeBytes(4 * 1024 * 1024).build()
         val cacheDir = File(context.cacheDir, "interceptor-prefetch-test-${System.nanoTime()}").apply { mkdirs() }
-        val diskCache = LocalThumbnailDiskCache(cacheDir)
+        val diskCache = ThumbnailDiskCache(cacheDir)
         val loader = ImageLoader.Builder(context)
             .components {
                 add(LocalMediaRequestInterceptor(memoryCache, diskCache))
@@ -184,7 +185,7 @@ class LocalMediaRequestInterceptorTest {
     }
 
     private fun checkCancellation(blockInDecoder: Boolean) = runBlocking {
-        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val context = ApplicationProvider.getApplicationContext<Context>()
         val permits = LocalMediaRequestInterceptor.PERMITS
         val entered = CountDownLatch(permits)
         val release = CountDownLatch(1)
@@ -200,7 +201,7 @@ class LocalMediaRequestInterceptorTest {
         }
         val memoryCache = MemoryCache.Builder().maxSizeBytes(1024 * 1024).build()
         val cacheDir = File(context.cacheDir, "interceptor-cancel-test-${System.nanoTime()}").apply { mkdirs() }
-        val diskCache = LocalThumbnailDiskCache(cacheDir)
+        val diskCache = ThumbnailDiskCache(cacheDir)
         val loader = ImageLoader.Builder(context)
             .components {
                 add(Interceptor { chain -> arrived.countDown(); chain.proceed() })
