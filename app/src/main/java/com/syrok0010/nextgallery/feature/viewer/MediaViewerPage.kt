@@ -95,7 +95,11 @@ internal fun MediaViewerPage(
             if (item.isVideo || item.assetRef is MediaAssetRef.MemoriesFile) {
                 MediaAssetImage(
                     item = item,
-                    purpose = MediaImagePurpose.DetailPreview,
+                    purpose = if (item.isVideo) {
+                        MediaImagePurpose.DetailPreview
+                    } else {
+                        MediaImagePurpose.TimelineThumbnail
+                    },
                     contentDescription = item.displayName,
                     modifier = Modifier.fillMaxSize(),
                     contentScale = ContentScale.Fit,
