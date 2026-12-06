@@ -10,6 +10,7 @@ import android.net.Uri
 import android.os.CancellationSignal
 import android.util.Size
 import androidx.core.net.toUri
+import coil3.ImageLoader
 import coil3.asImage
 import coil3.decode.DataSource
 import coil3.fetch.FetchResult
@@ -105,7 +106,7 @@ internal class LocalThumbnailFetcher(
         override fun create(
             data: LocalThumbnailRequest,
             options: Options,
-            imageLoader: coil3.ImageLoader,
+            imageLoader: ImageLoader,
         ): Fetcher = LocalThumbnailFetcher(data, options, diskCache)
     }
 }

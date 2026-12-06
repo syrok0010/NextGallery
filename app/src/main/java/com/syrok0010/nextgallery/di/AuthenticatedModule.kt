@@ -2,6 +2,7 @@ package com.syrok0010.nextgallery.di
 
 import android.content.Context
 import android.provider.MediaStore
+import coil3.ImageLoader
 import com.syrok0010.nextgallery.app.library.LibraryPublicationStore
 import com.syrok0010.nextgallery.app.library.MediaLibraryCoordinator
 import com.syrok0010.nextgallery.app.library.TimelineProjectionStore
@@ -37,6 +38,7 @@ import com.syrok0010.nextgallery.feature.images.RemoteImageRepository
 import com.syrok0010.nextgallery.feature.images.ThumbnailBatchLoader
 import com.syrok0010.nextgallery.feature.images.ThumbnailDiskCache
 import com.syrok0010.nextgallery.feature.images.ThumbnailRequest
+import com.syrok0010.nextgallery.feature.images.createNextGalleryImageLoader
 import com.syrok0010.nextgallery.feature.library.MediaLibraryIndex
 import com.syrok0010.nextgallery.feature.library.local.AndroidMediaStoreChangeObserver
 import com.syrok0010.nextgallery.feature.library.local.AndroidMediaStoreReader
@@ -157,7 +159,7 @@ internal fun authenticatedModule() =
                 MediaImageRequestFactory(
                     context = get(),
                     credentials = get(),
-                    memoryCache = { get<coil3.ImageLoader>().memoryCache },
+                    memoryCache = { get<ImageLoader>().memoryCache },
                     thumbnailSizes = get(),
                 )
             }
@@ -181,8 +183,8 @@ internal fun authenticatedModule() =
                     maxSizeBytes = ThumbnailDiskCache.DEFAULT_REMOTE_MAX_SIZE_BYTES,
                 )
             }
-            scoped<coil3.ImageLoader> {
-                com.syrok0010.nextgallery.feature.images.createNextGalleryImageLoader(
+            scoped<ImageLoader> {
+                createNextGalleryImageLoader(
                     context = get(),
                     ensureAvailable = get<ThumbnailBatchLoader>()::ensureAvailable,
                     remoteDiskCache = get(named<ThumbnailRequest>()),
