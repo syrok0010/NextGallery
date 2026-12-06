@@ -144,7 +144,13 @@ internal fun authenticatedModule() =
             }
             scoped<VideoPlayerFactory>()
             scoped<VideoFramesFactory>()
-            scoped<MediaImageRequestFactory>()
+            scoped {
+                MediaImageRequestFactory(
+                    context = get(),
+                    credentials = get(),
+                    memoryCache = { get<coil3.ImageLoader>().memoryCache },
+                )
+            }
             scoped<coil3.ImageLoader> { create(::imageLoader) } onClose { it?.shutdown() }
         }
     }

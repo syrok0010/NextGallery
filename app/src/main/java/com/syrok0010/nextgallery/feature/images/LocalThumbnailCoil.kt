@@ -1,6 +1,7 @@
 package com.syrok0010.nextgallery.feature.images
 
 import android.content.ContentResolver
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.ImageDecoder
 import android.graphics.Rect
@@ -121,13 +122,47 @@ private fun ImageDecoder.configureThumbnailCrop(source: Size, target: Size) {
     crop = Rect(left, top, left + cropWidth, top + cropHeight)
 }
 
-internal fun localThumbnailTargetSize(size: CoilSize): Size =
+internal fun localThumbnailTargetSize(
+    size: CoilSize,
+    defaultSizePx: Int = LocalThumbnailSizes.Default.canonicalPx,
+): Size =
     Size(
-        size.width.pixelsOrDefault(DEFAULT_LOCAL_THUMBNAIL_SIZE),
-        size.height.pixelsOrDefault(DEFAULT_LOCAL_THUMBNAIL_SIZE),
+        size.width.pixelsOrDefault(defaultSizePx),
+        size.height.pixelsOrDefault(defaultSizePx),
     )
 
 private fun Dimension.pixelsOrDefault(default: Int): Int =
     (this as? Dimension.Pixels)?.px?.coerceAtLeast(1) ?: default
 
-private const val DEFAULT_LOCAL_THUMBNAIL_SIZE = 512
+/**
+ * Screen-derived local thumbnail pixel tiers computed once from the device's portrait width so
+ * every grid zoom level stays >= 1:1 native sharpness across FHD+ and QHD+ displays without
+ * invalidating caches on rotation.
+ */
+internal data class LocalThumbnailSizes(
+    val largePx: Int,
+    val canonicalPx: Int,
+    val compactPx: Int,
+    val densePx: Int,
+) {
+    companion object {
+        fun fromPortraitWidth(portraitWidthPx: Int): LocalThumbnailSizes {
+            val safeWidth = portraitWidthPx.coerceAtLeast(1)
+            return LocalThumbnailSizes(
+                largePx = ceilToStep(safeWidth / 2, 64).coerceIn(384, 768),
+                canonicalPx = ceilToStep(safeWidth / 3, 64).coerceIn(320, 512),
+                compactPx = ceilToStep(safeWidth / 7, 64).coerceIn(128, 256),
+                densePx = ceilToStep(safeWidth / 12, 32).coerceIn(96, 160),
+            )
+        }
+
+        fun forContext(context: Context): LocalThumbnailSizes {
+            val metrics = context.resources.displayMetrics
+            return fromPortraitWidth(minOf(metrics.widthPixels, metrics.heightPixels))
+        }
+
+        val Default: LocalThumbnailSizes = fromPortraitWidth(1080)
+
+        private fun ceilToStep(px: Int, step: Int): Int = ((px + step - 1) / step) * step
+    }
+}
