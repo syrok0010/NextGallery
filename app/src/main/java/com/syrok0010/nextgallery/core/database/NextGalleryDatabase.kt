@@ -10,7 +10,7 @@ import androidx.room.RoomDatabase
         MemoriesCacheMetadataEntity::class,
         TimelineDayEntity::class,
         MemoriesMediaEntity::class,
-        MediaIdentifierEntity::class,
+        MediaIdentityEntity::class,
         MediaIdentityConflictEntity::class,
         LocalMediaEntity::class,
         LocalMediaMetadataEntity::class,
