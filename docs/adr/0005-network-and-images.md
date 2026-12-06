@@ -58,7 +58,8 @@ Memories сочетает обычные JSON endpoints, бинарный `image
 - Coil 3 загружает изображения в Compose.
 - `MediaImageRequestFactory` наблюдает единственный `SessionStore` и строит local, remote и fallback plans без передачи credentials через screen parameters.
 - Local assets читаются по `content://`; cache key включает URI, `DATE_MODIFIED` и purpose.
-- Для локальной плитки сначала используется системный `loadThumbnail`. Если его разрешения не хватает для `Crop`, still image читается штатным `ImageDecoder` с масштабированием под заполнение и центральной обрезкой до размера плитки (вписывание длинного скриншота целиком давало лишь несколько пикселей по короткой стороне, а увеличение общего thumbnail-бокса расходовало бы память на невидимые области). Видео сохраняет системный thumbnail; обрезанный под узкую ячейку bitmap не переиспользуется для квадратной плитки.
+- Для локальной фото-плитки используется однопроходное декодирование через штатный `ImageDecoder` (`MEMORY_POLICY_LOW_RAM`, масштабирование под заполнение и центральная обрезка до канонического размера `384×384`), минуя промежуточный вызов `ContentResolver.loadThumbnail`, который для неквадратных фото (4:3, 16:9, скриншоты) всё равно возвращал недостаточное разрешение и отбрасывался. При ошибке `ImageDecoder` на редких форматах (например RAW/DNG) выполняется fallback на `ContentResolver.loadThumbnail`; видео всегда извлекает системный thumbnail через `loadThumbnail`.
+- Декодированная каноническая локальная миниатюра (`384×384`, JPEG для непрозрачных и WebP при наличии alpha) сохраняется в ограниченный по размеру LRU `coil3.disk.DiskCache` (`cacheDir/local-thumbnail-cache`, 150 МБ), отдельный от remote `ThumbnailFileStore`. Из одного файла на диске обслуживаются все уровни плотности сетки (`384`, `192`, `128`), а фоновый прогрев и viewport prefetch через `ImageLoader.enqueue` подготавливают миниатюры заранее, не блокируя видимые плитки.
 - Remote thumbnails используют `ThumbnailRequest` (`Keyer` → `ThumbnailFileStore` → общий `ThumbnailBatchLoader`), который дедуплицирует запросы и группирует одинаковые размеры в батчи для `image/multipreview`.
 - Memories пишет ответ multipreview потоково, поэтому клиент отдаёт и кэширует каждую миниатюру по мере прихода, не дожидаясь остальной пачки.
 
@@ -90,7 +91,7 @@ DAV `multistatus` читается через `decodeToSequence` внутри о
 
 - UI знает media item и назначение изображения, но не transport URL или credentials.
 - Remote preview bytes кешируются отдельно от Room; UI state их не удерживает.
-- Local thumbnails не копируются в `ThumbnailFileStore`.
+- Local thumbnails не смешиваются с remote `ThumbnailFileStore` и Room-индексом превью; их дисковый кэш — disposable LRU `coil3.disk.DiskCache` в `cacheDir`.
 - В проекте остаются два network style: typed Retrofit и raw OkHttp.
 - Ключи кэша превью не содержат аккаунта: аккаунт не меняется, а выход стирает кэш вместе с остальными данными приложения и завершает процесс (ADR 0010).
 - Порты срезов по-прежнему принимают `AccountCredentials`: срезам нужны адрес сервера и `userId` для DAV-путей. Пока аккаунт один, это та же сессия, из которой читают клиенты; при нескольких аккаунтах решение нужно пересмотреть.

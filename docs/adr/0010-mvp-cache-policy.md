@@ -15,7 +15,7 @@
 - Cache loss не уничтожает пользовательские оригиналы.
 - Credentials хранятся отдельно.
 - Выход удаляет все данные приложения; данные двух аккаунтов не сосуществуют.
-- Local thumbnails не дублируются в собственном файловом cache.
+- Local thumbnails не дублируются в Room и remote `ThumbnailFileStore`; допускается только disposable LRU-кэш в `cacheDir`.
 - Room schema можно разрушительно сбрасывать на текущем dev-этапе.
 
 ## Альтернативы
@@ -43,7 +43,7 @@
 
 Журнал ручных загрузок (`upload-journal.db`, ADR 0019) вынесен в отдельную Room DB и не входит в эту disposable cache policy: сброс схемы `NextGalleryDatabase` не должен уничтожать активные задания загрузки, а `core/database` не владеет моделью `feature/upload`.
 
-Remote thumbnail bytes хранятся в `ThumbnailFileStore`. Local images читаются через MediaStore `content://`, а Coil cache key учитывает URI и `DATE_MODIFIED`.
+Remote thumbnail bytes хранятся в `ThumbnailFileStore`. Local images читаются через MediaStore `content://`, а их канонические миниатюры (`384×384`) кэшируются в disposable LRU `coil3.disk.DiskCache` внутри `cacheDir` по ключу URI + `DATE_MODIFIED` (отдельно от Room и `ThumbnailFileStore`; очищается системой при нехватке места и при выходе).
 
 На старте cached local projection и cached Memories metadata публикуются без ожидания refresh. MediaStore reconciliation и Memories refresh независимо обновляют `MediaLibraryCoordinator`, который публикует `MediaLibraryIndex` и `TimelineProjectionStore` (ADR 0002).
 
