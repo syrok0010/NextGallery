@@ -15,6 +15,7 @@ import coil3.fetch.Fetcher
 import coil3.fetch.SourceFetchResult
 import coil3.memory.MemoryCache
 import coil3.request.ImageRequest
+import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -46,13 +47,15 @@ class LocalMediaRequestInterceptorTest {
         val entered = CountDownLatch(permits)
         val release = CountDownLatch(1)
         val memoryCache = MemoryCache.Builder().maxSizeBytes(4 * 1024 * 1024).build()
+        val cacheDir = File(context.cacheDir, "interceptor-mem-test-${System.nanoTime()}").apply { mkdirs() }
+        val diskCache = LocalThumbnailDiskCache(cacheDir)
         val cachedKey = "cached-local-thumb"
         memoryCache[MemoryCache.Key(cachedKey)] = MemoryCache.Value(
             Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888).asImage(),
         )
         val loader = ImageLoader.Builder(context)
             .components {
-                add(LocalMediaRequestInterceptor(memoryCache))
+                add(LocalMediaRequestInterceptor(memoryCache, diskCache))
                 add(Fetcher.Factory<LocalThumbnailRequest> { _, options, _ ->
                     Fetcher {
                         entered.countDown()
@@ -102,6 +105,7 @@ class LocalMediaRequestInterceptorTest {
             blocking.forEach { it.cancel() }
             withTimeout(5_000) { blocking.forEach { it.join() } }
             loader.shutdown()
+            cacheDir.deleteRecursively()
         }
     }
 
@@ -121,10 +125,12 @@ class LocalMediaRequestInterceptorTest {
             check(release.await(10, TimeUnit.SECONDS)) { "Test did not release blocking IO" }
         }
         val memoryCache = MemoryCache.Builder().maxSizeBytes(1024 * 1024).build()
+        val cacheDir = File(context.cacheDir, "interceptor-cancel-test-${System.nanoTime()}").apply { mkdirs() }
+        val diskCache = LocalThumbnailDiskCache(cacheDir)
         val loader = ImageLoader.Builder(context)
             .components {
                 add(Interceptor { chain -> arrived.countDown(); chain.proceed() })
-                add(LocalMediaRequestInterceptor(memoryCache))
+                add(LocalMediaRequestInterceptor(memoryCache, diskCache))
                 add(Fetcher.Factory<Uri> { _, options, _ ->
                     Fetcher {
                         opens.incrementAndGet()
@@ -177,6 +183,7 @@ class LocalMediaRequestInterceptorTest {
             release.countDown()
             first.forEach { it.cancel() }
             loader.shutdown()
+            cacheDir.deleteRecursively()
         }
     }
 }

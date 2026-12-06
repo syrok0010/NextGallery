@@ -5,6 +5,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.ImageDecoder
 import android.graphics.Rect
+import android.media.ThumbnailUtils
 import android.net.Uri
 import android.os.CancellationSignal
 import android.util.Size
@@ -22,6 +23,7 @@ import kotlin.math.ceil
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
 /** The local thumbnail path is deliberately separate from the original content URI path. */
@@ -34,43 +36,77 @@ internal data class LocalThumbnailRequest(
 internal class LocalThumbnailFetcher(
     private val data: LocalThumbnailRequest,
     private val options: Options,
+    private val diskCache: LocalThumbnailDiskCache,
 ) : Fetcher {
     override suspend fun fetch(): FetchResult {
+        val canonicalSizePx = diskCache.canonicalSizePx
+        val target = localThumbnailTargetSize(options.size, canonicalSizePx)
+        val canUseDiskCache = diskCache.supports(target)
+
         val bitmap = withContext(Dispatchers.IO) {
+            if (canUseDiskCache && options.diskCachePolicy.readEnabled) {
+                diskCache
+                    .decode(
+                        cacheKey = data.cacheKey,
+                        target = target,
+                    )?.let { cached ->
+                        return@withContext cached
+                    }
+            }
+
+            coroutineContext.ensureActive()
+            val willWriteDiskCache = canUseDiskCache && options.diskCachePolicy.writeEnabled
+            val decodeTarget = if (willWriteDiskCache) {
+                Size(canonicalSizePx, canonicalSizePx)
+            } else {
+                target
+            }
+
+            val resolver = options.context.contentResolver
+            val uri = data.contentUri.toUri()
+            val isVideo = isVideoAsset(resolver, uri, data)
             val cancellationSignal = CancellationSignal()
             val cancellationHandle = coroutineContext[Job]
                 ?.invokeOnCompletion { cancellationSignal.cancel() }
-            try {
-                val resolver = options.context.contentResolver
-                val uri = data.contentUri.toUri()
-                val target = localThumbnailTargetSize(options.size)
-                if (options.scale != Scale.FILL || isVideoAsset(resolver, uri, data)) {
-                    resolver.loadThumbnail(uri, target, cancellationSignal)
+            val canonical = try {
+                if (options.scale != Scale.FILL || isVideo) {
+                    resolver.loadThumbnail(uri, decodeTarget, cancellationSignal)
                 } else {
-                    decodeStillImageThumbnail(resolver, uri, target, cancellationSignal)
+                    decodeStillImageThumbnail(resolver, uri, decodeTarget, cancellationSignal)
                 }
             } finally {
                 cancellationHandle?.dispose()
                 cancellationSignal.cancel()
+            }
+
+            if (willWriteDiskCache) {
+                diskCache.put(data.cacheKey, canonical, forceOpaque = isVideo)
+            }
+
+            if (target.width < canonical.width || target.height < canonical.height) {
+                downscaleToTarget(canonical, target)
+            } else {
+                canonical
             }
         }
 
         return ImageFetchResult(
             image = bitmap.asImage(),
             // Each thumbnail purpose has its own memoryCacheKey; mark as unsampled so Coil
-            // serves aspect-fit video thumbnails (e.g. 236x512) synchronously from memory cache
-            // instead of rejecting them against Scale.FILL 512x512 and re-decoding from disk.
+            // serves aspect-fit video thumbnails synchronously from memory cache instead of
+            // rejecting them against Scale.FILL and re-decoding from disk.
             isSampled = false,
             dataSource = DataSource.DISK,
         )
     }
 
-    internal class Factory : Fetcher.Factory<LocalThumbnailRequest> {
+    internal class Factory(private val diskCache: LocalThumbnailDiskCache) :
+        Fetcher.Factory<LocalThumbnailRequest> {
         override fun create(
             data: LocalThumbnailRequest,
             options: Options,
             imageLoader: coil3.ImageLoader,
-        ): Fetcher = LocalThumbnailFetcher(data, options)
+        ): Fetcher = LocalThumbnailFetcher(data, options, diskCache)
     }
 }
 
@@ -81,16 +117,19 @@ private fun decodeStillImageThumbnail(
     cancellationSignal: CancellationSignal,
 ): Bitmap =
     try {
-        ImageDecoder.decodeBitmap(ImageDecoder.createSource(resolver, uri)) { decoder, info, _ ->
-            decoder.memorySizePolicy = ImageDecoder.MEMORY_POLICY_LOW_RAM
-            decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
-            decoder.configureThumbnailCrop(info.size, target)
-        }
+        decodeThumbnailBitmap(ImageDecoder.createSource(resolver, uri), target)
     } catch (cancellation: CancellationException) {
         throw cancellation
     } catch (_: Exception) {
         // Fallback for unusual image formats (e.g. some RAW/DNG) handled by MediaProvider.
         resolver.loadThumbnail(uri, target, cancellationSignal)
+    }
+
+internal fun decodeThumbnailBitmap(source: ImageDecoder.Source, target: Size): Bitmap =
+    ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+        decoder.memorySizePolicy = ImageDecoder.MEMORY_POLICY_LOW_RAM
+        decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+        decoder.configureThumbnailCrop(info.size, target)
     }
 
 private fun isVideoAsset(
@@ -120,6 +159,18 @@ private fun ImageDecoder.configureThumbnailCrop(source: Size, target: Size) {
     val top = (height - cropHeight) / 2
     setTargetSize(width, height)
     crop = Rect(left, top, left + cropWidth, top + cropHeight)
+}
+
+private fun downscaleToTarget(source: Bitmap, target: Size): Bitmap {
+    if (source.config == Bitmap.Config.HARDWARE) return source
+    val outW = target.width.coerceAtMost(source.width)
+    val outH = target.height.coerceAtMost(source.height)
+    val scaled = ThumbnailUtils.extractThumbnail(source, outW, outH)
+    if (scaled != null && scaled !== source) {
+        source.recycle()
+        return scaled
+    }
+    return source
 }
 
 internal fun localThumbnailTargetSize(

@@ -13,6 +13,7 @@ import coil3.fetch.ImageFetchResult
 import coil3.request.Options
 import coil3.size.Scale
 import coil3.size.Size
+import java.io.File
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -28,6 +29,8 @@ class LocalThumbnailQualityTest {
             put(MediaStore.Video.Media.RELATIVE_PATH, Environment.DIRECTORY_MOVIES + "/thumbnail-quality-test")
             put(MediaStore.Video.Media.IS_PENDING, 1)
         }))
+        val cacheDir = File(context.cacheDir, "thumbnail-quality-video-${System.nanoTime()}").apply { mkdirs() }
+        val diskCache = LocalThumbnailDiskCache(cacheDir)
         try {
             instrumentation.context.assets.open("local-video.mp4").use { input ->
                 resolver.openOutputStream(uri)!!.use { input.copyTo(it) }
@@ -36,10 +39,14 @@ class LocalThumbnailQualityTest {
             val result = LocalThumbnailFetcher(
                 LocalThumbnailRequest(uri.toString(), "quality-video"),
                 Options(context, size = Size(256, 256), scale = Scale.FILL),
+                diskCache,
             ).fetch() as ImageFetchResult
             val thumbnail = (result.image as BitmapImage).bitmap
             try { assertTrue(thumbnail.width > 0 && thumbnail.height > 0) } finally { thumbnail.recycle() }
-        } finally { resolver.delete(uri, null, null) }
+        } finally {
+            resolver.delete(uri, null, null)
+            cacheDir.deleteRecursively()
+        }
     }
 
     @Test fun longImagesKeepCentralDetailsAtTheTileResolution() = runBlocking {
@@ -59,6 +66,8 @@ class LocalThumbnailQualityTest {
                 put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/thumbnail-quality-test")
                 put(MediaStore.Images.Media.IS_PENDING, 1)
             }))
+            val cacheDir = File(context.cacheDir, "thumbnail-quality-$width-$height-${System.nanoTime()}").apply { mkdirs() }
+            val diskCache = LocalThumbnailDiskCache(cacheDir)
             try {
                 resolver.openOutputStream(uri)!!.use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
                 bitmap.recycle()
@@ -66,6 +75,7 @@ class LocalThumbnailQualityTest {
                 val result = LocalThumbnailFetcher(
                     LocalThumbnailRequest(uri.toString(), "quality-$width-$height"),
                     Options(context, size = Size(256, 256), scale = Scale.FILL),
+                    diskCache,
                 ).fetch() as ImageFetchResult
                 val thumbnail = (result.image as BitmapImage).bitmap
                 try {
@@ -76,7 +86,10 @@ class LocalThumbnailQualityTest {
                         assertTrue("Fine center stripes must retain contrast", Color.red(thumbnail.getPixel(130, 128)) > 225)
                     }
                 } finally { thumbnail.recycle() }
-            } finally { resolver.delete(uri, null, null) }
+            } finally {
+                resolver.delete(uri, null, null)
+                cacheDir.deleteRecursively()
+            }
         }
     }
 }
