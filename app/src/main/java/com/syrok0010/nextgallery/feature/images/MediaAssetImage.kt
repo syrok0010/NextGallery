@@ -145,7 +145,7 @@ private fun mediaImageRequestPlan(
         )
 
         is MediaAssetRef.LocalContent -> MediaImageRequestPlan(
-            primary = localRequest(context, assetRef, purpose),
+            primary = localRequest(context, assetRef, purpose, isVideo = item.isVideo),
         )
 
         is MediaAssetRef.LocalFirst -> {
@@ -157,7 +157,7 @@ private fun mediaImageRequestPlan(
                 purpose,
             )
             MediaImageRequestPlan(
-                primary = localRequest(context, assetRef.local, purpose),
+                primary = localRequest(context, assetRef.local, purpose, isVideo = item.isVideo),
                 fallback = remote.primary,
             )
         }
@@ -221,6 +221,7 @@ private fun localRequest(
     context: Context,
     assetRef: MediaAssetRef.LocalContent,
     purpose: MediaImagePurpose,
+    isVideo: Boolean? = null,
 ): ImageRequest {
     val cacheKey = assetRef.coilCacheKey()
     val isThumbnail =
@@ -233,6 +234,7 @@ private fun localRequest(
                 LocalThumbnailRequest(
                     contentUri = assetRef.contentUri,
                     cacheKey = cacheKey,
+                    isVideo = isVideo,
                 )
             } else {
                 assetRef.contentUri
