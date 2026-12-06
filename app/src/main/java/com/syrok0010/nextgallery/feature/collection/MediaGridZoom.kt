@@ -278,73 +278,80 @@ internal fun rememberMediaGridZoomState(
  * Intercepts two-finger pinch gestures on the grid in [PointerEventPass.Initial] without
  * interfering with single-finger scrolling, taps, or long-press drag selection.
  */
-internal fun Modifier.gridPinchZoom(zoomState: MediaGridZoomState, enabled: Boolean): Modifier =
-    if (!enabled) {
-        this
-    } else {
-        pointerInput(zoomState) {
-            val touchSlopPx = viewConfiguration.touchSlop
-            awaitEachGesture {
-                var pinchStarted = false
-                var firstSpanPx: Float? = null
-                var previousSpanPx: Float? = null
-                try {
-                    while (true) {
-                        val event = awaitPointerEvent(PointerEventPass.Initial)
-                        val pressedCount = event.changes.count { it.pressed }
-                        if (pressedCount == 0) break
+internal fun Modifier.gridPinchZoom(
+    zoomState: MediaGridZoomState,
+    isEnabled: () -> Boolean,
+): Modifier =
+    pointerInput(zoomState) {
+        val touchSlopPx = viewConfiguration.touchSlop
+        awaitEachGesture {
+            var pinchStarted = false
+            var firstSpanPx: Float? = null
+            var previousSpanPx: Float? = null
+            try {
+                while (true) {
+                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                    val pressedCount = event.changes.count { it.pressed }
+                    if (pressedCount == 0) break
 
-                        if (pressedCount >= 2) {
-                            val spanPx = calculatePointerSpanPx(event)
-                            if (spanPx != null) {
-                                val viewportWidthPx = size.width.toFloat().coerceAtLeast(1f)
-                                if (!pinchStarted) {
-                                    val initialSpan = firstSpanPx ?: spanPx.also { firstSpanPx = it }
-                                    val totalDelta = spanPx - initialSpan
-                                    if (abs(totalDelta) >= touchSlopPx) {
-                                        val centroid = event.calculateCentroid(useCurrent = true)
-                                        val focalXPx = if (centroid.isSpecified) centroid.x else null
-                                        val focalYPx = if (centroid.isSpecified) centroid.y else null
-                                        pinchStarted = true
-                                        previousSpanPx = spanPx
-                                        zoomState.onPinchStart(
-                                            focalYPx = focalYPx,
-                                            focalXPx = focalXPx,
-                                        )
-                                        zoomState.onPinchSpanDelta(
-                                            spanDeltaPx = totalDelta.coerceIn(
-                                                -MaxSpanDeltaPerEventPx,
-                                                MaxSpanDeltaPerEventPx,
-                                            ),
-                                            viewportWidthPx = viewportWidthPx,
-                                        )
-                                    }
-                                } else {
-                                    val prev = previousSpanPx ?: spanPx
-                                    val delta = spanPx - prev
-                                    if (abs(delta) > MinSpanJitterPx) {
-                                        previousSpanPx = spanPx
-                                        zoomState.onPinchSpanDelta(
-                                            spanDeltaPx = delta.coerceIn(
-                                                -MaxSpanDeltaPerEventPx,
-                                                MaxSpanDeltaPerEventPx,
-                                            ),
-                                            viewportWidthPx = viewportWidthPx,
-                                        )
-                                    }
-                                }
-                            }
-                            event.changes.forEach { it.consume() }
-                        } else if (pinchStarted) {
-                            // A finger lifted: finish the pinch and snap to the nearest level.
+                    if (!isEnabled()) {
+                        if (pinchStarted) {
                             event.changes.forEach { it.consume() }
                             break
                         }
+                        continue
                     }
-                } finally {
-                    if (pinchStarted) {
-                        zoomState.onPinchEnd()
+
+                    if (pressedCount >= 2) {
+                        val spanPx = calculatePointerSpanPx(event)
+                        if (spanPx != null) {
+                            val viewportWidthPx = size.width.toFloat().coerceAtLeast(1f)
+                            if (!pinchStarted) {
+                                val initialSpan = firstSpanPx ?: spanPx.also { firstSpanPx = it }
+                                val totalDelta = spanPx - initialSpan
+                                if (abs(totalDelta) >= touchSlopPx) {
+                                    val centroid = event.calculateCentroid(useCurrent = true)
+                                    val focalXPx = if (centroid.isSpecified) centroid.x else null
+                                    val focalYPx = if (centroid.isSpecified) centroid.y else null
+                                    pinchStarted = true
+                                    previousSpanPx = spanPx
+                                    zoomState.onPinchStart(
+                                        focalYPx = focalYPx,
+                                        focalXPx = focalXPx,
+                                    )
+                                    zoomState.onPinchSpanDelta(
+                                        spanDeltaPx = totalDelta.coerceIn(
+                                            -MaxSpanDeltaPerEventPx,
+                                            MaxSpanDeltaPerEventPx,
+                                        ),
+                                        viewportWidthPx = viewportWidthPx,
+                                    )
+                                }
+                            } else {
+                                val prev = previousSpanPx ?: spanPx
+                                val delta = spanPx - prev
+                                if (abs(delta) > MinSpanJitterPx) {
+                                    previousSpanPx = spanPx
+                                    zoomState.onPinchSpanDelta(
+                                        spanDeltaPx = delta.coerceIn(
+                                            -MaxSpanDeltaPerEventPx,
+                                            MaxSpanDeltaPerEventPx,
+                                        ),
+                                        viewportWidthPx = viewportWidthPx,
+                                    )
+                                }
+                            }
+                        }
+                        event.changes.forEach { it.consume() }
+                    } else if (pinchStarted) {
+                        // A finger lifted: finish the pinch and snap to the nearest level.
+                        event.changes.forEach { it.consume() }
+                        break
                     }
+                }
+            } finally {
+                if (pinchStarted) {
+                    zoomState.onPinchEnd()
                 }
             }
         }

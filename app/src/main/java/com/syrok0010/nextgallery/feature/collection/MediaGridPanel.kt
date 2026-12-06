@@ -75,31 +75,33 @@ internal fun MediaGridPanel(
                 emptyContent()
             }
         } else {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .gridPinchZoom(
-                        zoomState = zoomState,
-                        enabled = !isDraggingScrollIndicator,
-                    ),
-            ) {
-                MediaGrid(
-                    layout = layout,
-                    gridState = gridState,
-                    registerTimelineTile = registerTimelineTile,
-                    onSelect = { item ->
-                        zoomState.onTileTap(
-                            item = item,
-                            selectionActive = selection?.active == true,
-                            onOpenViewer = onSelect,
-                        )
-                    },
-                    selection = selection,
-                    tileActivity = tileActivity,
-                    zoomLevel = settledLevel,
-                )
+            Box(modifier = Modifier.fillMaxSize()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .gridPinchZoom(
+                            zoomState = zoomState,
+                            isEnabled = { !isDraggingScrollIndicator },
+                        ),
+                ) {
+                    MediaGrid(
+                        layout = layout,
+                        gridState = gridState,
+                        registerTimelineTile = registerTimelineTile,
+                        onSelect = { item ->
+                            zoomState.onTileTap(
+                                item = item,
+                                selectionActive = selection?.active == true,
+                                onOpenViewer = onSelect,
+                            )
+                        },
+                        selection = selection,
+                        tileActivity = tileActivity,
+                        zoomLevel = settledLevel,
+                    )
 
-                MediaGridZoomOverlay(zoomState = zoomState)
+                    MediaGridZoomOverlay(zoomState = zoomState)
+                }
 
                 MediaScrollIndicatorHost(
                     layout = layout,
