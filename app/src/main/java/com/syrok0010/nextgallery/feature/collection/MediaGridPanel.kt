@@ -44,6 +44,13 @@ internal fun MediaGridPanel(
             scrollIndicator.isDragging || revealMediaId != null || zoomState.isGestureActive,
     )
 
+    MediaGridPrefetchEffect(
+        layout = layout,
+        gridState = gridState,
+        zoomLevel = settledLevel,
+        enabled = !scrollIndicator.isDragging && !zoomState.isGestureActive,
+    )
+
     LaunchedEffect(layout) {
         snapshotFlow { layout.visibleSlots()?.let { it to scrollIndicator.isDragging } }
             .collect { visible ->

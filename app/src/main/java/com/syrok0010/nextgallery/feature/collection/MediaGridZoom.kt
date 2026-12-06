@@ -62,7 +62,12 @@ internal enum class MediaGridZoomLevel(
     Days2(columns = 2, grouping = MediaGridGrouping.Days, showBadges = true),
     Days3(columns = 3, grouping = MediaGridGrouping.Days, showBadges = true),
     Days4(columns = 4, grouping = MediaGridGrouping.Days, showBadges = true),
-    Months7(columns = 7, grouping = MediaGridGrouping.Months, showBadges = false),
+    Months7(
+        columns = 7,
+        grouping = MediaGridGrouping.Months,
+        showBadges = false,
+        imagePurpose = MediaImagePurpose.CompactTimelineThumbnail,
+    ),
     Months12(
         columns = 12,
         grouping = MediaGridGrouping.Months,
