@@ -21,6 +21,10 @@ import coil3.request.ImageRequest
 import coil3.request.Options
 import coil3.size.Scale
 import coil3.size.Size
+import com.syrok0010.nextgallery.core.media.MediaAssetRef
+import com.syrok0010.nextgallery.core.media.MediaId
+import com.syrok0010.nextgallery.core.media.MediaItem
+import com.syrok0010.nextgallery.core.session.AccountCredentials
 import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -30,6 +34,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -248,6 +253,89 @@ class LocalThumbnailDiskCacheTest {
             } finally {
                 runCatching { resolver.delete(uri, null, null) }
                 cacheDir.deleteRecursively()
+            }
+        }
+
+    @Test
+    fun prewarmerRunsOnceUntilCompletedAndSkipsSubsequentSessions() =
+        runBlocking {
+            val context = InstrumentationRegistry.getInstrumentation().targetContext
+            val testRoot = File(context.cacheDir, "local-thumb-prewarm-${System.nanoTime()}")
+            val cacheDir = File(testRoot, "cache")
+            val diskCache = LocalThumbnailDiskCache(cacheDir)
+            val memoryCache = MemoryCache.Builder().maxSizeBytes(4 * 1024 * 1024).build()
+            val loader = ImageLoader
+                .Builder(context)
+                .components {
+                    add(LocalMediaRequestInterceptor(memoryCache, diskCache))
+                    add(LocalThumbnailFetcher.Factory(diskCache))
+                }.memoryCache { memoryCache }
+                .build()
+            val requestFactory = MediaImageRequestFactory(
+                context = context,
+                credentials = AccountCredentials("http://127.0.0.1:9", "u", "p", "u"),
+                memoryCache = { loader.memoryCache },
+                thumbnailSizes = LocalThumbnailSizes.Default,
+            )
+            val firstUri = insertTestJpeg(1600, 1200, "prewarm-photo-1.jpg")
+            val secondUri = insertTestJpeg(1600, 1200, "prewarm-photo-2.jpg")
+            try {
+                val firstLocal = MediaAssetRef.LocalContent(
+                    contentUri = firstUri.toString(),
+                    modifiedAtEpochSeconds = 1_700_000_000L,
+                    sizeBytes = 100L,
+                )
+                val secondLocal = MediaAssetRef.LocalContent(
+                    contentUri = secondUri.toString(),
+                    modifiedAtEpochSeconds = 1_700_000_001L,
+                    sizeBytes = 100L,
+                )
+                fun itemFor(id: String, local: MediaAssetRef.LocalContent) =
+                    MediaItem(
+                        mediaId = MediaId(id),
+                        dayId = 1,
+                        displayName = "$id.jpg",
+                        mimeType = "image/jpeg",
+                        width = 1600,
+                        height = 1200,
+                        etag = null,
+                        livePhotoId = null,
+                        auid = null,
+                        buid = null,
+                        sharedBy = null,
+                        takenAtEpochSeconds = 1_700_000_000L,
+                        isVideo = false,
+                        videoDurationSeconds = null,
+                        isFavorite = false,
+                        isHidden = false,
+                        assetRef = local,
+                    )
+                val prewarmer = LocalThumbnailPrewarmer(
+                    diskCache = diskCache,
+                    requestFactory = requestFactory,
+                    imageLoader = loader,
+                )
+                assertFalse(diskCache.isPrewarmCompleted())
+                assertTrue(prewarmer.warm(listOf(itemFor("local:prewarm-1", firstLocal))))
+                assertTrue(diskCache.contains(firstLocal.coilCacheKey()))
+                assertTrue(diskCache.isPrewarmCompleted())
+                assertEquals(0L, memoryCache.size)
+
+                // A fresh prewarmer (simulating next app launch) sees the marker and does no work.
+                val nextLaunchPrewarmer = LocalThumbnailPrewarmer(
+                    diskCache = diskCache,
+                    requestFactory = requestFactory,
+                    imageLoader = loader,
+                )
+                assertTrue(
+                    nextLaunchPrewarmer.warm(listOf(itemFor("local:prewarm-2", secondLocal))),
+                )
+                assertFalse(diskCache.contains(secondLocal.coilCacheKey()))
+            } finally {
+                loader.shutdown()
+                context.contentResolver.delete(firstUri, null, null)
+                context.contentResolver.delete(secondUri, null, null)
+                testRoot.deleteRecursively()
             }
         }
 
