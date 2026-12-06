@@ -1,5 +1,6 @@
 package com.syrok0010.nextgallery.feature.images
 
+import android.content.Context
 import android.graphics.Bitmap
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -42,7 +43,7 @@ class LocalMediaRequestInterceptorTest {
 
     @Test
     fun memoryCacheHitBypassesBlockedPermits() = runBlocking {
-        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val context = ApplicationProvider.getApplicationContext<Context>()
         val permits = LocalMediaRequestInterceptor.PERMITS
         val entered = CountDownLatch(permits)
         val release = CountDownLatch(1)
@@ -111,7 +112,7 @@ class LocalMediaRequestInterceptorTest {
 
     @Test
     fun prefetchRequestsAreCappedToLeaveColdPermitsForVisibleTiles() = runBlocking {
-        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val context = ApplicationProvider.getApplicationContext<Context>()
         val prefetchCap = LocalMediaRequestInterceptor.PREFETCH_PERMITS
         val enteredPrefetch = CountDownLatch(prefetchCap)
         val releasePrefetch = CountDownLatch(1)
@@ -184,7 +185,7 @@ class LocalMediaRequestInterceptorTest {
     }
 
     private fun checkCancellation(blockInDecoder: Boolean) = runBlocking {
-        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val context = ApplicationProvider.getApplicationContext<Context>()
         val permits = LocalMediaRequestInterceptor.PERMITS
         val entered = CountDownLatch(permits)
         val release = CountDownLatch(1)
