@@ -3,6 +3,7 @@ package com.syrok0010.nextgallery.feature.images
 import com.syrok0010.nextgallery.core.network.bestEffort
 import com.syrok0010.nextgallery.core.network.memories.MemoriesApiClient
 import com.syrok0010.nextgallery.core.network.memories.MemoriesPreviewDto
+import com.syrok0010.nextgallery.core.network.memories.MemoriesPreviewSpec
 import com.syrok0010.nextgallery.core.session.AccountCredentials
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -25,21 +26,14 @@ internal class RemoteImageRepository(
         flow {
             if (requestedKeys.isEmpty()) return@flow
 
-            val firstKey = requestedKeys.first()
-            require(
-                requestedKeys.all { it.width == firstKey.width && it.height == firstKey.height },
-            ) {
-                "A thumbnail batch must use one size"
-            }
             val keysByFileId = requestedKeys.distinctBy { it.fileId }.associateBy { it.fileId }
-            val distinctFileIds = keysByFileId.keys.toList()
             val cachedKeys = withContext(Dispatchers.IO) {
                 keysByFileId.values.filter { diskCache.contains(it.coilMemoryCacheKey()) }
             }
             cachedKeys.forEach { emit(it) }
             val cachedFileIds = cachedKeys.mapTo(mutableSetOf()) { it.fileId }
-            val missingFileIds = distinctFileIds.filterNot { it in cachedFileIds }
-            if (missingFileIds.isEmpty()) return@flow
+            val missingKeys = keysByFileId.values.filterNot { it.fileId in cachedFileIds }
+            if (missingKeys.isEmpty()) return@flow
 
             suspend fun store(preview: MemoriesPreviewDto): Boolean {
                 val key = keysByFileId[preview.fileId] ?: return false
@@ -50,19 +44,20 @@ internal class RemoteImageRepository(
 
             val receivedFileIds = mutableSetOf<Long>()
             memories
-                .multipreview(missingFileIds, firstKey.width, firstKey.height)
-                .collect { preview ->
+                .multipreview(
+                    missingKeys.map { MemoriesPreviewSpec(it.fileId, it.width, it.height) },
+                ).collect { preview ->
                     receivedFileIds += preview.fileId
                     val key = keysByFileId[preview.fileId]
                     if (store(preview) && key != null) emit(key)
                 }
             // Multipreview skips files whose preview the server has not generated yet, e.g. just
             // uploaded ones; the single preview request generates it.
-            missingFileIds.filterNot { it in receivedFileIds }.forEach { fileId ->
+            missingKeys.filterNot { it.fileId in receivedFileIds }.forEach { key ->
                 val preview = bestEffort {
-                    memories.preview(fileId, firstKey.width, firstKey.height)
+                    memories.preview(key.fileId, key.width, key.height)
                 }.getOrNull()
-                if (preview != null && store(preview)) emit(keysByFileId.getValue(fileId))
+                if (preview != null && store(preview)) emit(key)
             }
         }
 }

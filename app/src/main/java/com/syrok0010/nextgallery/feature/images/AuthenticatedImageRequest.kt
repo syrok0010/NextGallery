@@ -11,12 +11,14 @@ internal fun authenticatedImageRequest(
     context: Context,
     url: String,
     credentials: AccountCredentials,
+    configure: ImageRequest.Builder.() -> Unit = {},
 ): ImageRequest =
     ImageRequest
         .Builder(
             context,
         ).data(url)
         .httpHeaders(authenticatedNetworkHeaders(credentials))
+        .apply(configure)
         .build()
 
 internal fun authenticatedNetworkHeaders(credentials: AccountCredentials): NetworkHeaders =

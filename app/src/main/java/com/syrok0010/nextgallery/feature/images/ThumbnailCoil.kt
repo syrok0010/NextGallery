@@ -57,7 +57,9 @@ private class ThumbnailFetcher(
                     remoteDiskCache.openSnapshot(key.coilMemoryCacheKey())
                 }
             },
-            ensureAvailable = ensureAvailable,
+            ensureAvailable = { request ->
+                options.diskCachePolicy.writeEnabled && ensureAvailable(request)
+            },
         ) ?: return null
 
         return SourceFetchResult(

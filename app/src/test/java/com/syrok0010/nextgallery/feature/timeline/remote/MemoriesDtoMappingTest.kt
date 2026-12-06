@@ -89,8 +89,12 @@ class MemoriesDtoMappingTest {
         assertEquals(12L, item.videoDurationSeconds)
         assertEquals(MediaAssetRef.MemoriesFile(photoFileId = 43L), item.assetRef)
         assertEquals(
-            "https://cloud.example.com/apps/memories/api/image/preview/43?x=512&y=512&a=1",
+            "https://cloud.example.com/apps/memories/api/image/preview/43?x=256&y=256&a=1",
             imageUrls.thumbnailUrl,
+        )
+        assertEquals(
+            "https://cloud.example.com/apps/memories/api/image/preview/43?x=1024&y=1024&a=1",
+            imageUrls.largeThumbnailUrl,
         )
         assertEquals(
             "https://cloud.example.com/apps/memories/api/image/preview/43?x=1600&y=1600&a=1",

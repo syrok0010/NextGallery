@@ -55,7 +55,7 @@ internal class ThumbnailBatchLoader(
     }
 
     private suspend fun processCommands() {
-        val pending = mutableMapOf<BatchIdentity, PendingBatch>()
+        var pendingBatch: PendingBatch? = null
         val inFlight = mutableMapOf<ThumbnailKey, InFlightRequest>()
         var nextBatchId = 0L
 
@@ -70,13 +70,10 @@ internal class ThumbnailBatchLoader(
                             continue
                         }
 
-                        val identity = BatchIdentity(command.request.key)
-                        val batch = pending.getOrPut(identity) {
-                            PendingBatch(
-                                id = nextBatchId++,
-                                credentials = command.request.credentials,
-                            )
-                        }
+                        val batch = pendingBatch ?: PendingBatch(
+                            id = nextBatchId++,
+                            credentials = command.request.credentials,
+                        ).also { pendingBatch = it }
                         inFlight[command.request.key] = InFlightRequest(
                             batchId = batch.id,
                             waiters = mutableListOf(command.result),
@@ -84,19 +81,21 @@ internal class ThumbnailBatchLoader(
                         batch.keys += command.request.key
 
                         if (batch.keys.size >= batchSize) {
-                            startBatch(identity, batch, pending, inFlight)
+                            pendingBatch = null
+                            startBatch(batch, inFlight)
                         } else if (batch.flushJob == null) {
                             batch.flushJob = scope.launch {
                                 delay(batchWindowMillis.milliseconds)
-                                mailbox.send(Command.Flush(identity, batch.id))
+                                mailbox.send(Command.Flush(batch.id))
                             }
                         }
                     }
 
                     is Command.Flush -> {
-                        val batch = pending[command.identity]
+                        val batch = pendingBatch
                         if (batch?.id == command.batchId) {
-                            startBatch(command.identity, batch, pending, inFlight)
+                            pendingBatch = null
+                            startBatch(batch, inFlight)
                         }
                     }
 
@@ -111,7 +110,7 @@ internal class ThumbnailBatchLoader(
             }
         } finally {
             mailbox.cancel()
-            pending.values.forEach { batch -> batch.flushJob?.cancel() }
+            pendingBatch?.flushJob?.cancel()
             inFlight.values
                 .flatMap(InFlightRequest::waiters)
                 .forEach { result -> result.complete(false) }
@@ -119,14 +118,9 @@ internal class ThumbnailBatchLoader(
     }
 
     private fun startBatch(
-        identity: BatchIdentity,
         batch: PendingBatch,
-        pending: MutableMap<BatchIdentity, PendingBatch>,
         inFlight: MutableMap<ThumbnailKey, InFlightRequest>,
     ) {
-        if (!pending.remove(identity, batch)) {
-            return
-        }
         batch.flushJob?.cancel()
         // Drop abandoned requests before dispatch. Dispatched batches finish even
         // without waiters; keeping their in-flight entries lets new callers join.
@@ -179,18 +173,11 @@ internal class ThumbnailBatchLoader(
             val result: CompletableDeferred<Boolean>,
         ) : Command
 
-        data class Flush(val identity: BatchIdentity, val batchId: Long) : Command
+        data class Flush(val batchId: Long) : Command
 
         data class KeyReady(val batchId: Long, val key: ThumbnailKey) : Command
 
         data class BatchCompleted(val batchId: Long, val keys: List<ThumbnailKey>) : Command
-    }
-
-    private data class BatchIdentity(val width: Int, val height: Int) {
-        constructor(key: ThumbnailKey) : this(
-            width = key.width,
-            height = key.height,
-        )
     }
 
     private class PendingBatch(

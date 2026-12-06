@@ -17,14 +17,18 @@ import coil3.decode.DataSource
 import coil3.fetch.Fetcher
 import coil3.fetch.ImageFetchResult
 import coil3.memory.MemoryCache
+import coil3.request.CachePolicy
 import coil3.request.ImageRequest
 import coil3.request.Options
+import coil3.request.SuccessResult
+import coil3.size.Dimension
 import coil3.size.Scale
 import coil3.size.Size
 import com.syrok0010.nextgallery.core.media.MediaAssetRef
 import com.syrok0010.nextgallery.core.media.MediaId
 import com.syrok0010.nextgallery.core.media.MediaItem
 import com.syrok0010.nextgallery.core.session.AccountCredentials
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -347,15 +351,15 @@ class ThumbnailDiskCacheTest {
         try {
             val oldKey = ThumbnailKey(
                 fileId = 42L,
-                width = DEFAULT_THUMBNAIL_SIZE,
-                height = DEFAULT_THUMBNAIL_SIZE,
+                width = REMOTE_CANONICAL_MIN_SIDE_PX,
+                height = REMOTE_CANONICAL_MIN_SIDE_PX,
                 etag = "etag-42",
                 indexedAtEpochSeconds = 100L,
             )
             val reindexedKey = oldKey.copy(indexedAtEpochSeconds = 200L)
             val cache = ThumbnailDiskCache(
                 directory = cacheDir,
-                canonicalSizePx = DEFAULT_THUMBNAIL_SIZE,
+                canonicalSizePx = REMOTE_CANONICAL_MIN_SIDE_PX,
                 maxSizeBytes = ThumbnailDiskCache.DEFAULT_REMOTE_MAX_SIZE_BYTES,
             )
             assertTrue(cache.putBytes(oldKey.coilMemoryCacheKey(), byteArrayOf(1, 2, 3)))
@@ -364,7 +368,7 @@ class ThumbnailDiskCacheTest {
             // A fresh instance models restoring the persisted LRU cache after app restart.
             val reopened = ThumbnailDiskCache(
                 directory = cacheDir,
-                canonicalSizePx = DEFAULT_THUMBNAIL_SIZE,
+                canonicalSizePx = REMOTE_CANONICAL_MIN_SIDE_PX,
                 maxSizeBytes = ThumbnailDiskCache.DEFAULT_REMOTE_MAX_SIZE_BYTES,
             )
             assertTrue(reopened.contains(oldKey.coilMemoryCacheKey()))
@@ -378,6 +382,159 @@ class ThumbnailDiskCacheTest {
             cacheDir.deleteRecursively()
         }
     }
+
+    @Test
+    fun remoteRequestPlansDecodeToTileSizeAndBypassDiskCacheForLargeTiles() =
+        runBlocking {
+            val context = InstrumentationRegistry.getInstrumentation().targetContext
+            val credentials =
+                AccountCredentials("https://cloud.example.com", "user", "pass", "user")
+            val item = MediaItem(
+                mediaId = MediaId("remote-42"),
+                dayId = 20_000,
+                displayName = "IMG_0042.jpg",
+                mimeType = "image/jpeg",
+                width = 4000,
+                height = 3000,
+                etag = "etag-42",
+                livePhotoId = null,
+                auid = null,
+                buid = null,
+                sharedBy = null,
+                takenAtEpochSeconds = 1_700_000_000L,
+                isVideo = false,
+                videoDurationSeconds = null,
+                isFavorite = false,
+                isHidden = false,
+                assetRef = MediaAssetRef.MemoriesFile(photoFileId = 42L),
+                indexedAtEpochSeconds = 100L,
+            )
+            val fhdSizes = LocalThumbnailSizes.fromPortraitWidth(1080)
+            val hdSizes = LocalThumbnailSizes.fromPortraitWidth(720)
+
+            val days3 = mediaImageRequestPlan(
+                context = context,
+                item = item,
+                credentials = credentials,
+                purpose = MediaImagePurpose.TimelineThumbnail,
+                thumbnailSizes = fhdSizes,
+                memoryCache = null,
+            )
+            val days3Data = days3.primary.data as ThumbnailRequest
+            assertEquals(340, days3Data.key.width)
+            assertEquals(340, days3Data.key.height)
+            assertEquals(Size(Dimension(384), Dimension(384)), days3.primary.sizeResolver.size())
+            assertEquals(null, days3.preview)
+
+            val months7 = mediaImageRequestPlan(
+                context = context,
+                item = item,
+                credentials = credentials,
+                purpose = MediaImagePurpose.CompactTimelineThumbnail,
+                thumbnailSizes = fhdSizes,
+                memoryCache = null,
+            )
+            assertEquals(Size(Dimension(192), Dimension(192)), months7.primary.sizeResolver.size())
+
+            val days2Fhd = mediaImageRequestPlan(
+                context = context,
+                item = item,
+                credentials = credentials,
+                purpose = MediaImagePurpose.LargeTimelineThumbnail,
+                thumbnailSizes = fhdSizes,
+                memoryCache = null,
+            )
+            assertEquals(
+                "https://cloud.example.com/apps/memories/api/image/preview/42?x=1024&y=1024&a=1",
+                days2Fhd.primary.data,
+            )
+            assertEquals(CachePolicy.DISABLED, days2Fhd.primary.diskCachePolicy)
+            assertEquals(Size(Dimension(576), Dimension(576)), days2Fhd.primary.sizeResolver.size())
+            assertEquals(CachePolicy.READ_ONLY, days2Fhd.preview!!.diskCachePolicy)
+            assertEquals(340, (days2Fhd.preview.data as ThumbnailRequest).key.width)
+
+            val days2Hd = mediaImageRequestPlan(
+                context = context,
+                item = item,
+                credentials = credentials,
+                purpose = MediaImagePurpose.LargeTimelineThumbnail,
+                thumbnailSizes = hdSizes,
+                memoryCache = null,
+            )
+            assertEquals(340, (days2Hd.primary.data as ThumbnailRequest).key.width)
+            assertEquals(null, days2Hd.preview)
+        }
+
+    @Test
+    fun remoteReadOnlyPreviewServesDiskHitWithoutNetworkAndSkipsMiss() =
+        runBlocking {
+            val context = InstrumentationRegistry.getInstrumentation().targetContext
+            val testRoot = File(
+                context.cacheDir,
+                "remote-readonly-test-${System.nanoTime()}",
+            ).apply {
+                mkdirs()
+            }
+            val remoteCache = ThumbnailDiskCache(
+                directory = File(testRoot, "remote"),
+                canonicalSizePx = REMOTE_CANONICAL_MIN_SIDE_PX,
+                maxSizeBytes = ThumbnailDiskCache.DEFAULT_REMOTE_MAX_SIZE_BYTES,
+            )
+            val localCache = ThumbnailDiskCache(
+                directory = File(testRoot, "local"),
+                canonicalSizePx = LocalThumbnailSizes.Default.canonicalPx,
+                maxSizeBytes = ThumbnailDiskCache.DEFAULT_LOCAL_MAX_SIZE_BYTES,
+            )
+            var ensureCalls = 0
+            val loader = createNextGalleryImageLoader(
+                context = context,
+                ensureAvailable = {
+                    ensureCalls++
+                    false
+                },
+                remoteDiskCache = remoteCache,
+                localDiskCache = localCache,
+            )
+            try {
+                val credentials =
+                    AccountCredentials("https://cloud.example.com", "user", "pass", "user")
+                val request = canonicalRemoteThumbnailRequest(
+                    credentials = credentials,
+                    fileId = 77L,
+                    etag = "etag-77",
+                    sourceWidth = 4000,
+                    sourceHeight = 3000,
+                )
+                val readOnlyRequest = ImageRequest
+                    .Builder(context)
+                    .data(request)
+                    .diskCachePolicy(CachePolicy.READ_ONLY)
+                    .memoryCachePolicy(CachePolicy.DISABLED)
+                    .size(384, 384)
+                    .build()
+
+                // Cache miss under READ_ONLY must not trigger a network batch.
+                val missResult = loader.execute(readOnlyRequest)
+                assertFalse(missResult is SuccessResult)
+                assertEquals(0, ensureCalls)
+
+                // Once cached on disk, READ_ONLY serves it without hitting the network.
+                val jpegBytes = ByteArrayOutputStream().use { out ->
+                    Bitmap
+                        .createBitmap(341, 256, Bitmap.Config.ARGB_8888)
+                        .compress(Bitmap.CompressFormat.JPEG, 85, out)
+                    out.toByteArray()
+                }
+                assertTrue(remoteCache.putBytes(request.key.coilMemoryCacheKey(), jpegBytes))
+
+                val hitResult = loader.execute(readOnlyRequest)
+                assertTrue(hitResult is SuccessResult)
+                assertEquals(0, ensureCalls)
+            } finally {
+                loader.shutdown()
+                testRoot.deleteRecursively()
+            }
+        }
 
     private fun insertTestJpeg(width: Int, height: Int, name: String): Uri {
         val context = InstrumentationRegistry.getInstrumentation().targetContext

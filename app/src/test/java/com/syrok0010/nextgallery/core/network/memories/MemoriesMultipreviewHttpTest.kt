@@ -13,6 +13,7 @@ import kotlinx.serialization.json.Json
 import mockwebserver3.MockResponse
 import mockwebserver3.MockResponseBody
 import mockwebserver3.MockWebServer
+import okio.Buffer
 import okio.BufferedSink
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -46,8 +47,12 @@ class MemoriesMultipreviewHttpTest {
                 val received = mutableListOf<Long>()
                 try {
                     client(server, Json { ignoreUnknownKeys = true })
-                        .multipreview(listOf(11L, 22L), 256, 256)
-                        .collect { preview ->
+                        .multipreview(
+                            listOf(
+                                MemoriesPreviewSpec(11L, 340, 340),
+                                MemoriesPreviewSpec(22L, 454, 454),
+                            ),
+                        ).collect { preview ->
                             received += preview.fileId
                             firstReceived.countDown()
                         }
@@ -64,9 +69,40 @@ class MemoriesMultipreviewHttpTest {
         runBlocking {
             loopbackServer { MockResponse.Builder().code(503).build() }.use { server ->
                 val error = runCatching {
-                    client(server, Json).multipreview(listOf(1L), 256, 256).toList()
+                    client(
+                        server,
+                        Json,
+                    ).multipreview(listOf(MemoriesPreviewSpec(1L, 256, 256))).toList()
                 }.exceptionOrNull()
                 assertTrue(error is IllegalStateException && "503" in error.message.orEmpty())
+            }
+        }
+
+    @Test fun `multipreview sends per-file dimensions in a single request`() =
+        runBlocking {
+            val capturedBodies = mutableListOf<String>()
+            val first = block(reqid = 1, image = byteArrayOf(1))
+            val second = block(reqid = 2, image = byteArrayOf(2))
+            loopbackServer { request ->
+                capturedBodies += request.body?.utf8().orEmpty()
+                MockResponse
+                    .Builder()
+                    .addHeader("Content-Type", "application/octet-stream")
+                    .body(Buffer().write(first).write(second))
+                    .build()
+            }.use { server ->
+                val previews = client(server, Json { ignoreUnknownKeys = true })
+                    .multipreview(
+                        listOf(
+                            MemoriesPreviewSpec(11L, 340, 340),
+                            MemoriesPreviewSpec(22L, 454, 454),
+                        ),
+                    ).toList()
+
+                assertEquals(listOf(11L, 22L), previews.map { it.fileId })
+                assertEquals(1, capturedBodies.size)
+                assertTrue("\"fileid\":11,\"x\":340,\"y\":340" in capturedBodies.single())
+                assertTrue("\"fileid\":22,\"x\":454,\"y\":454" in capturedBodies.single())
             }
         }
 
