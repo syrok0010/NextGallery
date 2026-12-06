@@ -16,6 +16,7 @@ import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -47,6 +48,88 @@ private val TimelineScrollHandleWidth = 32.dp
 private val TimelineScrollThumbEndPadding = 8.dp
 private val TimelineScrollTooltipEndPadding = 24.dp
 
+@Stable
+internal class MediaScrollIndicatorState(
+    scope: CoroutineScope,
+    private val gridState: LazyGridState,
+    private val layoutProvider: () -> MediaGridLayout,
+) {
+    private val scrollDispatcher = TimelineHandleScrollDispatcher(
+        scope = scope,
+        gridState = gridState,
+        layoutProvider = layoutProvider,
+    )
+
+    var isDragging by mutableStateOf(false)
+        private set
+
+    private var dragFraction by mutableStateOf<Float?>(null)
+    private val scrollInfo by derivedStateOf { layoutProvider().scrollPosition() }
+
+    val fraction: Float
+        get() = dragFraction ?: scrollInfo.fraction
+
+    val dayId: Int? by derivedStateOf {
+        dragFraction
+            ?.let { layoutProvider().dayAt(it) }
+            ?: scrollInfo.dayId
+    }
+
+    val isTooltipVisible: Boolean by derivedStateOf {
+        isDragging || gridState.isScrollInProgress
+    }
+
+    val isVisible: Boolean by derivedStateOf {
+        isDragging || gridState.canScrollForward || gridState.canScrollBackward
+    }
+
+    fun onDragStateChange(dragging: Boolean) {
+        isDragging = dragging
+        if (!dragging) {
+            dragFraction = null
+        }
+    }
+
+    fun onFractionChange(fraction: Float) {
+        dragFraction = fraction
+        scrollDispatcher.scrollToFraction(fraction)
+    }
+}
+
+@Composable
+internal fun rememberMediaScrollIndicatorState(
+    layout: MediaGridLayout,
+    gridState: LazyGridState,
+): MediaScrollIndicatorState {
+    val scope = rememberCoroutineScope()
+    val currentLayout = rememberUpdatedState(layout)
+    return remember(scope, gridState) {
+        MediaScrollIndicatorState(
+            scope = scope,
+            gridState = gridState,
+            layoutProvider = { currentLayout.value },
+        )
+    }
+}
+
+@Composable
+internal fun MediaScrollIndicator(
+    state: MediaScrollIndicatorState,
+    modifier: Modifier = Modifier,
+) {
+    if (!state.isVisible) {
+        return
+    }
+    MediaScrollIndicator(
+        dayId = { state.dayId },
+        fraction = { state.fraction },
+        isTooltipVisible = { state.isTooltipVisible },
+        onDragStateChange = state::onDragStateChange,
+        onFractionChange = state::onFractionChange,
+        modifier = modifier,
+    )
+}
+
 @Composable
 internal fun MediaScrollIndicator(
     dayId: () -> Int?,
@@ -61,14 +144,13 @@ internal fun MediaScrollIndicator(
     }
     val currentOnDragStateChange = rememberUpdatedState(onDragStateChange)
     val currentOnFractionChange = rememberUpdatedState(onFractionChange)
-    var trackCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
-    var handleCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    val coordinates = remember { ScrollHandleCoordinates() }
 
     BoxWithConstraints(
         modifier = modifier
             .fillMaxHeight()
             .widthIn(min = 158.dp)
-            .onGloballyPositioned { trackCoords = it },
+            .onGloballyPositioned { coordinates.track = it },
     ) {
         val handleOffset = Modifier.offset {
             val availableHeightPx = (maxHeight - TimelineScrollHandleHeight)
@@ -96,7 +178,7 @@ internal fun MediaScrollIndicator(
                 .height(TimelineScrollHandleHeight)
                 .systemGestureExclusion()
                 .testTag("media_scroll_thumb")
-                .onGloballyPositioned { handleCoords = it }
+                .onGloballyPositioned { coordinates.handle = it }
                 .pointerInput(handleHeightPx) {
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
@@ -111,8 +193,8 @@ internal fun MediaScrollIndicator(
                                     change.consume()
                                     break
                                 }
-                                val track = trackCoords
-                                val handle = handleCoords
+                                val track = coordinates.track
+                                val handle = coordinates.handle
                                 if (track != null &&
                                     handle != null &&
                                     track.isAttached &&
@@ -148,6 +230,11 @@ internal fun MediaScrollIndicator(
             )
         }
     }
+}
+
+private class ScrollHandleCoordinates {
+    var track: LayoutCoordinates? = null
+    var handle: LayoutCoordinates? = null
 }
 
 @Composable
@@ -189,78 +276,6 @@ private fun TimelineScrollTooltip(
     )
 }
 
-@Composable
-internal fun MediaScrollIndicatorHost(
-    layout: MediaGridLayout,
-    gridState: LazyGridState,
-    isDragging: Boolean,
-    onDragStateChange: (Boolean) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val coroutineScope = rememberCoroutineScope()
-    val scrollDispatcher = remember(coroutineScope, gridState) {
-        TimelineHandleScrollDispatcher(scope = coroutineScope, gridState = gridState)
-    }
-    scrollDispatcher.layout = layout
-    var dragFraction by remember { mutableStateOf<Float?>(null) }
-    val scrollInfo = remember(layout) { derivedStateOf { layout.scrollPosition() } }
-    val displayFraction = remember(scrollInfo) {
-        {
-            dragFraction ?: scrollInfo.value.fraction
-        }
-    }
-    val displayDayIdState = remember(layout, scrollInfo) {
-        derivedStateOf {
-            dragFraction
-                ?.let(layout::dayAt)
-                ?: scrollInfo.value.dayId
-        }
-    }
-    val displayDayId = remember(displayDayIdState) {
-        { displayDayIdState.value }
-    }
-    val currentIsDragging = rememberUpdatedState(isDragging)
-    val tooltipVisibleState = remember(gridState) {
-        derivedStateOf {
-            currentIsDragging.value || gridState.isScrollInProgress
-        }
-    }
-    val isTooltipVisible = remember(tooltipVisibleState) {
-        { tooltipVisibleState.value }
-    }
-    val currentOnDragStateChange = rememberUpdatedState(onDragStateChange)
-    val handleDragStateChange: (Boolean) -> Unit = remember {
-        { dragging ->
-            if (!dragging) {
-                dragFraction = null
-            }
-            currentOnDragStateChange.value(dragging)
-        }
-    }
-    val handleFractionChange: (Float) -> Unit = remember(scrollDispatcher) {
-        { fraction ->
-            dragFraction = fraction
-            scrollDispatcher.scrollToFraction(fraction)
-        }
-    }
-
-    val isScrollable by remember(gridState) {
-        derivedStateOf { gridState.canScrollForward || gridState.canScrollBackward }
-    }
-    if (!isScrollable && !isDragging) {
-        return
-    }
-
-    MediaScrollIndicator(
-        dayId = displayDayId,
-        fraction = displayFraction,
-        isTooltipVisible = isTooltipVisible,
-        onDragStateChange = handleDragStateChange,
-        onFractionChange = handleFractionChange,
-        modifier = modifier,
-    )
-}
-
 /**
  * Scrolls after the handle, one jump at a time. One dispatcher lives as long as the grid: a jump
  * still pending when the list changes lands by the list it scrolls in, not the one it was asked in.
@@ -268,8 +283,8 @@ internal fun MediaScrollIndicatorHost(
 private class TimelineHandleScrollDispatcher(
     private val scope: CoroutineScope,
     private val gridState: LazyGridState,
+    private val layoutProvider: () -> MediaGridLayout,
 ) {
-    var layout = MediaGridLayout(emptyList()) { emptyList() }
     private var activeJob: Job? = null
     private var pendingFraction: Float? = null
 
@@ -282,7 +297,7 @@ private class TimelineHandleScrollDispatcher(
             while (true) {
                 val next = pendingFraction ?: break
                 pendingFraction = null
-                val gridIndex = layout.gridIndexAt(next) ?: break
+                val gridIndex = layoutProvider().gridIndexAt(next) ?: break
                 if (gridIndex == lastGridIndex) continue
                 lastGridIndex = gridIndex
                 gridState.scrollToItem(gridIndex)

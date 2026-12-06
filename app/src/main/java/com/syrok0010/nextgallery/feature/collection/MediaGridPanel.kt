@@ -7,10 +7,8 @@ import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -34,17 +32,20 @@ internal fun MediaGridPanel(
     val zoomState = rememberMediaGridZoomState(slots = slots, gridState = gridState)
     val layout = zoomState.layout
     val settledLevel = zoomState.settledLevel
-    var isDraggingScrollIndicator by remember { mutableStateOf(false) }
+    val scrollIndicator = rememberMediaScrollIndicatorState(layout = layout, gridState = gridState)
+    val pinchZoomEnabled = remember(scrollIndicator) {
+        derivedStateOf { !scrollIndicator.isDragging }
+    }
 
     PreserveMediaScrollAnchor(
         layout = layout,
         gridState = gridState,
         isScrollNavigationActive =
-            isDraggingScrollIndicator || revealMediaId != null || zoomState.isGestureActive,
+            scrollIndicator.isDragging || revealMediaId != null || zoomState.isGestureActive,
     )
 
     LaunchedEffect(layout) {
-        snapshotFlow { layout.visibleSlots()?.let { it to isDraggingScrollIndicator } }
+        snapshotFlow { layout.visibleSlots()?.let { it to scrollIndicator.isDragging } }
             .collect { visible ->
                 val (slotRange, dragging) = visible ?: return@collect
                 onViewportObservation(
@@ -81,7 +82,7 @@ internal fun MediaGridPanel(
                         .fillMaxSize()
                         .gridPinchZoom(
                             zoomState = zoomState,
-                            isEnabled = { !isDraggingScrollIndicator },
+                            enabled = pinchZoomEnabled,
                         ),
                 ) {
                     MediaGrid(
@@ -103,11 +104,8 @@ internal fun MediaGridPanel(
                     MediaGridZoomOverlay(zoomState = zoomState)
                 }
 
-                MediaScrollIndicatorHost(
-                    layout = layout,
-                    gridState = gridState,
-                    isDragging = isDraggingScrollIndicator,
-                    onDragStateChange = { isDraggingScrollIndicator = it },
+                MediaScrollIndicator(
+                    state = scrollIndicator,
                     modifier = Modifier.align(Alignment.CenterEnd),
                 )
             }

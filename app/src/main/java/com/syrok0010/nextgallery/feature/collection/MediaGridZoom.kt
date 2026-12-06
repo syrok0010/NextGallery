@@ -9,6 +9,7 @@ import androidx.compose.foundation.gestures.calculateCentroid
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -280,9 +281,9 @@ internal fun rememberMediaGridZoomState(
  */
 internal fun Modifier.gridPinchZoom(
     zoomState: MediaGridZoomState,
-    isEnabled: () -> Boolean,
+    enabled: State<Boolean>,
 ): Modifier =
-    pointerInput(zoomState) {
+    pointerInput(zoomState, enabled) {
         val touchSlopPx = viewConfiguration.touchSlop
         awaitEachGesture {
             var pinchStarted = false
@@ -294,7 +295,7 @@ internal fun Modifier.gridPinchZoom(
                     val pressedCount = event.changes.count { it.pressed }
                     if (pressedCount == 0) break
 
-                    if (!isEnabled()) {
+                    if (!enabled.value) {
                         if (pinchStarted) {
                             event.changes.forEach { it.consume() }
                             break
