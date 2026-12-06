@@ -25,7 +25,7 @@ class ThumbnailKeyTest {
         )
         assertNotEquals(
             original.coilMemoryCacheKey(),
-            thumbnailKey(width = 256, height = 256).coilMemoryCacheKey(),
+            thumbnailKey(width = 340, height = 340).coilMemoryCacheKey(),
         )
     }
 
@@ -70,9 +70,37 @@ class ThumbnailKeyTest {
         )
     }
 
+    @Test
+    fun `msize preview box targets short side 256 across aspect ratios and clamps panoramas`() {
+        assertEquals(340, memoriesMsizePreviewBox(256, sourceWidth = 4000, sourceHeight = 3000))
+        assertEquals(340, memoriesMsizePreviewBox(256, sourceWidth = 3000, sourceHeight = 4000))
+        assertEquals(454, memoriesMsizePreviewBox(256, sourceWidth = 3840, sourceHeight = 2160))
+        assertEquals(255, memoriesMsizePreviewBox(256, sourceWidth = 1000, sourceHeight = 1000))
+        assertEquals(
+            REMOTE_LARGE_PREVIEW_SIZE_PX,
+            memoriesMsizePreviewBox(256, sourceWidth = 10_000, sourceHeight = 1000),
+        )
+        assertEquals(256, memoriesMsizePreviewBox(256, sourceWidth = null, sourceHeight = null))
+        assertEquals(256, memoriesMsizePreviewBox(256, sourceWidth = 0, sourceHeight = 3000))
+    }
+
+    @Test
+    fun `canonical remote request carries aspect-derived msize box`() {
+        val req = canonicalRemoteThumbnailRequest(
+            credentials = AccountCredentials("https://cloud.example.com", "user", "secret", "user"),
+            fileId = 42,
+            etag = "etag",
+            sourceWidth = 4000,
+            sourceHeight = 3000,
+            indexedAtEpochSeconds = 123L,
+        )
+        assertEquals(340, req.key.width)
+        assertEquals(340, req.key.height)
+    }
+
     private fun thumbnailKey(
-        width: Int = 512,
-        height: Int = 512,
+        width: Int = REMOTE_CANONICAL_MIN_SIDE_PX,
+        height: Int = REMOTE_CANONICAL_MIN_SIDE_PX,
         etag: String? = "etag",
     ): ThumbnailKey =
         ThumbnailKey(

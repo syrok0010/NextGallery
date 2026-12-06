@@ -32,8 +32,8 @@ fun thumbnailRequest(
     credentials: AccountCredentials,
     fileId: Long,
     etag: String?,
-    width: Int = DEFAULT_THUMBNAIL_SIZE,
-    height: Int = DEFAULT_THUMBNAIL_SIZE,
+    width: Int = REMOTE_CANONICAL_MIN_SIDE_PX,
+    height: Int = REMOTE_CANONICAL_MIN_SIDE_PX,
     indexedAtEpochSeconds: Long? = null,
 ): ThumbnailRequest =
     ThumbnailRequest(
@@ -47,7 +47,63 @@ fun thumbnailRequest(
         credentials = credentials,
     )
 
-const val DEFAULT_THUMBNAIL_SIZE = 512
+/**
+ * Request for the disk-cached remote thumbnail (`msize=256`): asks Nextcloud for the square box
+ * that snaps the photo's short side to [REMOTE_CANONICAL_MIN_SIDE_PX].
+ */
+fun canonicalRemoteThumbnailRequest(
+    credentials: AccountCredentials,
+    fileId: Long,
+    etag: String?,
+    sourceWidth: Int?,
+    sourceHeight: Int?,
+    indexedAtEpochSeconds: Long? = null,
+): ThumbnailRequest {
+    val boxPx = memoriesMsizePreviewBox(
+        minSidePx = REMOTE_CANONICAL_MIN_SIDE_PX,
+        sourceWidth = sourceWidth,
+        sourceHeight = sourceHeight,
+    )
+    return thumbnailRequest(
+        credentials = credentials,
+        fileId = fileId,
+        etag = etag,
+        width = boxPx,
+        height = boxPx,
+        indexedAtEpochSeconds = indexedAtEpochSeconds,
+    )
+}
+
+/**
+ * Computes the `(x, y)` request box that makes Nextcloud's `4^n` preview generator snap the short
+ * side of a photo to [minSidePx] (matching Memories' `msize` formula). Extreme aspect ratios are
+ * capped at [maxBoxPx] so panoramas never pull multi-thousand-pixel strips into the grid cache.
+ */
+internal fun memoriesMsizePreviewBox(
+    minSidePx: Int,
+    sourceWidth: Int?,
+    sourceHeight: Int?,
+    maxBoxPx: Int = REMOTE_LARGE_PREVIEW_SIZE_PX,
+): Int {
+    if (sourceWidth == null || sourceHeight == null || sourceWidth <= 0 || sourceHeight <= 0) {
+        return minSidePx
+    }
+    val longSide = maxOf(sourceWidth, sourceHeight).toLong()
+    val shortSide = minOf(sourceWidth, sourceHeight).toLong()
+    val scaled = (minSidePx.toLong() * longSide) / shortSide - 1L
+    return scaled
+        .coerceIn((minSidePx - 1).toLong().coerceAtLeast(1L), maxBoxPx.toLong())
+        .toInt()
+}
+
+/** Short-side target (Nextcloud `4^4` bucket) stored in the remote thumbnail disk cache. */
+const val REMOTE_CANONICAL_MIN_SIDE_PX = 256
+
+/** Nextcloud `4^5` bucket fetched on demand into RAM for large tiles (`Days2`) without disk caching. */
+const val REMOTE_LARGE_PREVIEW_SIZE_PX = 1024
+
+/** Maximum tile dimension (px) served from the disk-cached [REMOTE_CANONICAL_MIN_SIDE_PX] preview. */
+internal const val REMOTE_DISK_CACHE_MAX_TILE_PX = 384
 
 internal fun MediaAssetRef.LocalContent.coilCacheKey(): String =
     buildString {

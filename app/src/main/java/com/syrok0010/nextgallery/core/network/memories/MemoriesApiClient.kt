@@ -17,6 +17,9 @@ import retrofit2.http.Headers
 import retrofit2.http.Path
 import retrofit2.http.Query
 
+/** One file entry for `POST /apps/memories/api/image/multipreview`, carrying its own `(x, y)` box. */
+data class MemoriesPreviewSpec(val fileId: Long, val width: Int, val height: Int)
+
 /**
  * Endpoint-level access to the authenticated Memories JSON and binary APIs. Each request reads
  * [credentials] once, so its URL and Authorization header belong to the same session.
@@ -54,12 +57,18 @@ class MemoriesApiClient(
      * they arrive. Files without a preview are absent, not errors. A block read blocks the IO
      * thread, so cancellation takes effect between blocks.
      */
-    fun multipreview(fileIds: List<Long>, width: Int, height: Int): Flow<MemoriesPreviewDto> {
-        val files = fileIds.distinct()
+    fun multipreview(specs: List<MemoriesPreviewSpec>): Flow<MemoriesPreviewDto> {
+        val files = specs.distinctBy { it.fileId }
         if (files.isEmpty()) return emptyFlow()
         val request = MultipreviewRequest(
-            files.mapIndexed { index, fileId ->
-                MultipreviewFileRequest(fileId, width, height, a = "1", reqid = index + 1)
+            files.mapIndexed { index, spec ->
+                MultipreviewFileRequest(
+                    spec.fileId,
+                    spec.width,
+                    spec.height,
+                    a = "1",
+                    reqid = index + 1,
+                )
             },
         )
         return flow {
@@ -83,8 +92,8 @@ class MemoriesApiClient(
                 val source = checkNotNull(response.body).source()
                 while (true) {
                     val block = readMultipreviewBlock(source, transport.json) ?: break
-                    val fileId = files.getOrNull(block.reqid - 1) ?: continue
-                    emit(MemoriesPreviewDto(fileId, block.type, block.bytes))
+                    val spec = files.getOrNull(block.reqid - 1) ?: continue
+                    emit(MemoriesPreviewDto(spec.fileId, block.type, block.bytes))
                 }
             }
         }.flowOn(Dispatchers.IO)

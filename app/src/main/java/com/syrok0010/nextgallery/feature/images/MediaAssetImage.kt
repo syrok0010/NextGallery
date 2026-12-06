@@ -192,7 +192,7 @@ internal fun rememberFallbackImageRequest(
     }
 }
 
-private fun mediaImageRequestPlan(
+internal fun mediaImageRequestPlan(
     context: Context,
     item: MediaItem,
     credentials: AccountCredentials?,
@@ -256,62 +256,89 @@ private fun remoteRequestPlan(
     memoryCache: MemoryCache?,
 ): MediaImageRequestPlan {
     val urls = MemoriesAssetUrlFactory.urlsFor(assetRef, credentials.serverUrl)
+    val canonicalReq = canonicalRemoteThumbnailRequest(
+        credentials = credentials,
+        fileId = assetRef.photoFileId,
+        etag = item.etag,
+        sourceWidth = item.width,
+        sourceHeight = item.height,
+        indexedAtEpochSeconds = item.indexedAtEpochSeconds,
+    )
+    val canonicalKey = canonicalReq.key.coilMemoryCacheKey()
     return when (purpose) {
         MediaImagePurpose.LargeTimelineThumbnail,
         MediaImagePurpose.TimelineThumbnail,
         MediaImagePurpose.CompactTimelineThumbnail,
         MediaImagePurpose.DenseTimelineThumbnail,
         -> {
-            val req = thumbnailRequest(
-                credentials,
-                assetRef.photoFileId,
-                item.etag,
-                indexedAtEpochSeconds = item.indexedAtEpochSeconds,
-            )
-            val fullKey = req.key.coilMemoryCacheKey()
-            val memoryKey = remoteMemoryKey(fullKey, purpose)
-            val sizePx = when (purpose) {
-                MediaImagePurpose.LargeTimelineThumbnail,
-                MediaImagePurpose.TimelineThumbnail,
-                -> DEFAULT_THUMBNAIL_SIZE
-
-                MediaImagePurpose.CompactTimelineThumbnail -> thumbnailSizes.compactPx
-
-                MediaImagePurpose.DenseTimelineThumbnail -> thumbnailSizes.densePx
-            }
+            val memoryKey = remoteMemoryKey(canonicalKey, purpose)
+            val sizePx = requireNotNull(thumbnailSizes.sizeFor(purpose))
             val placeholderCandidates = purpose
                 .placeholderFallbacks()
-                .map { remoteMemoryKey(fullKey, it) }
+                .map { remoteMemoryKey(canonicalKey, it) }
                 .distinct()
                 .filter { it != memoryKey }
-            MediaImageRequestPlan(
-                primary = ImageRequest
-                    .Builder(context)
-                    .data(req)
-                    .memoryCacheKey(memoryKey)
-                    .placeholderMemoryCacheKey(firstCachedKey(memoryCache, placeholderCandidates))
-                    .size(sizePx, sizePx)
-                    .scale(Scale.FILL)
-                    .build(),
-            )
+            val placeholderKey = firstCachedKey(memoryCache, placeholderCandidates)
+            val useLargePreview =
+                purpose == MediaImagePurpose.LargeTimelineThumbnail &&
+                    sizePx > REMOTE_DISK_CACHE_MAX_TILE_PX
+            if (useLargePreview) {
+                MediaImageRequestPlan(
+                    primary = authenticatedImageRequest(
+                        context,
+                        urls.largeThumbnailUrl,
+                        credentials,
+                    ) {
+                        memoryCacheKey(memoryKey)
+                        placeholderMemoryCacheKey(placeholderKey)
+                        diskCachePolicy(CachePolicy.DISABLED)
+                        size(sizePx, sizePx)
+                        scale(Scale.FILL)
+                    },
+                    preview = ImageRequest
+                        .Builder(context)
+                        .data(canonicalReq)
+                        .memoryCacheKey(
+                            remoteMemoryKey(canonicalKey, MediaImagePurpose.TimelineThumbnail),
+                        ).diskCachePolicy(CachePolicy.READ_ONLY)
+                        .size(thumbnailSizes.canonicalPx, thumbnailSizes.canonicalPx)
+                        .scale(Scale.FILL)
+                        .build(),
+                )
+            } else {
+                MediaImageRequestPlan(
+                    primary = ImageRequest
+                        .Builder(context)
+                        .data(canonicalReq)
+                        .memoryCacheKey(memoryKey)
+                        .placeholderMemoryCacheKey(placeholderKey)
+                        .size(sizePx, sizePx)
+                        .scale(Scale.FILL)
+                        .build(),
+                )
+            }
         }
 
         MediaImagePurpose.DetailPreview -> MediaImageRequestPlan(
             primary = authenticatedImageRequest(context, urls.detailPreviewUrl, credentials),
             preview = ImageRequest
                 .Builder(context)
-                .data(
-                    thumbnailRequest(
-                        credentials,
-                        assetRef.photoFileId,
-                        item.etag,
-                        indexedAtEpochSeconds = item.indexedAtEpochSeconds,
-                    ),
-                ).build(),
+                .data(canonicalReq)
+                .memoryCacheKey(remoteMemoryKey(canonicalKey, MediaImagePurpose.TimelineThumbnail))
+                .size(thumbnailSizes.canonicalPx, thumbnailSizes.canonicalPx)
+                .scale(Scale.FILL)
+                .build(),
         )
 
         MediaImagePurpose.Original -> MediaImageRequestPlan(
-            primary = authenticatedImageRequest(context, urls.originalUrl, credentials),
+            primary = authenticatedImageRequest(context, urls.originalUrl, credentials) {
+                placeholderMemoryCacheKey(
+                    firstCachedKey(
+                        memoryCache,
+                        purpose.placeholderFallbacks().map { remoteMemoryKey(canonicalKey, it) },
+                    ),
+                )
+            },
         )
     }
 }
@@ -418,18 +445,8 @@ private fun MediaImagePurpose.placeholderFallbacks(): List<MediaImagePurpose> =
         )
     }
 
-private fun remoteMemoryKey(fullKey: String, purpose: MediaImagePurpose): String =
-    when (purpose) {
-        MediaImagePurpose.CompactTimelineThumbnail -> "$fullKey:compact"
-
-        MediaImagePurpose.DenseTimelineThumbnail -> "$fullKey:dense"
-
-        MediaImagePurpose.LargeTimelineThumbnail,
-        MediaImagePurpose.TimelineThumbnail,
-        MediaImagePurpose.DetailPreview,
-        MediaImagePurpose.Original,
-        -> fullKey
-    }
+private fun remoteMemoryKey(baseKey: String, purpose: MediaImagePurpose): String =
+    "$baseKey:$purpose"
 
 private fun firstCachedKey(memoryCache: MemoryCache?, candidates: List<String>): String {
     if (memoryCache != null) {

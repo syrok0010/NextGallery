@@ -29,11 +29,11 @@ import com.syrok0010.nextgallery.feature.deletion.CloudTrash
 import com.syrok0010.nextgallery.feature.deletion.MediaDeletionRepository
 import com.syrok0010.nextgallery.feature.deletion.MemoriesCloudTrash
 import com.syrok0010.nextgallery.feature.deletion.NextcloudTrashBin
-import com.syrok0010.nextgallery.feature.images.DEFAULT_THUMBNAIL_SIZE
 import com.syrok0010.nextgallery.feature.images.LocalThumbnailPrewarmer
 import com.syrok0010.nextgallery.feature.images.LocalThumbnailRequest
 import com.syrok0010.nextgallery.feature.images.LocalThumbnailSizes
 import com.syrok0010.nextgallery.feature.images.MediaImageRequestFactory
+import com.syrok0010.nextgallery.feature.images.REMOTE_CANONICAL_MIN_SIDE_PX
 import com.syrok0010.nextgallery.feature.images.RemoteImageRepository
 import com.syrok0010.nextgallery.feature.images.ThumbnailBatchLoader
 import com.syrok0010.nextgallery.feature.images.ThumbnailDiskCache
@@ -179,7 +179,7 @@ internal fun authenticatedModule() =
                         get<Context>().cacheDir,
                         ThumbnailDiskCache.REMOTE_DIRECTORY_NAME,
                     ),
-                    canonicalSizePx = DEFAULT_THUMBNAIL_SIZE,
+                    canonicalSizePx = REMOTE_CANONICAL_MIN_SIDE_PX,
                     maxSizeBytes = ThumbnailDiskCache.DEFAULT_REMOTE_MAX_SIZE_BYTES,
                 )
             }

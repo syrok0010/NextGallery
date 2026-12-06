@@ -64,6 +64,29 @@ class ThumbnailBatchLoaderTest {
     }
 
     @Test
+    fun `concurrent requests with different aspect boxes share one batch`() = runTest {
+        val credentials = credentials()
+        val requests = listOf(
+            thumbnailRequest(credentials, fileId = 1, etag = "etag-1", width = 340, height = 340),
+            thumbnailRequest(credentials, fileId = 2, etag = "etag-2", width = 454, height = 454),
+            thumbnailRequest(credentials, fileId = 3, etag = "etag-3", width = 255, height = 255),
+        )
+        val loadedBatches = mutableListOf<List<ThumbnailKey>>()
+        val loader = loader { _, keys ->
+            loadedBatches += keys
+            keys.toSet()
+        }
+
+        val results = requests.map { request ->
+            async { loader.ensureAvailable(request) }
+        }.awaitAll()
+
+        assertEquals(1, loadedBatches.size)
+        assertEquals(listOf(340, 454, 255), loadedBatches.single().map(ThumbnailKey::width))
+        assertTrue(results.all { it })
+    }
+
+    @Test
     fun `ready key completes before the rest of its batch`() = runTest {
         val credentials = credentials()
         val first = thumbnailRequest(credentials, fileId = 1, etag = "etag-1")
