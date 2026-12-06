@@ -13,7 +13,6 @@ import com.syrok0010.nextgallery.core.media.MediaItem
 import com.syrok0010.nextgallery.core.media.MediaSourceIdentity
 import com.syrok0010.nextgallery.core.media.MediaSourceKind
 import com.syrok0010.nextgallery.core.session.AccountCredentials
-import com.syrok0010.nextgallery.feature.images.ThumbnailFileStore
 import com.syrok0010.nextgallery.feature.timeline.MemoriesConfig
 import com.syrok0010.nextgallery.feature.timeline.TimelineDay
 import com.syrok0010.nextgallery.feature.timeline.TimelineSnapshotAssembler
@@ -396,7 +395,6 @@ class RoomMediaIdentityRegistryTest {
         registry = RoomMediaIdentityRegistry(database, mediaIdFactory)
         cacheRepository = TimelineCacheRepository(
             database = database,
-            thumbnailFileStore = ThumbnailFileStore(context),
             identityRegistry = registry,
         )
     }

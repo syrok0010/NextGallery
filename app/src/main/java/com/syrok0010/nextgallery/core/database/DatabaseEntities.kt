@@ -106,20 +106,6 @@ data class IdentifiedLocalMedia(@Embedded val media: LocalMediaEntity, val media
 @Entity(tableName = "memories_loaded_days")
 data class LoadedDayEntity(@PrimaryKey val dayId: Int, val loadedAtEpochMillis: Long)
 
-@Entity(
-    tableName = "thumbnail_cache",
-    primaryKeys = ["fileId", "width", "height"],
-)
-data class ThumbnailCacheEntity(
-    val fileId: Long,
-    val width: Int,
-    val height: Int,
-    val mimeType: String,
-    val cacheKey: String,
-    val relativePath: String,
-    val cachedAtEpochMillis: Long,
-)
-
 data class TimelineDayCount(val dayId: Int, val count: Int)
 
 const val CACHE_METADATA_ID = 1

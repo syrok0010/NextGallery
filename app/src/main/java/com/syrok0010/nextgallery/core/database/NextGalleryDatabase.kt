@@ -15,9 +15,8 @@ import androidx.room.RoomDatabase
         LocalMediaEntity::class,
         LocalMediaMetadataEntity::class,
         LoadedDayEntity::class,
-        ThumbnailCacheEntity::class,
     ],
-    version = 16,
+    version = 17,
     exportSchema = false,
 )
 abstract class NextGalleryDatabase : RoomDatabase() {
@@ -25,7 +24,6 @@ abstract class NextGalleryDatabase : RoomDatabase() {
     abstract fun mediaIdentityDao(): MediaIdentityDao
     abstract fun localMediaMetadataDao(): LocalMediaMetadataDao
     abstract fun localMediaDao(): LocalMediaDao
-    abstract fun thumbnailCacheDao(): ThumbnailCacheDao
 
     companion object {
         fun create(context: Context): NextGalleryDatabase =
