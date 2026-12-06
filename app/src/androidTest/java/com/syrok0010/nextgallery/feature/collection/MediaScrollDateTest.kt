@@ -65,8 +65,6 @@ class MediaScrollDateTest {
                             dayId = { date.toEpochDay().toInt() },
                             fraction = { 0.5f },
                             isTooltipVisible = { true },
-                            onDragStateChange = {},
-                            onFractionChange = {},
                         )
                     }
                 }

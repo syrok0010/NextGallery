@@ -48,6 +48,12 @@ private val TimelineScrollHandleWidth = 32.dp
 private val TimelineScrollThumbEndPadding = 8.dp
 private val TimelineScrollTooltipEndPadding = 24.dp
 
+private sealed interface ScrollDragState {
+    data object Idle : ScrollDragState
+
+    data class Dragging(val fraction: Float) : ScrollDragState
+}
+
 @Stable
 internal class MediaScrollIndicatorState(
     scope: CoroutineScope,
@@ -60,19 +66,23 @@ internal class MediaScrollIndicatorState(
         layoutProvider = layoutProvider,
     )
 
-    var isDragging by mutableStateOf(false)
-        private set
-
-    private var dragFraction by mutableStateOf<Float?>(null)
+    private var dragState by mutableStateOf<ScrollDragState>(ScrollDragState.Idle)
     private val scrollInfo by derivedStateOf { layoutProvider().scrollPosition() }
 
+    val isDragging: Boolean
+        get() = dragState is ScrollDragState.Dragging
+
     val fraction: Float
-        get() = dragFraction ?: scrollInfo.fraction
+        get() = when (val drag = dragState) {
+            ScrollDragState.Idle -> scrollInfo.fraction
+            is ScrollDragState.Dragging -> drag.fraction
+        }
 
     val dayId: Int? by derivedStateOf {
-        dragFraction
-            ?.let { layoutProvider().dayAt(it) }
-            ?: scrollInfo.dayId
+        when (val drag = dragState) {
+            ScrollDragState.Idle -> scrollInfo.dayId
+            is ScrollDragState.Dragging -> layoutProvider().dayAt(drag.fraction)
+        }
     }
 
     val isTooltipVisible: Boolean by derivedStateOf {
@@ -83,16 +93,17 @@ internal class MediaScrollIndicatorState(
         isDragging || gridState.canScrollForward || gridState.canScrollBackward
     }
 
-    fun onDragStateChange(dragging: Boolean) {
-        isDragging = dragging
-        if (!dragging) {
-            dragFraction = null
-        }
+    fun startDrag() {
+        dragState = ScrollDragState.Dragging(scrollInfo.fraction)
     }
 
-    fun onFractionChange(fraction: Float) {
-        dragFraction = fraction
+    fun dragTo(fraction: Float) {
+        dragState = ScrollDragState.Dragging(fraction)
         scrollDispatcher.scrollToFraction(fraction)
+    }
+
+    fun endDrag() {
+        dragState = ScrollDragState.Idle
     }
 }
 
@@ -124,8 +135,9 @@ internal fun MediaScrollIndicator(
         dayId = { state.dayId },
         fraction = { state.fraction },
         isTooltipVisible = { state.isTooltipVisible },
-        onDragStateChange = state::onDragStateChange,
-        onFractionChange = state::onFractionChange,
+        onDragStart = state::startDrag,
+        onDragTo = state::dragTo,
+        onDragEnd = state::endDrag,
         modifier = modifier,
     )
 }
@@ -135,15 +147,17 @@ internal fun MediaScrollIndicator(
     dayId: () -> Int?,
     fraction: () -> Float,
     isTooltipVisible: () -> Boolean,
-    onDragStateChange: (Boolean) -> Unit,
-    onFractionChange: (Float) -> Unit,
+    onDragStart: () -> Unit = {},
+    onDragTo: (Float) -> Unit = {},
+    onDragEnd: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val handleHeightPx = with(LocalDensity.current) {
         TimelineScrollHandleHeight.toPx()
     }
-    val currentOnDragStateChange = rememberUpdatedState(onDragStateChange)
-    val currentOnFractionChange = rememberUpdatedState(onFractionChange)
+    val currentOnDragStart = rememberUpdatedState(onDragStart)
+    val currentOnDragTo = rememberUpdatedState(onDragTo)
+    val currentOnDragEnd = rememberUpdatedState(onDragEnd)
     val coordinates = remember { ScrollHandleCoordinates() }
 
     BoxWithConstraints(
@@ -184,7 +198,7 @@ internal fun MediaScrollIndicator(
                         val down = awaitFirstDown(requireUnconsumed = false)
                         down.consume()
                         val grabOffsetY = down.position.y
-                        currentOnDragStateChange.value(true)
+                        currentOnDragStart.value()
                         try {
                             while (true) {
                                 val event = awaitPointerEvent()
@@ -207,12 +221,12 @@ internal fun MediaScrollIndicator(
                                     val nextFraction =
                                         ((fingerYInTrack - grabOffsetY) / availableHeight)
                                             .coerceIn(0f, 1f)
-                                    currentOnFractionChange.value(nextFraction)
+                                    currentOnDragTo.value(nextFraction)
                                 }
                                 change.consume()
                             }
                         } finally {
-                            currentOnDragStateChange.value(false)
+                            currentOnDragEnd.value()
                         }
                     }
                 },
