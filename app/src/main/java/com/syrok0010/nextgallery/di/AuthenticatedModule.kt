@@ -28,6 +28,9 @@ import com.syrok0010.nextgallery.feature.deletion.CloudTrash
 import com.syrok0010.nextgallery.feature.deletion.MediaDeletionRepository
 import com.syrok0010.nextgallery.feature.deletion.MemoriesCloudTrash
 import com.syrok0010.nextgallery.feature.deletion.NextcloudTrashBin
+import com.syrok0010.nextgallery.feature.images.LocalMediaConcurrency
+import com.syrok0010.nextgallery.feature.images.LocalThumbnailDiskCache
+import com.syrok0010.nextgallery.feature.images.LocalThumbnailPrewarmer
 import com.syrok0010.nextgallery.feature.images.MediaImageRequestFactory
 import com.syrok0010.nextgallery.feature.images.RemoteImageCache
 import com.syrok0010.nextgallery.feature.images.RemoteImageRepository
@@ -57,6 +60,7 @@ import com.syrok0010.nextgallery.feature.viewer.VideoFramesFactory
 import com.syrok0010.nextgallery.feature.viewer.ViewerDetailsLoader
 import com.syrok0010.nextgallery.feature.viewer.ViewerMediaDetailsRepository
 import com.syrok0010.nextgallery.feature.viewer.playback.VideoPlayerFactory
+import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -145,6 +149,19 @@ internal fun authenticatedModule() =
             scoped<VideoPlayerFactory>()
             scoped<VideoFramesFactory>()
             scoped<MediaImageRequestFactory>()
+            scoped { LocalMediaConcurrency() }
+            scoped {
+                LocalThumbnailDiskCache(
+                    File(get<Context>().cacheDir, LocalThumbnailDiskCache.DIRECTORY_NAME),
+                )
+            }
+            scoped {
+                LocalThumbnailPrewarmer(
+                    contentResolver = get<Context>().contentResolver,
+                    diskCache = get(),
+                    concurrency = get(),
+                )
+            }
             scoped<coil3.ImageLoader> { create(::imageLoader) } onClose { it?.shutdown() }
         }
     }
@@ -231,8 +248,12 @@ private fun imageLoader(
     context: Context,
     thumbnails: ThumbnailBatchLoader,
     files: ThumbnailFileStore,
+    localDiskCache: LocalThumbnailDiskCache,
+    localConcurrency: LocalMediaConcurrency,
 ) = com.syrok0010.nextgallery.feature.images.createNextGalleryImageLoader(
     context,
     thumbnails::ensureAvailable,
     files,
+    localDiskCache,
+    localConcurrency,
 )

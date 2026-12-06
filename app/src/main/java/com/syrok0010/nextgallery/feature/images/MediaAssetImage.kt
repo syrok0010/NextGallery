@@ -4,7 +4,6 @@ import android.content.Context
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -16,15 +15,18 @@ import androidx.compose.ui.platform.LocalContext
 import coil3.Image
 import coil3.ImageLoader
 import coil3.compose.AsyncImage
+import coil3.memory.MemoryCache
 import coil3.request.ImageRequest
 import coil3.size.Scale
 import com.syrok0010.nextgallery.core.media.MediaAssetRef
 import com.syrok0010.nextgallery.core.media.MediaItem
+import com.syrok0010.nextgallery.core.media.localCopy
 import com.syrok0010.nextgallery.core.session.AccountCredentials
 import org.koin.compose.koinInject
 
 internal enum class MediaImagePurpose {
     TimelineThumbnail,
+    CompactTimelineThumbnail,
     DenseTimelineThumbnail,
     DetailPreview,
     Original,
@@ -41,15 +43,41 @@ internal class MediaImageRequestFactory(
     private val credentials: AccountCredentials,
 ) {
     @Composable
-    fun rememberPlan(item: MediaItem, purpose: MediaImagePurpose): MediaImageRequestPlan =
-        remember(context, item, purpose, credentials) {
+    fun rememberPlan(
+        item: MediaItem,
+        purpose: MediaImagePurpose,
+        memoryCache: MemoryCache? = null,
+    ): MediaImageRequestPlan =
+        remember(
+            context,
+            item.assetRef,
+            item.isVideo,
+            item.mimeType,
+            item.etag,
+            item.indexedAtEpochSeconds,
+            purpose,
+            credentials,
+        ) {
             mediaImageRequestPlan(
                 context = context,
                 item = item,
                 credentials = credentials,
                 purpose = purpose,
+                memoryCache = memoryCache,
             )
         }
+
+    fun localThumbnailPrefetchRequest(item: MediaItem, purpose: MediaImagePurpose): ImageRequest? {
+        val local = item.localCopy ?: return null
+        return localRequest(
+            context = context,
+            assetRef = local,
+            purpose = purpose,
+            isVideo = item.isVideo,
+            mimeType = item.mimeType,
+            priority = LocalRequestPriority.Prefetch,
+        )
+    }
 }
 
 @Composable
@@ -63,11 +91,20 @@ internal fun MediaAssetImage(
     requestFactory: MediaImageRequestFactory = koinInject(),
 ) {
     val context = LocalContext.current
-    val plan = requestFactory.rememberPlan(item, purpose)
+    val plan = requestFactory.rememberPlan(item, purpose, imageLoader.memoryCache)
     val request = rememberFallbackImageRequest(context, plan)
 
-    Box(modifier = modifier) {
-        plan.preview?.let { preview ->
+    val preview = plan.preview
+    if (preview == null) {
+        AsyncImage(
+            model = request,
+            contentDescription = contentDescription,
+            modifier = modifier,
+            contentScale = contentScale,
+            imageLoader = imageLoader,
+        )
+    } else {
+        Box(modifier = modifier) {
             AsyncImage(
                 model = preview,
                 contentDescription = null,
@@ -75,14 +112,14 @@ internal fun MediaAssetImage(
                 contentScale = contentScale,
                 imageLoader = imageLoader,
             )
+            AsyncImage(
+                model = request,
+                contentDescription = contentDescription,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = contentScale,
+                imageLoader = imageLoader,
+            )
         }
-        AsyncImage(
-            model = request,
-            contentDescription = contentDescription,
-            modifier = Modifier.fillMaxSize(),
-            contentScale = contentScale,
-            imageLoader = imageLoader,
-        )
     }
 }
 
@@ -109,9 +146,12 @@ internal fun LocalThumbnail(
 internal fun rememberFallbackImageRequest(
     context: Context,
     plan: MediaImageRequestPlan,
-    onSuccess: (Image) -> Unit = {},
-    onError: () -> Unit = {},
+    onSuccess: ((Image) -> Unit)? = null,
+    onError: (() -> Unit)? = null,
 ): ImageRequest {
+    if (plan.fallback == null && onSuccess == null && onError == null) {
+        return plan.primary
+    }
     var useFallback by remember(plan) { mutableStateOf(false) }
     val currentOnSuccess by rememberUpdatedState(onSuccess)
     val currentOnError by rememberUpdatedState(onError)
@@ -120,9 +160,9 @@ internal fun rememberFallbackImageRequest(
         activeRequest
             .newBuilder(context)
             .listener(
-                onSuccess = { _, result -> currentOnSuccess(result.image) },
+                onSuccess = { _, result -> currentOnSuccess?.invoke(result.image) },
                 onError = { _, _ ->
-                    currentOnError()
+                    currentOnError?.invoke()
                     if (!useFallback && plan.fallback != null) useFallback = true
                 },
             ).build()
@@ -134,6 +174,7 @@ private fun mediaImageRequestPlan(
     item: MediaItem,
     credentials: AccountCredentials?,
     purpose: MediaImagePurpose,
+    memoryCache: MemoryCache?,
 ): MediaImageRequestPlan =
     when (val assetRef = item.assetRef) {
         is MediaAssetRef.MemoriesFile -> remoteRequestPlan(
@@ -142,10 +183,18 @@ private fun mediaImageRequestPlan(
             assetRef,
             requireNotNull(credentials) { "Remote media requires an authenticated session" },
             purpose,
+            memoryCache,
         )
 
         is MediaAssetRef.LocalContent -> MediaImageRequestPlan(
-            primary = localRequest(context, assetRef, purpose),
+            primary = localRequest(
+                context = context,
+                assetRef = assetRef,
+                purpose = purpose,
+                isVideo = item.isVideo,
+                mimeType = item.mimeType,
+                memoryCache = memoryCache,
+            ),
         )
 
         is MediaAssetRef.LocalFirst -> {
@@ -155,9 +204,17 @@ private fun mediaImageRequestPlan(
                 assetRef.remote,
                 requireNotNull(credentials) { "Remote fallback requires an authenticated session" },
                 purpose,
+                memoryCache,
             )
             MediaImageRequestPlan(
-                primary = localRequest(context, assetRef.local, purpose),
+                primary = localRequest(
+                    context = context,
+                    assetRef = assetRef.local,
+                    purpose = purpose,
+                    isVideo = item.isVideo,
+                    mimeType = item.mimeType,
+                    memoryCache = memoryCache,
+                ),
                 fallback = remote.primary,
             )
         }
@@ -169,13 +226,14 @@ private fun remoteRequestPlan(
     assetRef: MediaAssetRef.MemoriesFile,
     credentials: AccountCredentials,
     purpose: MediaImagePurpose,
+    memoryCache: MemoryCache?,
 ): MediaImageRequestPlan {
     val urls = MemoriesAssetUrlFactory.urlsFor(assetRef, credentials.serverUrl)
     return when (purpose) {
         MediaImagePurpose.TimelineThumbnail,
+        MediaImagePurpose.CompactTimelineThumbnail,
         MediaImagePurpose.DenseTimelineThumbnail,
         -> {
-            val dense = purpose == MediaImagePurpose.DenseTimelineThumbnail
             val req = thumbnailRequest(
                 credentials,
                 assetRef.photoFileId,
@@ -183,14 +241,34 @@ private fun remoteRequestPlan(
                 indexedAtEpochSeconds = item.indexedAtEpochSeconds,
             )
             val fullKey = req.key.coilMemoryCacheKey()
+            val compactKey = "$fullKey:compact"
             val denseKey = "$fullKey:dense"
-            val sizePx = if (dense) DENSE_THUMBNAIL_SIZE else DEFAULT_THUMBNAIL_SIZE
+            val (memoryKey, sizePx, placeholderCandidates) = when (purpose) {
+                MediaImagePurpose.TimelineThumbnail -> Triple(
+                    fullKey,
+                    DEFAULT_THUMBNAIL_SIZE,
+                    listOf(compactKey, denseKey),
+                )
+
+                MediaImagePurpose.CompactTimelineThumbnail -> Triple(
+                    compactKey,
+                    COMPACT_THUMBNAIL_SIZE,
+                    listOf(fullKey, denseKey),
+                )
+
+                MediaImagePurpose.DenseTimelineThumbnail -> Triple(
+                    denseKey,
+                    DENSE_THUMBNAIL_SIZE,
+                    listOf(compactKey, fullKey),
+                )
+            }
+            val placeholderKey = firstCachedKey(memoryCache, placeholderCandidates)
             MediaImageRequestPlan(
                 primary = ImageRequest
                     .Builder(context)
                     .data(req)
-                    .memoryCacheKey(if (dense) denseKey else fullKey)
-                    .placeholderMemoryCacheKey(if (dense) fullKey else denseKey)
+                    .memoryCacheKey(memoryKey)
+                    .placeholderMemoryCacheKey(placeholderKey)
                     .size(sizePx, sizePx)
                     .scale(Scale.FILL)
                     .build(),
@@ -217,14 +295,24 @@ private fun remoteRequestPlan(
     }
 }
 
+internal fun localMemoryCacheKey(
+    assetRef: MediaAssetRef.LocalContent,
+    purpose: MediaImagePurpose,
+): String = "${assetRef.coilCacheKey()}:$purpose"
+
 private fun localRequest(
     context: Context,
     assetRef: MediaAssetRef.LocalContent,
     purpose: MediaImagePurpose,
+    isVideo: Boolean? = null,
+    mimeType: String? = null,
+    memoryCache: MemoryCache? = null,
+    priority: LocalRequestPriority = LocalRequestPriority.Visible,
 ): ImageRequest {
     val cacheKey = assetRef.coilCacheKey()
     val isThumbnail =
         purpose == MediaImagePurpose.TimelineThumbnail ||
+            purpose == MediaImagePurpose.CompactTimelineThumbnail ||
             purpose == MediaImagePurpose.DenseTimelineThumbnail
     return ImageRequest
         .Builder(context)
@@ -233,6 +321,8 @@ private fun localRequest(
                 LocalThumbnailRequest(
                     contentUri = assetRef.contentUri,
                     cacheKey = cacheKey,
+                    isVideo = isVideo,
+                    mimeType = mimeType,
                 )
             } else {
                 assetRef.contentUri
@@ -240,31 +330,86 @@ private fun localRequest(
         ).memoryCacheKey("$cacheKey:$purpose")
         .diskCacheKey("$cacheKey:$purpose")
         .apply {
+            if (priority != LocalRequestPriority.Visible) {
+                extras[LocalRequestPriorityKey] = priority
+            }
             when (purpose) {
                 MediaImagePurpose.TimelineThumbnail -> {
-                    // One crop geometry for the thumbnail shared by grid, filmstrip and uploads.
-                    size(DEFAULT_THUMBNAIL_SIZE, DEFAULT_THUMBNAIL_SIZE)
+                    // Canonical square thumbnail shared by 2/3/4-col grids, filmstrip and uploads.
+                    size(
+                        LocalThumbnailDiskCache.CANONICAL_LOCAL_THUMBNAIL_SIZE,
+                        LocalThumbnailDiskCache.CANONICAL_LOCAL_THUMBNAIL_SIZE,
+                    )
                     scale(Scale.FILL)
                     placeholderMemoryCacheKey(
-                        "$cacheKey:${MediaImagePurpose.DenseTimelineThumbnail}",
+                        firstCachedKey(
+                            memoryCache,
+                            listOf(
+                                "$cacheKey:${MediaImagePurpose.CompactTimelineThumbnail}",
+                                "$cacheKey:${MediaImagePurpose.DenseTimelineThumbnail}",
+                            ),
+                        ),
+                    )
+                }
+
+                MediaImagePurpose.CompactTimelineThumbnail -> {
+                    // Medium thumbnail (192x192) for 7-col months grid (~72 KB in RGB_565).
+                    size(COMPACT_THUMBNAIL_SIZE, COMPACT_THUMBNAIL_SIZE)
+                    scale(Scale.FILL)
+                    placeholderMemoryCacheKey(
+                        firstCachedKey(
+                            memoryCache,
+                            listOf(
+                                "$cacheKey:${MediaImagePurpose.TimelineThumbnail}",
+                                "$cacheKey:${MediaImagePurpose.DenseTimelineThumbnail}",
+                            ),
+                        ),
                     )
                 }
 
                 MediaImagePurpose.DenseTimelineThumbnail -> {
-                    // 16x smaller bitmap (128x128) for dense (12-col) grids so hundreds of tiles
-                    // fit in Coil's memory cache without evicting visible months.
+                    // Compact thumbnail (128x128) for 12-col grids (~32 KB in RGB_565).
                     size(DENSE_THUMBNAIL_SIZE, DENSE_THUMBNAIL_SIZE)
                     scale(Scale.FILL)
-                    placeholderMemoryCacheKey("$cacheKey:${MediaImagePurpose.TimelineThumbnail}")
+                    placeholderMemoryCacheKey(
+                        firstCachedKey(
+                            memoryCache,
+                            listOf(
+                                "$cacheKey:${MediaImagePurpose.CompactTimelineThumbnail}",
+                                "$cacheKey:${MediaImagePurpose.TimelineThumbnail}",
+                            ),
+                        ),
+                    )
                 }
 
                 MediaImagePurpose.DetailPreview,
                 MediaImagePurpose.Original,
                 -> {
-                    placeholderMemoryCacheKey("$cacheKey:${MediaImagePurpose.TimelineThumbnail}")
+                    placeholderMemoryCacheKey(
+                        firstCachedKey(
+                            memoryCache,
+                            listOf(
+                                "$cacheKey:${MediaImagePurpose.TimelineThumbnail}",
+                                "$cacheKey:${MediaImagePurpose.CompactTimelineThumbnail}",
+                                "$cacheKey:${MediaImagePurpose.DenseTimelineThumbnail}",
+                            ),
+                        ),
+                    )
                 }
             }
         }.build()
 }
 
+private fun firstCachedKey(memoryCache: MemoryCache?, candidates: List<String>): String {
+    if (memoryCache != null) {
+        for (candidate in candidates) {
+            if (memoryCache[MemoryCache.Key(candidate)] != null) {
+                return candidate
+            }
+        }
+    }
+    return candidates.first()
+}
+
+private const val COMPACT_THUMBNAIL_SIZE = 192
 private const val DENSE_THUMBNAIL_SIZE = 128

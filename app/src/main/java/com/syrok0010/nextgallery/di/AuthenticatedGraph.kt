@@ -6,8 +6,12 @@ import com.syrok0010.nextgallery.core.session.AccountCredentials
 import com.syrok0010.nextgallery.core.session.AuthenticatedSession
 import com.syrok0010.nextgallery.core.session.SessionStore
 import com.syrok0010.nextgallery.core.session.SessionUiState
+import com.syrok0010.nextgallery.feature.images.LocalThumbnailPrewarmer
 import com.syrok0010.nextgallery.feature.upload.UploadQueue
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import org.koin.core.Koin
 import org.koin.core.scope.Scope
@@ -30,7 +34,15 @@ internal class AuthenticatedGraph(private val koin: Koin) : AutoCloseable {
             scope.get<UploadQueue>()
             val coordinator = scope.get<MediaLibraryCoordinator>()
             val publication = scope.get<LibraryPublicationStore>()
-            scope.get<CoroutineScope>().launch { coordinator.run(publication::publish) }
+            val prewarmer = scope.get<LocalThumbnailPrewarmer>()
+            val sessionScope = scope.get<CoroutineScope>()
+            sessionScope.launch { coordinator.run(publication::publish) }
+            sessionScope.launch {
+                publication.state
+                    .map { it.library.items }
+                    .distinctUntilChanged { a, b -> a === b }
+                    .collectLatest { items -> prewarmer.warm(items) }
+            }
             current = scope
         } catch (error: Throwable) {
             scope.close()
