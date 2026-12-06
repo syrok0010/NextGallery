@@ -231,4 +231,13 @@
     <string name="album_remove_failed">Couldn\'t remove: %1$d</string>
     <string name="album_remove_busy">Wait for the previous album removal to finish.</string>
     <string name="delete_album_note">Deleting the cloud copy will remove it from every server album it belongs to.</string>
+    <string name="download_action">Download</string>
+    <string name="download_channel">Download to phone</string>
+    <string name="download_preparing">Preparing download</string>
+    <string name="viewer_everywhere">Everywhere</string>
+    <string name="download_progress">Downloading: %1$d of %2$d</string>
+    <string name="download_done">Saved to phone: %1$d</string>
+    <string name="download_done_with_errors">Not everything was downloaded</string>
+    <string name="download_done_failed">Couldn\'t download: %1$d</string>
+    <string name="media_activity_download">Downloading</string>
 </resources>
