@@ -41,12 +41,15 @@ import androidx.navigation3.runtime.rememberNavBackStack
 import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
 import androidx.navigation3.ui.NavDisplay
 import com.syrok0010.nextgallery.R
+import com.syrok0010.nextgallery.app.library.LibraryPublicationStore
 import com.syrok0010.nextgallery.core.session.SessionUiState
 import com.syrok0010.nextgallery.core.ui.theme.NextGalleryTheme
 import com.syrok0010.nextgallery.di.AuthenticatedGraph
 import com.syrok0010.nextgallery.feature.auth.LoginScreen
+import com.syrok0010.nextgallery.feature.images.LocalThumbnailPrewarmer
 import com.syrok0010.nextgallery.feature.timeline.LocalMediaPermissionFlow
 import com.syrok0010.nextgallery.feature.upload.LogoutRefusal
+import kotlinx.coroutines.flow.map
 import org.koin.androidx.compose.koinViewModel
 import org.koin.compose.koinInject
 import org.koin.compose.scope.UnboundKoinScope
@@ -166,6 +169,13 @@ private fun AuthenticatedApp(navigator: AppNavigator, onLogout: () -> Unit) {
     }
     // UI and external links share the same retained command queue.
     val navigationLifecycle = LocalLifecycleOwner.current.lifecycle
+    val prewarmer = koinInject<LocalThumbnailPrewarmer>()
+    val publication = koinInject<LibraryPublicationStore>()
+    LaunchedEffect(prewarmer, publication, navigationLifecycle) {
+        navigationLifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            prewarmer.run(publication.state.map { it.library.items })
+        }
+    }
     LaunchedEffect(navigator, navigationLifecycle) {
         navigationLifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             navigator.commands.collect { pending ->

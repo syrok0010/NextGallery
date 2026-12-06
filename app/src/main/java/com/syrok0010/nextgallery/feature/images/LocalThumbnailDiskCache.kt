@@ -29,6 +29,22 @@ internal class LocalThumbnailDiskCache(
         .maxSizeBytes(maxSizeBytes)
         .build()
 
+    // Stored alongside (not inside) Coil's DiskCache directory so it never interferes with
+    // DiskLruCache's journal yet still gets cleared whenever Android clears cacheDir.
+    private val prewarmMarker = File(
+        directory.parentFile ?: directory,
+        "${directory.name}-prewarm-v1-$canonicalSizePx.done",
+    )
+
+    fun isPrewarmCompleted(): Boolean = prewarmMarker.isFile
+
+    fun markPrewarmCompleted() {
+        runCatching {
+            prewarmMarker.parentFile?.mkdirs()
+            prewarmMarker.createNewFile()
+        }
+    }
+
     fun supports(target: Size): Boolean =
         target.width <= canonicalSizePx && target.height <= canonicalSizePx
 
@@ -36,6 +52,11 @@ internal class LocalThumbnailDiskCache(
         runCatching {
             diskCache.openSnapshot(entryKey(cacheKey))?.use { true } ?: false
         }.getOrDefault(false)
+
+    fun isNearCapacity(): Boolean =
+        runCatching {
+            diskCache.size >= (diskCache.maxSize * WARMUP_CAPACITY_RATIO).toLong()
+        }.getOrDefault(true)
 
     fun decode(cacheKey: String, target: Size): Bitmap? {
         val key = entryKey(cacheKey)
@@ -100,6 +121,7 @@ internal class LocalThumbnailDiskCache(
     companion object {
         const val DIRECTORY_NAME = "local-thumbnail-cache"
         const val DEFAULT_MAX_SIZE_BYTES = 150L * 1024 * 1024
+        private const val WARMUP_CAPACITY_RATIO = 0.85
         private const val JPEG_QUALITY = 82
         private const val WEBP_QUALITY = 85
     }

@@ -29,6 +29,7 @@ import com.syrok0010.nextgallery.feature.deletion.MediaDeletionRepository
 import com.syrok0010.nextgallery.feature.deletion.MemoriesCloudTrash
 import com.syrok0010.nextgallery.feature.deletion.NextcloudTrashBin
 import com.syrok0010.nextgallery.feature.images.LocalThumbnailDiskCache
+import com.syrok0010.nextgallery.feature.images.LocalThumbnailPrewarmer
 import com.syrok0010.nextgallery.feature.images.LocalThumbnailSizes
 import com.syrok0010.nextgallery.feature.images.MediaImageRequestFactory
 import com.syrok0010.nextgallery.feature.images.RemoteImageCache
@@ -166,6 +167,7 @@ internal fun authenticatedModule() =
                 )
             }
             scoped<coil3.ImageLoader> { create(::imageLoader) } onClose { it?.shutdown() }
+            scoped<LocalThumbnailPrewarmer>()
         }
     }
 

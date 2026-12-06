@@ -16,6 +16,7 @@ import coil3.Image
 import coil3.ImageLoader
 import coil3.compose.AsyncImage
 import coil3.memory.MemoryCache
+import coil3.request.CachePolicy
 import coil3.request.ImageRequest
 import coil3.size.Scale
 import com.syrok0010.nextgallery.core.media.MediaAssetRef
@@ -87,6 +88,19 @@ internal class MediaImageRequestFactory(
             thumbnailSizes = thumbnailSizes,
             isVideo = item.isVideo,
             priority = LocalRequestPriority.Prefetch,
+        )
+    }
+
+    fun localDiskWarmupRequest(item: MediaItem): ImageRequest? {
+        val local = item.localCopy ?: return null
+        return localRequest(
+            context = context,
+            assetRef = local,
+            purpose = MediaImagePurpose.TimelineThumbnail,
+            thumbnailSizes = thumbnailSizes,
+            isVideo = item.isVideo,
+            priority = LocalRequestPriority.Prefetch,
+            memoryCachePolicy = CachePolicy.DISABLED,
         )
     }
 }
@@ -315,6 +329,7 @@ private fun localRequest(
     isVideo: Boolean? = null,
     memoryCache: MemoryCache? = null,
     priority: LocalRequestPriority = LocalRequestPriority.Visible,
+    memoryCachePolicy: CachePolicy = CachePolicy.ENABLED,
 ): ImageRequest {
     val cacheKey = assetRef.coilCacheKey()
     val memoryKey = "$cacheKey:$purpose"
@@ -332,6 +347,7 @@ private fun localRequest(
                 assetRef.contentUri
             },
         ).memoryCacheKey(memoryKey)
+        .memoryCachePolicy(memoryCachePolicy)
         .diskCacheKey(memoryKey)
         .apply {
             if (priority == LocalRequestPriority.Visible) {
