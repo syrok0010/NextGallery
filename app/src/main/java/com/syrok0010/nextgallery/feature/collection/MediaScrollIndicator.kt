@@ -131,33 +131,9 @@ internal fun MediaScrollIndicator(
     if (!state.isVisible) {
         return
     }
-    MediaScrollIndicator(
-        dayId = { state.dayId },
-        fraction = { state.fraction },
-        isTooltipVisible = { state.isTooltipVisible },
-        onDragStart = state::startDrag,
-        onDragTo = state::dragTo,
-        onDragEnd = state::endDrag,
-        modifier = modifier,
-    )
-}
-
-@Composable
-internal fun MediaScrollIndicator(
-    dayId: () -> Int?,
-    fraction: () -> Float,
-    isTooltipVisible: () -> Boolean,
-    onDragStart: () -> Unit = {},
-    onDragTo: (Float) -> Unit = {},
-    onDragEnd: () -> Unit = {},
-    modifier: Modifier = Modifier,
-) {
     val handleHeightPx = with(LocalDensity.current) {
         TimelineScrollHandleHeight.toPx()
     }
-    val currentOnDragStart = rememberUpdatedState(onDragStart)
-    val currentOnDragTo = rememberUpdatedState(onDragTo)
-    val currentOnDragEnd = rememberUpdatedState(onDragEnd)
     val coordinates = remember { ScrollHandleCoordinates() }
 
     BoxWithConstraints(
@@ -172,13 +148,13 @@ internal fun MediaScrollIndicator(
                 .coerceAtLeast(0)
             IntOffset(
                 x = 0,
-                y = (availableHeightPx * fraction().coerceIn(0f, 1f)).roundToInt(),
+                y = (availableHeightPx * state.fraction.coerceIn(0f, 1f)).roundToInt(),
             )
         }
 
         TimelineScrollTooltip(
-            dayId = dayId,
-            isVisible = isTooltipVisible,
+            dayId = { state.dayId },
+            isVisible = { state.isTooltipVisible },
             modifier = Modifier
                 .align(Alignment.TopEnd)
                 .then(handleOffset),
@@ -193,12 +169,12 @@ internal fun MediaScrollIndicator(
                 .systemGestureExclusion()
                 .testTag("media_scroll_thumb")
                 .onGloballyPositioned { coordinates.handle = it }
-                .pointerInput(handleHeightPx) {
+                .pointerInput(state, handleHeightPx) {
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
                         down.consume()
                         val grabOffsetY = down.position.y
-                        currentOnDragStart.value()
+                        state.startDrag()
                         try {
                             while (true) {
                                 val event = awaitPointerEvent()
@@ -221,12 +197,12 @@ internal fun MediaScrollIndicator(
                                     val nextFraction =
                                         ((fingerYInTrack - grabOffsetY) / availableHeight)
                                             .coerceIn(0f, 1f)
-                                    currentOnDragTo.value(nextFraction)
+                                    state.dragTo(nextFraction)
                                 }
                                 change.consume()
                             }
                         } finally {
-                            currentOnDragEnd.value()
+                            state.endDrag()
                         }
                     }
                 },

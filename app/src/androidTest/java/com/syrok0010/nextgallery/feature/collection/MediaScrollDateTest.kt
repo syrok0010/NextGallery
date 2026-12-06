@@ -4,8 +4,10 @@ import android.content.res.Configuration
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -61,11 +63,15 @@ class MediaScrollDateTest {
             ) {
                 MaterialTheme {
                     Box(Modifier.width(360.dp).height(600.dp)) {
-                        MediaScrollIndicator(
-                            dayId = { date.toEpochDay().toInt() },
-                            fraction = { 0.5f },
-                            isTooltipVisible = { true },
+                        val dayId = date.toEpochDay().toInt()
+                        val state = rememberMediaScrollIndicatorState(
+                            layout = MediaGridLayout(
+                                listOf(MediaSlot(MediaSlotKey(dayId, 0), dayId, 0, null)),
+                            ) { emptyList() },
+                            gridState = rememberLazyGridState(),
                         )
+                        LaunchedEffect(state) { state.dragTo(0.5f) }
+                        MediaScrollIndicator(state = state)
                     }
                 }
             }
