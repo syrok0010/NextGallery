@@ -19,6 +19,7 @@ internal fun createNextGalleryImageLoader(
     context: Context,
     ensureAvailable: suspend (ThumbnailRequest) -> Boolean,
     thumbnailFileStore: ThumbnailFileStore,
+    localThumbnailDiskCache: LocalThumbnailDiskCache,
 ): ImageLoader {
     val memoryCache = MemoryCache
         .Builder()
@@ -28,8 +29,8 @@ internal fun createNextGalleryImageLoader(
         .Builder(context)
         .allowRgb565(true)
         .components {
-            add(LocalMediaRequestInterceptor(memoryCache))
-            add(LocalThumbnailFetcher.Factory())
+            add(LocalMediaRequestInterceptor(memoryCache, localThumbnailDiskCache))
+            add(LocalThumbnailFetcher.Factory(localThumbnailDiskCache))
             add(ThumbnailRequestKeyer)
             add(ThumbnailFetcher.Factory(ensureAvailable, thumbnailFileStore))
             add(VideoFrameDecoder.Factory())

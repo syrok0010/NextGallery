@@ -59,6 +59,7 @@ Memories сочетает обычные JSON endpoints, бинарный `image
 - `MediaImageRequestFactory` наблюдает единственный `SessionStore` и строит local, remote и fallback plans без передачи credentials через screen parameters.
 - Local assets читаются по `content://`; cache key включает URI, `DATE_MODIFIED` и purpose.
 - Для локальной фото-плитки используется однопроходное декодирование через штатный `ImageDecoder` (`MEMORY_POLICY_LOW_RAM`, масштабирование под заполнение и центральная обрезка под рассчитанный при старте от ширины экрана размер уровня сетки — `Days2` / `Days3-4` / `Months7` / `Months12`), минуя промежуточный вызов `ContentResolver.loadThumbnail`, который для неквадратных фото (4:3, 16:9, скриншоты) всё равно возвращал недостаточное разрешение и отбрасывался. При ошибке `ImageDecoder` на редких форматах (например RAW/DNG) выполняется fallback на `ContentResolver.loadThumbnail`; видео сохраняет системный thumbnail.
+- Каноническая локальная миниатюра (размер `Days3` для текущего экрана — `384 px` на FHD+ / `512 px` на QHD+, JPEG для непрозрачных и WebP при alpha) сохраняется в ограниченный по размеру LRU `coil3.disk.DiskCache` (`cacheDir/local-thumbnail-cache`, 150 МБ), отдельный от remote `ThumbnailFileStore`, с размером в ключе кэша. Из одного файла на диске обслуживаются `Days3`/`Days4`, `Months7` и `Months12`, а редкий `Days2` (6–8 плиток на экране) декодируется напрямую в RAM поверх мгновенного `placeholderMemoryCacheKey` из `Days3`.
 - Remote thumbnails используют `ThumbnailRequest` (`Keyer` → `ThumbnailFileStore` → общий `ThumbnailBatchLoader`), который дедуплицирует запросы и группирует одинаковые размеры в батчи для `image/multipreview`.
 - Memories пишет ответ multipreview потоково, поэтому клиент отдаёт и кэширует каждую миниатюру по мере прихода, не дожидаясь остальной пачки.
 
@@ -90,7 +91,7 @@ DAV `multistatus` читается через `decodeToSequence` внутри о
 
 - UI знает media item и назначение изображения, но не transport URL или credentials.
 - Remote preview bytes кешируются отдельно от Room; UI state их не удерживает.
-- Local thumbnails не копируются в `ThumbnailFileStore`.
+- Local thumbnails не смешиваются с remote `ThumbnailFileStore` и Room-индексом превью; их дисковый кэш — disposable LRU `coil3.disk.DiskCache` в `cacheDir`.
 - В проекте остаются два network style: typed Retrofit и raw OkHttp.
 - Ключи кэша превью не содержат аккаунта: аккаунт не меняется, а выход стирает кэш вместе с остальными данными приложения и завершает процесс (ADR 0010).
 - Порты срезов по-прежнему принимают `AccountCredentials`: срезам нужны адрес сервера и `userId` для DAV-путей. Пока аккаунт один, это та же сессия, из которой читают клиенты; при нескольких аккаунтах решение нужно пересмотреть.
