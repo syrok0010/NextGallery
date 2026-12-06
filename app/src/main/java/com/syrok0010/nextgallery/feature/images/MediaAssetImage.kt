@@ -20,6 +20,7 @@ import coil3.request.ImageRequest
 import coil3.size.Scale
 import com.syrok0010.nextgallery.core.media.MediaAssetRef
 import com.syrok0010.nextgallery.core.media.MediaItem
+import com.syrok0010.nextgallery.core.media.localCopy
 import com.syrok0010.nextgallery.core.session.AccountCredentials
 import org.koin.compose.koinInject
 
@@ -74,6 +75,20 @@ internal class MediaImageRequestFactory(
             thumbnailSizes = thumbnailSizes,
             memoryCache = memoryCache(),
         )
+
+    fun localThumbnailPrefetchRequest(item: MediaItem, purpose: MediaImagePurpose): ImageRequest? {
+        val local = item.localCopy ?: return null
+        val memoryKey = localMemoryCacheKey(local, purpose)
+        if (memoryCache()?.get(MemoryCache.Key(memoryKey)) != null) return null
+        return localRequest(
+            context = context,
+            assetRef = local,
+            purpose = purpose,
+            thumbnailSizes = thumbnailSizes,
+            isVideo = item.isVideo,
+            priority = LocalRequestPriority.Prefetch,
+        )
+    }
 }
 
 @Composable
@@ -287,6 +302,11 @@ private fun remoteRequestPlan(
     }
 }
 
+private fun localMemoryCacheKey(
+    assetRef: MediaAssetRef.LocalContent,
+    purpose: MediaImagePurpose,
+): String = "${assetRef.coilCacheKey()}:$purpose"
+
 private fun localRequest(
     context: Context,
     assetRef: MediaAssetRef.LocalContent,
@@ -294,13 +314,11 @@ private fun localRequest(
     thumbnailSizes: LocalThumbnailSizes,
     isVideo: Boolean? = null,
     memoryCache: MemoryCache? = null,
+    priority: LocalRequestPriority = LocalRequestPriority.Visible,
 ): ImageRequest {
     val cacheKey = assetRef.coilCacheKey()
+    val memoryKey = "$cacheKey:$purpose"
     val sizePx = thumbnailSizes.sizeFor(purpose)
-    val placeholderKey = firstCachedKey(
-        memoryCache,
-        purpose.placeholderFallbacks().map { "$cacheKey:$it" },
-    )
     return ImageRequest
         .Builder(context)
         .data(
@@ -313,10 +331,19 @@ private fun localRequest(
             } else {
                 assetRef.contentUri
             },
-        ).memoryCacheKey("$cacheKey:$purpose")
-        .diskCacheKey("$cacheKey:$purpose")
-        .placeholderMemoryCacheKey(placeholderKey)
+        ).memoryCacheKey(memoryKey)
+        .diskCacheKey(memoryKey)
         .apply {
+            if (priority == LocalRequestPriority.Visible) {
+                placeholderMemoryCacheKey(
+                    firstCachedKey(
+                        memoryCache,
+                        purpose.placeholderFallbacks().map { "$cacheKey:$it" },
+                    ),
+                )
+            } else {
+                extras[LocalRequestPriorityKey] = priority
+            }
             if (sizePx != null) {
                 size(sizePx, sizePx)
                 scale(Scale.FILL)

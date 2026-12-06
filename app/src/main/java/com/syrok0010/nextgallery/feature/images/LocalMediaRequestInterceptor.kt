@@ -1,5 +1,7 @@
 package com.syrok0010.nextgallery.feature.images
 
+import coil3.Extras
+import coil3.getExtra
 import coil3.intercept.Interceptor
 import coil3.memory.MemoryCache
 import coil3.request.ImageResult
@@ -8,11 +10,19 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 
+internal enum class LocalRequestPriority {
+    Visible,
+    Prefetch,
+}
+
+internal val LocalRequestPriorityKey = Extras.Key(default = LocalRequestPriority.Visible)
+
 internal class LocalMediaRequestInterceptor(
     private val memoryCache: MemoryCache,
     private val diskCache: LocalThumbnailDiskCache,
 ) : Interceptor {
     private val permits = Semaphore(PERMITS)
+    private val prefetchPermits = Semaphore(PREFETCH_PERMITS)
     private val diskHitPermits = Semaphore(DISK_HIT_PERMITS)
 
     override suspend fun intercept(chain: Interceptor.Chain): ImageResult {
@@ -21,11 +31,12 @@ internal class LocalMediaRequestInterceptor(
         }
 
         val data = chain.request.data
+        val priority = chain.request.getExtra(LocalRequestPriorityKey)
         if (data is LocalThumbnailRequest) {
             if (hasLocalDiskCacheHit(chain, data)) {
                 return diskHitPermits.withPermit { chain.proceed() }
             }
-            return permits.withPermit { chain.proceed() }
+            return withColdPermit(priority) { chain.proceed() }
         }
 
         val uri = when (data) {
@@ -36,8 +47,20 @@ internal class LocalMediaRequestInterceptor(
         }
         if (!uri.startsWith("content://media/")) return chain.proceed()
 
-        return permits.withPermit { chain.proceed() }
+        return withColdPermit(priority) { chain.proceed() }
     }
+
+    private suspend fun <T> withColdPermit(
+        priority: LocalRequestPriority,
+        block: suspend () -> T,
+    ): T =
+        when (priority) {
+            LocalRequestPriority.Visible -> permits.withPermit { block() }
+
+            LocalRequestPriority.Prefetch -> prefetchPermits.withPermit {
+                permits.withPermit { block() }
+            }
+        }
 
     private fun hasMemoryCacheHit(chain: Interceptor.Chain): Boolean {
         if (!chain.request.memoryCachePolicy.readEnabled) return false
@@ -58,6 +81,7 @@ internal class LocalMediaRequestInterceptor(
     companion object {
         /** Local opens and decodes at once; the rest wait without touching the file. */
         const val PERMITS = 8
+        const val PREFETCH_PERMITS = 2
         private const val DISK_HIT_PERMITS = 16
     }
 }

@@ -109,6 +109,80 @@ class LocalMediaRequestInterceptorTest {
         }
     }
 
+    @Test
+    fun prefetchRequestsAreCappedToLeaveColdPermitsForVisibleTiles() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val prefetchCap = LocalMediaRequestInterceptor.PREFETCH_PERMITS
+        val enteredPrefetch = CountDownLatch(prefetchCap)
+        val releasePrefetch = CountDownLatch(1)
+        val activePrefetch = AtomicInteger()
+        val maxConcurrentPrefetch = AtomicInteger()
+        val memoryCache = MemoryCache.Builder().maxSizeBytes(4 * 1024 * 1024).build()
+        val cacheDir = File(context.cacheDir, "interceptor-prefetch-test-${System.nanoTime()}").apply { mkdirs() }
+        val diskCache = LocalThumbnailDiskCache(cacheDir)
+        val loader = ImageLoader.Builder(context)
+            .components {
+                add(LocalMediaRequestInterceptor(memoryCache, diskCache))
+                add(Fetcher.Factory<LocalThumbnailRequest> { data, options, _ ->
+                    Fetcher {
+                        if (data.cacheKey.startsWith("prefetch-")) {
+                            val current = activePrefetch.incrementAndGet()
+                            maxConcurrentPrefetch.accumulateAndGet(current, ::maxOf)
+                            enteredPrefetch.countDown()
+                            check(releasePrefetch.await(10, TimeUnit.SECONDS))
+                            activePrefetch.decrementAndGet()
+                        }
+                        SourceFetchResult(
+                            source = ImageSource(Buffer().writeUtf8("x"), options.fileSystem),
+                            mimeType = "image/test",
+                            dataSource = DataSource.DISK,
+                        )
+                    }
+                })
+                add(Decoder.Factory { _, _, _ ->
+                    Decoder {
+                        DecodeResult(Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888).asImage(), false)
+                    }
+                })
+            }
+            .memoryCache { memoryCache }
+            .build()
+
+        val prefetchJobs = (1..(prefetchCap + 4)).map { i ->
+            async(Dispatchers.Default) {
+                loader.execute(
+                    ImageRequest.Builder(context)
+                        .data(LocalThumbnailRequest("content://media/external/images/media/$i", "prefetch-$i"))
+                        .size(384, 384)
+                        .apply { extras[LocalRequestPriorityKey] = LocalRequestPriority.Prefetch }
+                        .build(),
+                )
+            }
+        }
+        try {
+            assertTrue(withContext(Dispatchers.IO) { enteredPrefetch.await(5, TimeUnit.SECONDS) })
+            delay(100)
+            assertEquals(prefetchCap, maxConcurrentPrefetch.get())
+
+            // Visible tile must proceed immediately while all prefetch permits are busy.
+            val visible = withTimeout(1_000) {
+                loader.execute(
+                    ImageRequest.Builder(context)
+                        .data(LocalThumbnailRequest("content://media/external/images/media/999", "visible-1"))
+                        .size(384, 384)
+                        .build(),
+                )
+            }
+            assertTrue(visible.image != null)
+        } finally {
+            releasePrefetch.countDown()
+            prefetchJobs.forEach { it.cancel() }
+            withTimeout(5_000) { prefetchJobs.forEach { it.join() } }
+            loader.shutdown()
+            cacheDir.deleteRecursively()
+        }
+    }
+
     private fun checkCancellation(blockInDecoder: Boolean) = runBlocking {
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
         val permits = LocalMediaRequestInterceptor.PERMITS
