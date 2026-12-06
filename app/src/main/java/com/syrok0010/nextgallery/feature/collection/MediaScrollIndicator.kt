@@ -1,7 +1,8 @@
 package com.syrok0010.nextgallery.feature.collection
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -11,6 +12,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.grid.LazyGridState
+import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -25,6 +27,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.syrok0010.nextgallery.R
@@ -51,6 +54,8 @@ internal fun MediaScrollIndicator(
     val thumbHeightPx = with(LocalDensity.current) {
         TimelineScrollThumbHeight.toPx()
     }
+    val currentOnDragStateChange = rememberUpdatedState(onDragStateChange)
+    val currentOnFractionChange = rememberUpdatedState(onFractionChange)
 
     BoxWithConstraints(
         modifier = modifier
@@ -59,7 +64,11 @@ internal fun MediaScrollIndicator(
             .padding(end = 8.dp),
     ) {
         val thumbOffset = Modifier.offset {
-            val availableHeightPx = (maxHeight - TimelineScrollThumbHeight).roundToPx()
+            val availableHeightPx = (maxHeight - TimelineScrollThumbHeight)
+                .roundToPx()
+                .coerceAtLeast(
+                    0,
+                )
             IntOffset(
                 x = 0,
                 y = (availableHeightPx * fraction().coerceIn(0f, 1f)).roundToInt(),
@@ -79,26 +88,32 @@ internal fun MediaScrollIndicator(
                 .align(Alignment.TopEnd)
                 .fillMaxHeight()
                 .width(TimelineScrollDragWidth)
+                .testTag("media_scroll_track")
                 .pointerInput(thumbHeightPx) {
                     fun scrollFraction(y: Float): Float {
                         val availableHeight = (size.height - thumbHeightPx).coerceAtLeast(1f)
                         return ((y - thumbHeightPx / 2f) / availableHeight).coerceIn(0f, 1f)
                     }
 
-                    detectDragGestures(
-                        onDragStart = { offset ->
-                            onDragStateChange(true)
-                            onFractionChange(scrollFraction(offset.y))
-                        },
-                        onDragEnd = {
-                            onDragStateChange(false)
-                        },
-                        onDragCancel = {
-                            onDragStateChange(false)
-                        },
-                    ) { change, _ ->
-                        onFractionChange(scrollFraction(change.position.y))
-                        change.consume()
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        down.consume()
+                        currentOnDragStateChange.value(true)
+                        currentOnFractionChange.value(scrollFraction(down.position.y))
+                        try {
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                if (!change.pressed) {
+                                    change.consume()
+                                    break
+                                }
+                                currentOnFractionChange.value(scrollFraction(change.position.y))
+                                change.consume()
+                            }
+                        } finally {
+                            currentOnDragStateChange.value(false)
+                        }
                     }
                 },
             contentAlignment = Alignment.TopEnd,
@@ -106,6 +121,7 @@ internal fun MediaScrollIndicator(
             Box(
                 modifier = Modifier
                     .then(thumbOffset)
+                    .systemGestureExclusion()
                     .width(TimelineScrollThumbWidth)
                     .height(TimelineScrollThumbHeight)
                     .background(
