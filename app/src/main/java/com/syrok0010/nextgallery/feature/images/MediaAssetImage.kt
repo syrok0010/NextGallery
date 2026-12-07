@@ -264,68 +264,69 @@ private fun remoteRequestPlan(
         indexedAtEpochSeconds = item.indexedAtEpochSeconds,
     )
     val fullKey = req.key.coilMemoryCacheKey()
+
+    fun remotePlaceholderKey(
+        target: MediaImagePurpose,
+        extraPrefix: MediaImagePurpose? = null,
+    ): String {
+        val candidates = buildList {
+            if (extraPrefix != null) add(remoteMemoryKey(fullKey, extraPrefix))
+            target.placeholderFallbacks().forEach { add(remoteMemoryKey(fullKey, it)) }
+        }
+        return firstCachedKey(memoryCache, candidates)
+    }
+
+    fun cachedThumbnailRequest(
+        target: MediaImagePurpose,
+        sizePx: Int?,
+        withPlaceholder: Boolean = true,
+    ): ImageRequest =
+        ImageRequest
+            .Builder(context)
+            .data(req)
+            .memoryCacheKey(remoteMemoryKey(fullKey, target))
+            .apply {
+                if (withPlaceholder) placeholderMemoryCacheKey(remotePlaceholderKey(target))
+                if (sizePx != null) {
+                    size(sizePx, sizePx)
+                    scale(Scale.FILL)
+                } else {
+                    size(Size.ORIGINAL)
+                }
+            }.build()
+
     return when (purpose) {
         MediaImagePurpose.LargeTimelineThumbnail,
         MediaImagePurpose.TimelineThumbnail,
         MediaImagePurpose.CompactTimelineThumbnail,
         MediaImagePurpose.DenseTimelineThumbnail,
-        -> {
-            val memoryKey = remoteMemoryKey(fullKey, purpose)
-            val sizePx = requireNotNull(thumbnailSizes.sizeFor(purpose))
-            val placeholderCandidates = purpose
-                .placeholderFallbacks()
-                .map { remoteMemoryKey(fullKey, it) }
-                .distinct()
-                .filter { it != memoryKey }
-            MediaImageRequestPlan(
-                primary = ImageRequest
-                    .Builder(context)
-                    .data(req)
-                    .memoryCacheKey(memoryKey)
-                    .placeholderMemoryCacheKey(firstCachedKey(memoryCache, placeholderCandidates))
-                    .size(sizePx, sizePx)
-                    .scale(Scale.FILL)
-                    .build(),
-            )
-        }
+        -> MediaImageRequestPlan(
+            primary = cachedThumbnailRequest(
+                target = purpose,
+                sizePx = requireNotNull(thumbnailSizes.sizeFor(purpose)),
+            ),
+        )
 
         MediaImagePurpose.DetailPreview -> if (item.isVideo) {
             MediaImageRequestPlan(
-                primary = authenticatedImageRequest(context, urls.detailPreviewUrl, credentials),
-                preview = ImageRequest
-                    .Builder(context)
-                    .data(req)
-                    .memoryCacheKey(remoteMemoryKey(fullKey, MediaImagePurpose.TimelineThumbnail))
-                    .size(thumbnailSizes.canonicalPx, thumbnailSizes.canonicalPx)
-                    .scale(Scale.FILL)
-                    .build(),
+                primary = authenticatedImageRequest(context, urls.videoPosterUrl, credentials),
+                preview = cachedThumbnailRequest(
+                    target = MediaImagePurpose.TimelineThumbnail,
+                    sizePx = thumbnailSizes.canonicalPx,
+                    withPlaceholder = false,
+                ),
             )
         } else {
-            val memoryKey = remoteMemoryKey(fullKey, purpose)
-            val placeholderCandidates = purpose
-                .placeholderFallbacks()
-                .map { remoteMemoryKey(fullKey, it) }
-            MediaImageRequestPlan(
-                primary = ImageRequest
-                    .Builder(context)
-                    .data(req)
-                    .memoryCacheKey(memoryKey)
-                    .placeholderMemoryCacheKey(firstCachedKey(memoryCache, placeholderCandidates))
-                    .size(Size.ORIGINAL)
-                    .build(),
-            )
+            MediaImageRequestPlan(primary = cachedThumbnailRequest(purpose, sizePx = null))
         }
 
-        MediaImagePurpose.Original -> {
-            val placeholderCandidates =
-                listOf(remoteMemoryKey(fullKey, MediaImagePurpose.DetailPreview)) +
-                    purpose.placeholderFallbacks().map { remoteMemoryKey(fullKey, it) }
-            MediaImageRequestPlan(
-                primary = authenticatedImageRequest(context, urls.originalUrl, credentials) {
-                    placeholderMemoryCacheKey(firstCachedKey(memoryCache, placeholderCandidates))
-                },
-            )
-        }
+        MediaImagePurpose.Original -> MediaImageRequestPlan(
+            primary = authenticatedImageRequest(context, urls.originalUrl, credentials) {
+                placeholderMemoryCacheKey(
+                    remotePlaceholderKey(purpose, extraPrefix = MediaImagePurpose.DetailPreview),
+                )
+            },
+        )
     }
 }
 
