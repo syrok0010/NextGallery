@@ -71,8 +71,8 @@ class ThumbnailKeyTest {
     }
 
     private fun thumbnailKey(
-        width: Int = 512,
-        height: Int = 512,
+        width: Int = DEFAULT_THUMBNAIL_SIZE,
+        height: Int = DEFAULT_THUMBNAIL_SIZE,
         etag: String? = "etag",
     ): ThumbnailKey =
         ThumbnailKey(

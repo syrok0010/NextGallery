@@ -47,7 +47,13 @@ fun thumbnailRequest(
         credentials = credentials,
     )
 
-const val DEFAULT_THUMBNAIL_SIZE = 512
+/**
+ * Canonical remote preview box (`1024×1024`, `a=1`) matching Nextcloud Memories' `1024` preview
+ * bucket. `256` is visibly soft on QHD 3-column tiles (`480 px`) and fullscreen viewer
+ * placeholders, while `1024` serves all grid zoom levels (decoded to the screen tile size in RAM)
+ * and the viewer placeholder from a single disk cache entry.
+ */
+const val DEFAULT_THUMBNAIL_SIZE = 1024
 
 internal fun MediaAssetRef.LocalContent.coilCacheKey(): String =
     buildString {
