@@ -470,6 +470,86 @@ class ThumbnailDiskCacheTest {
             assertEquals(Size(Dimension(512), Dimension(512)), qhdTimeline.sizeResolver.size())
         }
 
+    @Test
+    fun remoteViewerPhotoUsesCached1024WithoutDetailPreviewUrl() =
+        runBlocking {
+            val context = InstrumentationRegistry.getInstrumentation().targetContext
+            val credentials =
+                AccountCredentials("https://cloud.example.com", "user", "pass", "user")
+            val photoItem = MediaItem(
+                mediaId = MediaId("remote-42"),
+                dayId = 20_000,
+                displayName = "IMG_0042.jpg",
+                mimeType = "image/jpeg",
+                width = 4000,
+                height = 3000,
+                etag = "etag-42",
+                livePhotoId = null,
+                auid = null,
+                buid = null,
+                sharedBy = null,
+                takenAtEpochSeconds = 1_700_000_000L,
+                isVideo = false,
+                videoDurationSeconds = null,
+                isFavorite = false,
+                isHidden = false,
+                assetRef = MediaAssetRef.MemoriesFile(photoFileId = 42L),
+                indexedAtEpochSeconds = 100L,
+            )
+            val sizes = LocalThumbnailSizes.fromPortraitWidth(1440)
+
+            val photoDetailPlan = mediaImageRequestPlan(
+                context = context,
+                item = photoItem,
+                credentials = credentials,
+                purpose = MediaImagePurpose.DetailPreview,
+                thumbnailSizes = sizes,
+                memoryCache = null,
+            )
+            val detailData = photoDetailPlan.primary.data as ThumbnailRequest
+            assertEquals(DEFAULT_THUMBNAIL_SIZE, detailData.key.width)
+            assertEquals(DEFAULT_THUMBNAIL_SIZE, detailData.key.height)
+            assertEquals(Size.ORIGINAL, photoDetailPlan.primary.sizeResolver.size())
+            assertEquals(null, photoDetailPlan.preview)
+
+            val photoOriginalPlan = mediaImageRequestPlan(
+                context = context,
+                item = photoItem,
+                credentials = credentials,
+                purpose = MediaImagePurpose.Original,
+                thumbnailSizes = sizes,
+                memoryCache = null,
+            )
+            assertEquals(
+                "https://cloud.example.com/apps/memories/api/stream/42",
+                photoOriginalPlan.primary.data,
+            )
+            assertEquals(
+                photoDetailPlan.primary.memoryCacheKey,
+                photoOriginalPlan.primary.placeholderMemoryCacheKey?.key,
+            )
+
+            val videoDetailPlan = mediaImageRequestPlan(
+                context = context,
+                item = photoItem.copy(
+                    mediaId = MediaId("remote-43"),
+                    displayName = "VID_0043.mp4",
+                    mimeType = "video/mp4",
+                    isVideo = true,
+                    assetRef = MediaAssetRef.MemoriesFile(photoFileId = 43L),
+                ),
+                credentials = credentials,
+                purpose = MediaImagePurpose.DetailPreview,
+                thumbnailSizes = sizes,
+                memoryCache = null,
+            )
+            assertEquals(
+                "https://cloud.example.com/apps/memories/api/image/preview/43?x=1600&y=1600&a=1",
+                videoDetailPlan.primary.data,
+            )
+            assertTrue(videoDetailPlan.preview?.data is ThumbnailRequest)
+        }
+
     private fun insertTestJpeg(width: Int, height: Int, name: String): Uri {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val resolver = context.contentResolver
