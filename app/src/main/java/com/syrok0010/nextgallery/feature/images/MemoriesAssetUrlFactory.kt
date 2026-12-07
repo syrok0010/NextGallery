@@ -5,18 +5,13 @@ import com.syrok0010.nextgallery.core.network.NextcloudTransport
 
 private const val PREVIEW_AUTH_QUERY = "a=1"
 
-data class MemoriesImageUrlSet(
-    val thumbnailUrl: String,
-    val detailPreviewUrl: String,
-    val originalUrl: String,
-)
+data class MemoriesImageUrlSet(val detailPreviewUrl: String, val originalUrl: String)
 
 object MemoriesAssetUrlFactory {
     fun urlsFor(assetRef: MediaAssetRef.MemoriesFile, serverUrl: String): MemoriesImageUrlSet {
         val normalizedServerUrl = NextcloudTransport.normalizeServerOrigin(serverUrl)
         val fileId = assetRef.photoFileId
         return MemoriesImageUrlSet(
-            thumbnailUrl = buildPreviewUrl(normalizedServerUrl, fileId, 512),
             detailPreviewUrl = buildPreviewUrl(normalizedServerUrl, fileId, 1600),
             originalUrl = "$normalizedServerUrl/apps/memories/api/stream/$fileId",
         )

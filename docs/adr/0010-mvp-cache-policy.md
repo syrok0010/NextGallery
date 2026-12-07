@@ -43,7 +43,7 @@
 Журнал ручных загрузок (`upload-journal.db`, ADR 0019) вынесен в отдельную Room DB и не входит в эту disposable cache policy: сброс схемы `NextGalleryDatabase` не должен уничтожать активные задания загрузки, а `core/database` не владеет моделью `feature/upload`.
 
 Миниатюры обоих источников хранятся через один класс `ThumbnailDiskCache` поверх `coil3.disk.DiskCache` в `cacheDir` (без Room-таблицы), но в двух независимых LRU-экземплярах:
-- **remote** (`cacheDir/remote-thumbnail-cache`, 200 МБ LRU) — сырые байты `512×512` от Memories по ключу `fileId + size + etag + indexed_at`;
+- **remote** (`cacheDir/remote-thumbnail-cache`, 200 МБ LRU) — канонические `1024×1024` превью от Memories (бакет `1024`) по ключу `fileId + size + etag + indexed_at`; один и тот же файл на диске обслуживает все уровни сетки (декодируясь в RAM под размер плитки) и подложку вьювера;
 - **local** (`cacheDir/local-thumbnail-cache`, 150 МБ LRU) — канонические миниатюры размера `Days3` от ширины экрана по ключу `canonicalSizePx + contentUri + DATE_MODIFIED`.
 
 Раздельные LRU-бюджеты гарантируют, что локальный скролл и разовый преворм никогда не вытеснят скачанные по сети облачные миниатюры, при этом код хранения и eviction — единый.
