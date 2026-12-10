@@ -60,14 +60,10 @@ import kotlinx.serialization.json.Json
 internal fun rememberDeleteAction(
     onConfirmed: (DeletionTargets) -> Unit,
     onStarted: () -> Unit,
-    canManageMedia: (() -> Boolean)? = null,
 ): (DeletionTargets) -> Unit {
     val context = LocalContext.current
     val confirm by rememberUpdatedState(onConfirmed)
     val started by rememberUpdatedState(onStarted)
-    val checkAccess by rememberUpdatedState(
-        canManageMedia ?: { MediaStore.canManageMedia(context) },
-    )
     val preferences = remember(context) {
         context.getSharedPreferences(MEDIA_MANAGEMENT_PREFERENCES, Context.MODE_PRIVATE)
     }
@@ -113,7 +109,8 @@ internal fun rememberDeleteAction(
         val pending = pendingPayload?.let { Json.decodeFromString<PendingDeletion>(it) }
             ?: return@LaunchedEffect
         if (pending.stage != DeletionStage.Ready) return@LaunchedEffect
-        if (!checkAccess() && !preferences.getBoolean(MEDIA_MANAGEMENT_REQUESTED, false)) {
+        val canManageMedia = MediaStore.canManageMedia(context)
+        if (!canManageMedia && !preferences.getBoolean(MEDIA_MANAGEMENT_REQUESTED, false)) {
             preferences.edit().putBoolean(MEDIA_MANAGEMENT_REQUESTED, true).apply()
             pendingPayload = Json.encodeToString(pending.copy(stage = DeletionStage.Access))
             try {

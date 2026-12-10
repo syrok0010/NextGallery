@@ -2,7 +2,9 @@ package com.syrok0010.nextgallery.feature.deletion
 
 import android.app.Activity
 import android.content.ContentValues
+import android.content.Context
 import android.content.Intent
+import android.os.ParcelFileDescriptor
 import android.provider.MediaStore
 import android.provider.Settings
 import androidx.activity.compose.LocalActivityResultRegistryOwner
@@ -21,15 +23,45 @@ import com.syrok0010.nextgallery.app.ui.rememberOperationStatus
 import com.syrok0010.nextgallery.core.media.MediaId
 import com.syrok0010.nextgallery.feature.collection.MediaSelection
 import com.syrok0010.nextgallery.feature.collection.rememberMediaSelection
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 
 class DeleteActionRestorationTest {
     @get:Rule val rule = createComposeRule()
+    private val instrumentation get() = InstrumentationRegistry.getInstrumentation()
+    private val context get() = instrumentation.targetContext
+    private val preferences get() = context.getSharedPreferences(MEDIA_MANAGEMENT_PREFERENCES, Context.MODE_PRIVATE)
+
+    @Before fun resetAccess() {
+        setMediaAccess(false)
+        preferences.edit().clear().commit()
+    }
+
+    @After fun resetPermissionState() {
+        setMediaAccessMode("default")
+        preferences.edit().clear().commit()
+    }
+
+    private fun setMediaAccess(granted: Boolean) {
+        setMediaAccessMode(if (granted) "allow" else "ignore")
+        assertEquals(granted, MediaStore.canManageMedia(context))
+    }
+
+    private fun setMediaAccessMode(mode: String) {
+        // Permission setup belongs to the isolated instrumentation package, never preview/debug.
+        check(context.packageName.endsWith(".automation"))
+        val descriptor = instrumentation.uiAutomation.executeShellCommand(
+            "cmd appops set --uid ${context.packageName} MANAGE_MEDIA $mode",
+        )
+        val output = ParcelFileDescriptor.AutoCloseInputStream(descriptor).bufferedReader().use { it.readText() }
+        check(output.isBlank()) { output }
+    }
 
     @Test fun confirmedResultClearsRestoredSelection() = checkRestoredResult(Activity.RESULT_OK)
 
@@ -39,6 +71,7 @@ class DeleteActionRestorationTest {
         )
 
     private fun checkRestoredResult(resultCode: Int) {
+        setMediaAccess(true)
         val resolver = InstrumentationRegistry.getInstrumentation().targetContext.contentResolver
         val uri = requireNotNull(
             resolver.insert(
@@ -63,7 +96,7 @@ class DeleteActionRestorationTest {
             restoration.setContent {
                 CompositionLocalProvider(LocalActivityResultRegistryOwner provides owner) {
                     val currentSelection = rememberMediaSelection()
-                    val action = rememberDeleteAction(confirmed::add, currentSelection::clear, canManageMedia = { true })
+                    val action = rememberDeleteAction(confirmed::add, currentSelection::clear)
                     val operations = rememberOperationStatus(sources = emptyList())
                     SideEffect {
                         selection = currentSelection
@@ -120,9 +153,6 @@ class DeleteActionRestorationTest {
         checkAccessReturn(granted = false, trashResult = Activity.RESULT_CANCELED)
 
     private fun checkAccessReturn(granted: Boolean, trashResult: Int) {
-        val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val preferences = context.getSharedPreferences(MEDIA_MANAGEMENT_PREFERENCES, 0)
-        preferences.edit().clear().commit()
         val resolver = context.contentResolver
         val uri = requireNotNull(resolver.insert(
             MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
@@ -133,8 +163,6 @@ class DeleteActionRestorationTest {
             },
         ))
         try {
-            var access = false
-            var checks = 0
             var starts = 0
             val confirmed = mutableListOf<DeletionTargets>()
             val registry = TrashRegistry()
@@ -152,10 +180,6 @@ class DeleteActionRestorationTest {
                         onStarted = {
                             starts++
                             currentSelection.clear()
-                        },
-                        canManageMedia = {
-                            checks++
-                            access
                         },
                     )
                     SideEffect {
@@ -186,9 +210,9 @@ class DeleteActionRestorationTest {
                 assertEquals(0, starts)
             }
             restoration.emulateSavedInstanceStateRestore()
+            setMediaAccess(granted)
             rule.runOnIdle {
                 assertEquals(1, registry.requests.size)
-                access = granted
                 // Settings returns no grant result: deliberately use the opposite result code.
                 registry.dispatchResult(
                     registry.requests.first(),
@@ -197,7 +221,6 @@ class DeleteActionRestorationTest {
                 )
             }
             rule.runOnIdle {
-                assertEquals(2, checks)
                 assertEquals(2, registry.requests.size)
                 assertTrue(registry.contracts.last() is ActivityResultContracts.StartIntentSenderForResult)
                 assertTrue(confirmed.isEmpty())
@@ -240,9 +263,7 @@ class DeleteActionRestorationTest {
         lateinit var delete: (DeletionTargets) -> Unit
         rule.setContent {
             CompositionLocalProvider(LocalActivityResultRegistryOwner provides owner) {
-                val action = rememberDeleteAction(confirmed::add, { starts++ }, canManageMedia = {
-                    error("Cloud deletion must not check media access")
-                })
+                val action = rememberDeleteAction(confirmed::add, { starts++ })
                 SideEffect { delete = action }
             }
         }
