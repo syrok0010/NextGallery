@@ -36,6 +36,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -68,15 +69,17 @@ internal fun rememberDeleteAction(
         context.getSharedPreferences(MEDIA_MANAGEMENT_PREFERENCES, Context.MODE_PRIVATE)
     }
     // Both the fixed targets and the external activity being awaited survive recreation.
-    var pendingPayload by rememberSaveable { mutableStateOf<String?>(null) }
+    var pending by rememberSaveable(stateSaver = PendingDeletionSaver) {
+        mutableStateOf<PendingDeletion?>(null)
+    }
     val trashLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartIntentSenderForResult(),
     ) { result ->
-        val pending = pendingPayload?.let { Json.decodeFromString<PendingDeletion>(it) }
-        if (pending?.stage == DeletionStage.Trash) {
-            pendingPayload = null
+        val request = pending
+        if (request?.stage == DeletionStage.Trash) {
+            pending = null
             if (result.resultCode == Activity.RESULT_OK) {
-                confirm(pending.targets)
+                confirm(request.targets)
                 started()
             }
         }
@@ -85,34 +88,33 @@ internal fun rememberDeleteAction(
         ActivityResultContracts.StartActivityForResult(),
     ) {
         // Settings has no result contract. Recheck canManageMedia in Ready, including on denial.
-        val pending = pendingPayload?.let { Json.decodeFromString<PendingDeletion>(it) }
-        if (pending?.stage == DeletionStage.Access) {
-            pendingPayload = Json.encodeToString(pending.copy(stage = DeletionStage.Ready))
+        val request = pending
+        if (request?.stage == DeletionStage.Access) {
+            pending = request.copy(stage = DeletionStage.Ready)
         }
     }
-    fun sendToTrash(pending: PendingDeletion) {
+    fun sendToTrash(request: PendingDeletion) {
         try {
-            val request = MediaStore.createTrashRequest(
+            val trashRequest = MediaStore.createTrashRequest(
                 context.contentResolver,
-                pending.targets.contentUris.map(Uri::parse),
+                request.targets.contentUris.map(Uri::parse),
                 true,
             )
-            pendingPayload = Json.encodeToString(pending.copy(stage = DeletionStage.Trash))
-            trashLauncher.launch(IntentSenderRequest.Builder(request.intentSender).build())
+            pending = request.copy(stage = DeletionStage.Trash)
+            trashLauncher.launch(IntentSenderRequest.Builder(trashRequest.intentSender).build())
         } catch (_: IllegalArgumentException) {
             // MediaStore rejects items that disappeared or are not media rows.
-            pendingPayload = null
+            pending = null
             Toast.makeText(context, R.string.delete_phone_failed, Toast.LENGTH_LONG).show()
         }
     }
-    LaunchedEffect(pendingPayload) {
-        val pending = pendingPayload?.let { Json.decodeFromString<PendingDeletion>(it) }
-            ?: return@LaunchedEffect
-        if (pending.stage != DeletionStage.Ready) return@LaunchedEffect
+    LaunchedEffect(pending) {
+        val request = pending ?: return@LaunchedEffect
+        if (request.stage != DeletionStage.Ready) return@LaunchedEffect
         val canManageMedia = MediaStore.canManageMedia(context)
         if (!canManageMedia && !preferences.getBoolean(MEDIA_MANAGEMENT_REQUESTED, false)) {
             preferences.edit().putBoolean(MEDIA_MANAGEMENT_REQUESTED, true).apply()
-            pendingPayload = Json.encodeToString(pending.copy(stage = DeletionStage.Access))
+            pending = request.copy(stage = DeletionStage.Access)
             try {
                 accessLauncher.launch(
                     Intent(
@@ -122,15 +124,15 @@ internal fun rememberDeleteAction(
                 )
             } catch (_: ActivityNotFoundException) {
                 // Some devices may omit this settings screen; keep the standard trash path.
-                sendToTrash(pending)
+                sendToTrash(request)
             }
         } else {
-            sendToTrash(pending)
+            sendToTrash(request)
         }
     }
     return { targets ->
         when {
-            pendingPayload != null -> Unit
+            pending != null -> Unit
 
             targets.contentUris.size > MAX_TRASH_REQUEST ->
                 Toast
@@ -145,7 +147,7 @@ internal fun rememberDeleteAction(
                 started()
             }
 
-            else -> pendingPayload = Json.encodeToString(PendingDeletion(targets))
+            else -> pending = PendingDeletion(targets)
         }
     }
 }
@@ -154,6 +156,11 @@ internal fun rememberDeleteAction(
 private data class PendingDeletion(
     val targets: DeletionTargets,
     val stage: DeletionStage = DeletionStage.Ready,
+)
+
+private val PendingDeletionSaver = Saver<PendingDeletion?, String>(
+    save = { pending -> pending?.let { Json.encodeToString(it) } },
+    restore = { Json.decodeFromString<PendingDeletion>(it) },
 )
 
 @Serializable
