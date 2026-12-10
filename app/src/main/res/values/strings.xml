@@ -167,6 +167,10 @@
     <string name="delete_cloud_checking_note">Checking the Nextcloud trash… If you delete now, the cloud copies stay.</string>
     <string name="delete_cloud_unreachable_note">Couldn\'t reach Nextcloud: the cloud copies stay.</string>
     <string name="delete_confirm">Delete</string>
+    <string name="delete_media_access_title">Fewer deletion confirmations</string>
+    <string name="delete_media_access_message">Allow NextGallery to move photos and videos to the Android trash without extra system confirmations. This requires enabling media management in Android settings. This access is optional: without it, Android will keep asking you to confirm each deletion.</string>
+    <string name="delete_media_access_settings">Open settings</string>
+    <string name="delete_media_access_continue">Continue without access</string>
     <string name="delete_phone_failed">Couldn\'t move the phone files to the trash</string>
     <string name="delete_progress">Deleting from the cloud: %1$d of %2$d</string>
     <string name="delete_progress_phone">Moving to the phone trash</string>

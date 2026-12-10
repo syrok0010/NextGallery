@@ -108,6 +108,28 @@ internal fun rememberDeleteAction(
             sendToTrash(request.targets)
         }
     }
+    fun openAccessSettings(targets: DeletionTargets) {
+        pending = PendingDeletion(targets, DeletionStage.Access)
+        try {
+            accessLauncher.launch(
+                Intent(
+                    Settings.ACTION_REQUEST_MANAGE_MEDIA,
+                    Uri.parse("package:${context.packageName}"),
+                ),
+            )
+        } catch (_: ActivityNotFoundException) {
+            // Some devices may omit this settings screen; keep the standard trash path.
+            sendToTrash(targets)
+        }
+    }
+    val offer = pending?.takeIf { it.stage == DeletionStage.AccessOffer }
+    if (offer != null) {
+        MediaManagementAccessDialog(
+            onDismiss = { pending = null },
+            onOpenSettings = { openAccessSettings(offer.targets) },
+            onContinue = { sendToTrash(offer.targets) },
+        )
+    }
     return { targets ->
         when {
             pending != null -> Unit
@@ -126,20 +148,9 @@ internal fun rememberDeleteAction(
             }
 
             !MediaStore.canManageMedia(context) &&
-                !preferences.getBoolean(MEDIA_MANAGEMENT_REQUESTED, false) -> {
-                preferences.edit().putBoolean(MEDIA_MANAGEMENT_REQUESTED, true).apply()
-                pending = PendingDeletion(targets, DeletionStage.Access)
-                try {
-                    accessLauncher.launch(
-                        Intent(
-                            Settings.ACTION_REQUEST_MANAGE_MEDIA,
-                            Uri.parse("package:${context.packageName}"),
-                        ),
-                    )
-                } catch (_: ActivityNotFoundException) {
-                    // Some devices may omit this settings screen; keep the standard trash path.
-                    sendToTrash(targets)
-                }
+                !preferences.getBoolean(MEDIA_MANAGEMENT_OFFERED, false) -> {
+                preferences.edit().putBoolean(MEDIA_MANAGEMENT_OFFERED, true).apply()
+                pending = PendingDeletion(targets, DeletionStage.AccessOffer)
             }
 
             else -> sendToTrash(targets)
@@ -156,10 +167,33 @@ private val PendingDeletionSaver = Saver<PendingDeletion?, String>(
 )
 
 @Serializable
-private enum class DeletionStage { Access, Trash }
+private enum class DeletionStage { AccessOffer, Access, Trash }
 
 internal const val MEDIA_MANAGEMENT_PREFERENCES = "deletion_permissions"
-internal const val MEDIA_MANAGEMENT_REQUESTED = "manage_media_requested"
+internal const val MEDIA_MANAGEMENT_OFFERED = "manage_media_offered"
+
+@Composable
+private fun MediaManagementAccessDialog(
+    onDismiss: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onContinue: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.delete_media_access_title)) },
+        text = { Text(stringResource(R.string.delete_media_access_message)) },
+        confirmButton = {
+            TextButton(onClick = onOpenSettings) {
+                Text(stringResource(R.string.delete_media_access_settings))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onContinue) {
+                Text(stringResource(R.string.delete_media_access_continue))
+            }
+        },
+    )
+}
 
 /**
  * Confirms what goes where; the scope choice appears only when some objects have both copies.
