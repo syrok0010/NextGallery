@@ -31,7 +31,6 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -84,50 +83,29 @@ internal fun rememberDeleteAction(
             }
         }
     }
-    val accessLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.StartActivityForResult(),
-    ) {
-        // Settings has no result contract. Recheck canManageMedia in Ready, including on denial.
-        val request = pending
-        if (request?.stage == DeletionStage.Access) {
-            pending = request.copy(stage = DeletionStage.Ready)
-        }
-    }
-    fun sendToTrash(request: PendingDeletion) {
+    fun sendToTrash(targets: DeletionTargets) {
         try {
-            val trashRequest = MediaStore.createTrashRequest(
+            val request = MediaStore.createTrashRequest(
                 context.contentResolver,
-                request.targets.contentUris.map(Uri::parse),
+                targets.contentUris.map(Uri::parse),
                 true,
             )
-            pending = request.copy(stage = DeletionStage.Trash)
-            trashLauncher.launch(IntentSenderRequest.Builder(trashRequest.intentSender).build())
+            pending = PendingDeletion(targets, DeletionStage.Trash)
+            trashLauncher.launch(IntentSenderRequest.Builder(request.intentSender).build())
         } catch (_: IllegalArgumentException) {
             // MediaStore rejects items that disappeared or are not media rows.
             pending = null
             Toast.makeText(context, R.string.delete_phone_failed, Toast.LENGTH_LONG).show()
         }
     }
-    LaunchedEffect(pending) {
-        val request = pending ?: return@LaunchedEffect
-        if (request.stage != DeletionStage.Ready) return@LaunchedEffect
-        val canManageMedia = MediaStore.canManageMedia(context)
-        if (!canManageMedia && !preferences.getBoolean(MEDIA_MANAGEMENT_REQUESTED, false)) {
-            preferences.edit().putBoolean(MEDIA_MANAGEMENT_REQUESTED, true).apply()
-            pending = request.copy(stage = DeletionStage.Access)
-            try {
-                accessLauncher.launch(
-                    Intent(
-                        Settings.ACTION_REQUEST_MANAGE_MEDIA,
-                        Uri.parse("package:${context.packageName}"),
-                    ),
-                )
-            } catch (_: ActivityNotFoundException) {
-                // Some devices may omit this settings screen; keep the standard trash path.
-                sendToTrash(request)
-            }
-        } else {
-            sendToTrash(request)
+    val accessLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) {
+        // Settings has no grant result. MediaStore checks current access for the trash request:
+        // with MANAGE_MEDIA it skips confirmation; without access it asks the user as usual.
+        val request = pending
+        if (request?.stage == DeletionStage.Access) {
+            sendToTrash(request.targets)
         }
     }
     return { targets ->
@@ -147,16 +125,30 @@ internal fun rememberDeleteAction(
                 started()
             }
 
-            else -> pending = PendingDeletion(targets)
+            !MediaStore.canManageMedia(context) &&
+                !preferences.getBoolean(MEDIA_MANAGEMENT_REQUESTED, false) -> {
+                preferences.edit().putBoolean(MEDIA_MANAGEMENT_REQUESTED, true).apply()
+                pending = PendingDeletion(targets, DeletionStage.Access)
+                try {
+                    accessLauncher.launch(
+                        Intent(
+                            Settings.ACTION_REQUEST_MANAGE_MEDIA,
+                            Uri.parse("package:${context.packageName}"),
+                        ),
+                    )
+                } catch (_: ActivityNotFoundException) {
+                    // Some devices may omit this settings screen; keep the standard trash path.
+                    sendToTrash(targets)
+                }
+            }
+
+            else -> sendToTrash(targets)
         }
     }
 }
 
 @Serializable
-private data class PendingDeletion(
-    val targets: DeletionTargets,
-    val stage: DeletionStage = DeletionStage.Ready,
-)
+private data class PendingDeletion(val targets: DeletionTargets, val stage: DeletionStage)
 
 private val PendingDeletionSaver = Saver<PendingDeletion?, String>(
     save = { pending -> pending?.let { Json.encodeToString(it) } },
@@ -164,7 +156,7 @@ private val PendingDeletionSaver = Saver<PendingDeletion?, String>(
 )
 
 @Serializable
-private enum class DeletionStage { Ready, Access, Trash }
+private enum class DeletionStage { Access, Trash }
 
 internal const val MEDIA_MANAGEMENT_PREFERENCES = "deletion_permissions"
 internal const val MEDIA_MANAGEMENT_REQUESTED = "manage_media_requested"
