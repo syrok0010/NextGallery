@@ -187,6 +187,10 @@ class MediaLibraryCoordinatorTest {
             this.items = this.items.filterNot { it.contentUri() in uris } + items
         }
 
+        override suspend fun removeLocalCopies(contentUris: Set<String>) {
+            items = items.filterNot { it.contentUri() in contentUris }
+        }
+
         override suspend fun finishLocalMediaReconciliation(contentUris: Set<String>) {
             items = items.filter { it.contentUri() in contentUris }
         }

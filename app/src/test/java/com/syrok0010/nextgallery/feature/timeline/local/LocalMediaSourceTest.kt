@@ -508,6 +508,10 @@ class LocalMediaSourceTest {
                 .sortedByDescending { it.takenAtEpochSeconds }
         }
 
+        override suspend fun removeLocalCopies(contentUris: Set<String>) {
+            items = items.filterNot { it.localContentUri() in contentUris }
+        }
+
         override suspend fun finishLocalMediaReconciliation(contentUris: Set<String>) {
             items = items.filter { it.localContentUri() in contentUris }
         }

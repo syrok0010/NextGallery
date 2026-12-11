@@ -15,6 +15,7 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.channels.SendChannel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.channelFlow
@@ -25,6 +26,10 @@ import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.NonCancellable
 import kotlinx.serialization.Serializable
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
@@ -83,6 +88,7 @@ fun interface LocalMediaChangeObserver {
 interface LocalMediaProjectionStore {
     suspend fun loadLocalMediaProjection(): List<MediaItem>
     suspend fun saveLocalMediaBatch(items: List<MediaItem>)
+    suspend fun removeLocalCopies(contentUris: Set<String>)
     suspend fun finishLocalMediaReconciliation(contentUris: Set<String>)
 }
 
@@ -97,6 +103,18 @@ class LocalMediaSource(
     private val computationDispatcher: CoroutineDispatcher = Dispatchers.Default,
     private val publicationInterval: Duration = 250.milliseconds,
 ) {
+    // Serialize projection writes with trash, never with the MediaStore read itself.
+    private val writes = Mutex()
+    private var active: Catalog? = null
+
+    internal suspend fun copiesTrashed(uris: Set<String>) = withContext(computationDispatcher) {
+        if (uris.isEmpty()) return@withContext
+        writes.withLock {
+            active?.remove(uris)
+            projectionStore.removeLocalCopies(uris)
+        }
+    }
+
     /**
      * Publishes local media while [access] is [LocalMediaPermissionMode.Full].
      * Any other mode (including null) publishes an empty index and stops MediaStore work.
@@ -111,26 +129,106 @@ class LocalMediaSource(
                 return@collectLatest
             }
 
-            var publishedItems = runCatching {
-                projectionStore.loadLocalMediaProjection()
-            }.getOrDefault(emptyList())
-            var initialScan = publishedItems.isEmpty()
-            send(LocalMediaIndexState(items = publishedItems, progress = null, initial = initialScan))
+            val catalog = Catalog(channel)
+            try {
+                writes.withLock {
+                    check(active == null) { "Local indexing already running" }
+                    catalog.loadCache()
+                    active = catalog
+                }
+                catalog.run(reconcileRequests)
+            } finally {
+                withContext(NonCancellable) {
+                    writes.withLock { if (active === catalog) active = null }
+                }
+            }
+        }
+    }.flowOn(computationDispatcher)
 
-            suspend fun reconcile() {
-                val itemsByUri = publishedItems.associateByTo(linkedMapOf()) { it.localContentUri() }
-                val seenUris = mutableSetOf<String>()
-                var dirty = false
-                var lastPublication = TimeSource.Monotonic.markNow()
-                var completed = false
+    /** One full-access interval. Cache, trash and scan batches publish through the same writer. */
+    private inner class Catalog(private val output: SendChannel<LocalMediaIndexState>) {
+        private val removed = mutableSetOf<String>()
+        private var published = LocalMediaIndexState(emptyList(), progress = null)
+        private var initialScan = false
 
-                reader.readBatches(batchSize).collect { batch ->
+        private suspend fun publish(state: LocalMediaIndexState) {
+            published = state
+            output.send(state)
+        }
+
+        suspend fun loadCache() {
+            val cached = runCatching { projectionStore.loadLocalMediaProjection() }.getOrDefault(emptyList())
+            initialScan = cached.isEmpty()
+            publish(LocalMediaIndexState(cached, progress = null, initial = initialScan))
+        }
+
+        suspend fun remove(uris: Set<String>) {
+            removed.addAll(uris)
+            publish(published.copy(items = published.items.filterNot { it.localContentUri() in uris }))
+        }
+
+        private suspend fun publishFailure() = writes.withLock {
+            publish(LocalMediaIndexState(published.items, progress = null, failure = true))
+        }
+
+        suspend fun run(reconcileRequests: Flow<Unit>) = coroutineScope {
+            val reconcileTriggers = Channel<Unit>(Channel.CONFLATED)
+            launch(start = CoroutineStart.UNDISPATCHED) {
+                changeObserver.changes().debounce(changeDebounce).collect {
+                    reconcileTriggers.trySend(Unit)
+                }
+            }
+            launch(start = CoroutineStart.UNDISPATCHED) {
+                reconcileRequests.collect {
+                    reconcileTriggers.trySend(Unit)
+                }
+            }
+            var volumeRetries = 0
+            reconcileTriggers.trySend(Unit)
+            for (ignored in reconcileTriggers) {
+                try {
+                    reconcile()
+                    volumeRetries = 0
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: MediaStoreChangedDuringScanException) {
+                    if (volumeRetries < MAX_VOLUME_RETRIES) {
+                        volumeRetries += 1
+                        reconcileTriggers.trySend(Unit)
+                    } else {
+                        volumeRetries = 0
+                        publishFailure()
+                    }
+                } catch (_: Exception) {
+                    volumeRetries = 0
+                    publishFailure()
+                }
+            }
+        }
+
+        private suspend fun reconcile() {
+            // A new query can see files restored from trash. An old cursor cannot undo a deletion.
+            val itemsByUri = writes.withLock {
+                removed.clear()
+                published.items.associateByTo(linkedMapOf()) { it.localContentUri() }
+            }
+            val seenUris = mutableSetOf<String>()
+            var dirty = false
+            var lastPublication = TimeSource.Monotonic.markNow()
+            var completed = false
+
+            reader.readBatches(batchSize).collect { batch ->
+                writes.withLock {
                     check(!completed) { "MediaStore emitted data after completion" }
-                    val mappedItems = mapMetadata(batch.metadata, itemsByUri)
+                    val metadata = if (removed.isEmpty()) batch.metadata else {
+                        removed.forEach(itemsByUri::remove)
+                        batch.metadata.filterNot { it.contentUri in removed }
+                    }
+                    val mappedItems = mapMetadata(metadata, itemsByUri)
                     val changedItems = mappedItems.filter { itemsByUri[it.localContentUri()] != it }
                     projectionStore.saveLocalMediaBatch(changedItems)
                     // A row without usable timeline metadata still proves the source exists.
-                    seenUris.addAll(batch.metadata.map { it.contentUri })
+                    seenUris.addAll(metadata.map { it.contentUri })
                     mappedItems.forEach { item ->
                         val uri = item.localContentUri()
                         itemsByUri[uri] = item
@@ -139,64 +237,30 @@ class LocalMediaSource(
                     completed = batch.progress.indexedCount >= batch.progress.totalCount
                     if (completed) {
                         seenUris.addAll(batch.unavailableContentUris)
+                        seenUris.removeAll(removed)
                         projectionStore.finishLocalMediaReconciliation(seenUris)
                         dirty = itemsByUri.keys.retainAll(seenUris) || dirty
                     }
                     if (dirty && (completed || lastPublication.elapsedNow() >= publicationInterval)) {
-                        publishedItems = itemsByUri.values.toList().sortedForTimeline()
+                        published = published.copy(items = itemsByUri.values.toList().sortedForTimeline())
                         dirty = false
                         lastPublication = TimeSource.Monotonic.markNow()
                     }
                     val scanningInitial = initialScan
                     if (completed) initialScan = false
-                    send(
+                    publish(
                         LocalMediaIndexState(
-                            publishedItems,
+                            published.items,
                             if (completed) null else batch.progress,
                             processed = batch.progress,
                             initial = !completed && scanningInitial,
                         ),
                     )
                 }
-                check(completed) { "MediaStore scan ended without a complete result" }
             }
-
-            coroutineScope {
-                val reconcileTriggers = Channel<Unit>(Channel.CONFLATED)
-                launch(start = CoroutineStart.UNDISPATCHED) {
-                    changeObserver.changes().debounce(changeDebounce).collect {
-                        reconcileTriggers.trySend(Unit)
-                    }
-                }
-                launch(start = CoroutineStart.UNDISPATCHED) {
-                    reconcileRequests.collect {
-                        reconcileTriggers.trySend(Unit)
-                    }
-                }
-                var volumeRetries = 0
-                reconcileTriggers.trySend(Unit)
-                for (ignored in reconcileTriggers) {
-                    try {
-                        reconcile()
-                        volumeRetries = 0
-                    } catch (cancelled: CancellationException) {
-                        throw cancelled
-                    } catch (_: MediaStoreChangedDuringScanException) {
-                        if (volumeRetries < MAX_VOLUME_RETRIES) {
-                            volumeRetries += 1
-                            reconcileTriggers.trySend(Unit)
-                        } else {
-                            volumeRetries = 0
-                            send(LocalMediaIndexState(publishedItems, progress = null, failure = true))
-                        }
-                    } catch (_: Exception) {
-                        volumeRetries = 0
-                        send(LocalMediaIndexState(publishedItems, progress = null, failure = true))
-                    }
-                }
-            }
+            check(completed) { "MediaStore scan ended without a complete result" }
         }
-    }.flowOn(computationDispatcher)
+    }
 
     private suspend fun mapMetadata(
         metadata: List<LocalMediaMetadata>,
