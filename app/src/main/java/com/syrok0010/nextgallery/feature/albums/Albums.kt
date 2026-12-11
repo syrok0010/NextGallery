@@ -142,8 +142,12 @@ internal class Albums(
 
     @MainThread
     fun refreshCatalog() {
-        catalogRefreshes.update { it + 1 }
+        refreshRemoteCatalog()
         refreshLocal()
+    }
+
+    private fun refreshRemoteCatalog() {
+        catalogRefreshes.update { it + 1 }
     }
 
     @MainThread
@@ -211,11 +215,14 @@ internal class Albums(
         entries.forEach { (location, entry) ->
             if (entry.state.value.items.any { it.remoteFileId in fileIds }) {
                 applyRemoved(location, fileIds)
+            } else if (entry.job?.isActive == true) {
+                // A later batch from an older response may still contain the deleted file.
+                load(location, entry)
             } else if (!entry.loaded) {
                 entry.stale = true
             }
         }
-        refreshCatalog()
+        refreshRemoteCatalog()
     }
 
     private fun resolveRemovalMembers(
@@ -282,7 +289,12 @@ internal class Albums(
         try {
             val location = when (target) {
                 is AlbumTarget.Existing -> target.location
-                is AlbumTarget.New -> remote.create(target.name.trim()).also { refreshCatalog() }
+
+                is AlbumTarget.New ->
+                    remote
+                        .create(
+                            target.name.trim(),
+                        ).also { refreshRemoteCatalog() }
             }
             val address = AlbumAddress.of(location)
             if (address == null || address.owner != credentials.userId) {
@@ -318,7 +330,7 @@ internal class Albums(
         if (ids.isEmpty()) return
         val entry = entries[location]
         if (entry == null) {
-            refreshCatalog()
+            refreshRemoteCatalog()
             return
         }
         entry.job?.cancel()
@@ -339,7 +351,7 @@ internal class Albums(
             updateCatalogSummary(location, merged)
         } else {
             entry.stale = true
-            refreshCatalog()
+            refreshRemoteCatalog()
             if (entry.state.subscriptionCount.value > 0) load(location, entry)
         }
     }
@@ -348,7 +360,7 @@ internal class Albums(
         if (ids.isEmpty()) return
         val entry = entries[location]
         if (entry == null) {
-            refreshCatalog()
+            refreshRemoteCatalog()
             return
         }
         entry.job?.cancel()
@@ -372,7 +384,7 @@ internal class Albums(
             updateCatalogSummary(location, remaining)
         } else {
             entry.stale = true
-            refreshCatalog()
+            refreshRemoteCatalog()
         }
     }
 
@@ -382,7 +394,7 @@ internal class Albums(
             entry.stale = true
             if (entry.state.subscriptionCount.value > 0) load(location, entry)
         }
-        refreshCatalog()
+        refreshRemoteCatalog()
     }
 
     private fun entry(location: AlbumLocation.Remote): Entry =

@@ -191,7 +191,8 @@ internal class MediaDeletionRepository(
     private val phoneTrash: PhoneTrashCheck,
     private val scope: CoroutineScope,
     private val onCloudDeleted: (Set<Long>) -> Unit = {},
-    private val onDeleted: () -> Unit,
+    private val onPhoneTrashed: suspend (Set<String>) -> Unit = {},
+    private val onPhoneReconciliationNeeded: () -> Unit = {},
 ) : OperationStatusSource {
     private val mutableState = MutableStateFlow(DeletionState())
     val state = mutableState.asStateFlow()
@@ -228,31 +229,13 @@ internal class MediaDeletionRepository(
         }
         scope.launch(operationParent) {
             deletionMutex.withLock {
-                val phoneTrashed = if (targets.contentUris.isEmpty()) {
-                    0
-                } else {
-                    try {
-                        val trashed = phoneTrash.trashed(targets.contentUris)
-                        // The copies are gone: their links to cloud copies go with them.
-                        identities.forget(
-                            trashed.map { uri ->
-                                MediaSourceIdentity(MediaSourceKind.Local, targets.phoneSources[uri] ?: uri)
-                            },
-                        )
-                        trashed.size
-                    } catch (cancelled: CancellationException) {
-                        throw cancelled
-                    } catch (_: Exception) {
-                        // The dialog was confirmed; an unreadable result is not reported as failure.
-                        targets.contentUris.size
-                    }
-                }
+                val phoneTrashed = applyPhoneTrash(targets)
                 val (cloud, deletedCloudIds) = if (fileIds.isEmpty()) {
                     CloudDeleteResult(deleted = 0, failed = 0) to emptySet()
                 } else {
                     deleteCloud(credentials, fileIds)
                 }
-                if (deletedCloudIds.isNotEmpty()) library.forgetRemote(deletedCloudIds)
+                if (deletedCloudIds.isNotEmpty()) onCloudDeleted(deletedCloudIds)
                 val done = DeletionResult(
                     phoneTrashed = phoneTrashed,
                     cloud = cloud,
@@ -270,8 +253,6 @@ internal class MediaDeletionRepository(
                         unseen = state.unseen?.plus(done) ?: done,
                     )
                 }
-                if (deletedCloudIds.isNotEmpty()) onCloudDeleted(deletedCloudIds)
-                onDeleted()
             }
         }
     }
@@ -291,6 +272,31 @@ internal class MediaDeletionRepository(
         consume()
     }
 
+
+    private suspend fun applyPhoneTrash(targets: DeletionTargets): Int {
+        if (targets.contentUris.isEmpty()) return 0
+        val trashed = try {
+            phoneTrash.trashed(targets.contentUris)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            // Preserve the system confirmation result, but never hide unverified URIs.
+            onPhoneReconciliationNeeded()
+            return targets.contentUris.size
+        }
+        if (trashed.isEmpty()) return 0
+        val sources = trashed.mapTo(mutableSetOf()) { targets.phoneSources[it] ?: it }
+        try {
+            onPhoneTrashed(sources)
+            identities.forget(sources.map { MediaSourceIdentity(MediaSourceKind.Local, it) })
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            // A cache write failure cannot change the confirmed count of a partial deletion.
+            onPhoneReconciliationNeeded()
+        }
+        return trashed.size
+    }
 
     private suspend fun deleteCloud(
         credentials: AccountCredentials,

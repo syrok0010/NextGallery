@@ -68,6 +68,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.koin.core.module.dsl.viewModel
 import org.koin.core.qualifier.named
 import org.koin.dsl.bind
@@ -229,10 +231,14 @@ private fun uploadQueue(
         journal,
         source::snapshot,
         UploadFollowUps(
-            UploadedCopiesFollowUp(identities),
+            UploadedCopiesFollowUp(identities) { uri, fileId ->
+                withContext(
+                    Dispatchers.Main.immediate,
+                ) { library.uploaded(uri, fileId) }
+            },
             AlbumUploadFollowUp(albums),
         ),
-        refreshLibrary = coordinator::refresh,
+        refreshLibrary = { scope.launch { coordinator.refreshRemote() } },
         schedule = { UploadWorker.schedule(context) },
         restart = { UploadWorker.schedule(context, now = true) },
     )
@@ -253,8 +259,12 @@ private fun mediaDeletion(
     identities,
     AndroidPhoneTrash(context.contentResolver),
     scope,
-    onCloudDeleted = albums::onCloudDeleted,
-    onDeleted = coordinator::refresh,
+    onCloudDeleted = { ids ->
+        coordinator.remoteCopiesDeleted(ids)
+        albums.onCloudDeleted(ids)
+    },
+    onPhoneTrashed = coordinator::localCopiesTrashed,
+    onPhoneReconciliationNeeded = coordinator::refreshLocal,
 )
 private fun libraryCoordinator(
     library: MediaLibraryIndex,

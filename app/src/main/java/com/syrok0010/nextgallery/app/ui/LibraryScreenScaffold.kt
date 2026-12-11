@@ -14,7 +14,6 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.syrok0010.nextgallery.R
-import com.syrok0010.nextgallery.app.library.MediaLibraryCoordinator
 import com.syrok0010.nextgallery.feature.library.LocalLibraryStatus
 import com.syrok0010.nextgallery.feature.library.MediaLibraryIndex
 import com.syrok0010.nextgallery.router.AppNavigator
@@ -25,11 +24,10 @@ import org.koin.compose.koinInject
 internal fun LibraryScreenScaffold(
     destination: TopLevelDestination,
     viewerVisible: Boolean = false,
-    onRefresh: () -> Unit = {},
+    onRefresh: () -> Unit,
     isSubscreen: Boolean = false,
     title: String? = null,
     navigator: AppNavigator = koinInject(),
-    library: MediaLibraryCoordinator = koinInject(),
     libraryIndex: MediaLibraryIndex = koinInject(),
     operations: OperationStatus = rememberOperationStatus(),
     content: @Composable BoxScope.() -> Unit,
@@ -47,10 +45,7 @@ internal fun LibraryScreenScaffold(
         Box(if (viewerVisible) Modifier.clearAndSetSemantics {} else Modifier) {
             LibraryHeader(
                 destination = destination,
-                onRefresh = {
-                    library.refresh()
-                    onRefresh()
-                },
+                onRefresh = onRefresh,
                 onLogout = {
                     if (!operations.tryLogout(logout)) {
                         Toast

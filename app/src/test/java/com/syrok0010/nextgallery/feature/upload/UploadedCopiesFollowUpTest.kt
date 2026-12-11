@@ -26,7 +26,9 @@ import org.junit.Test
 class UploadedCopiesFollowUpTest {
     private val registry = InMemoryMediaIdentityRegistry()
     private val sessions = SessionStore(SignedInStore)
-    private val followUp = UploadedCopiesFollowUp(registry)
+    private val linked = mutableListOf<Pair<String, Long>>()
+    private val followUp =
+        UploadedCopiesFollowUp(registry) { uri, fileId -> linked += uri to fileId }
 
     @Test
     fun `uploaded copy joins the indexed phone file as one object`() =
@@ -35,6 +37,7 @@ class UploadedCopiesFollowUpTest {
 
             // The upload keeps the URI the picker gave; the index keys the file by its external volume.
             assertTrue(followUp.link(PICKED_CONTENT_URI, FILE_ID))
+            assertEquals(listOf(CONTENT_URI to FILE_ID), linked)
             val remoteId = resolveRemote()
 
             assertEquals(localId, remoteId)

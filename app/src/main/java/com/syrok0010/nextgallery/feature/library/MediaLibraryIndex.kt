@@ -13,6 +13,8 @@ import com.syrok0010.nextgallery.core.network.memories.MemoriesPhotoDto
 import com.syrok0010.nextgallery.feature.library.local.LocalMediaIndexProgress
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.booleanOrNull
@@ -47,6 +49,7 @@ internal class MediaLibraryIndex {
     private val mutableState = MutableStateFlow<Map<MediaId, MediaItem>>(emptyMap())
     private val mutableLocalStatus = MutableStateFlow(LocalLibraryStatus())
     val state = mutableState.asStateFlow()
+    internal val observedRemote = snapshot.map { it.observedRemote }.distinctUntilChanged()
     val localStatus = mutableLocalStatus.asStateFlow()
 
     operator fun get(mediaId: MediaId): MediaItem? = state.value[mediaId]
@@ -61,6 +64,13 @@ internal class MediaLibraryIndex {
 
     internal fun publishLocalStatus(status: LocalLibraryStatus) {
         mutableLocalStatus.value = status
+    }
+
+    /** A successful upload already identifies both copies, before Memories indexes the file. */
+    internal fun uploaded(uri: String, fileId: Long) {
+        val local = state.value.values.firstOrNull { it.localCopy?.contentUri == uri } ?: return
+        if (local.remoteFileId != null) return
+        observeRemote(listOf(local.copy(assetRef = MediaAssetRef.MemoriesFile(fileId))))
     }
 
     /** Records remote copies loaded outside the timeline and merges them with known local copies. */
@@ -125,11 +135,10 @@ private fun mergeCatalog(
     return published + mergedRemote
 }
 
-/** Resolves persistent [MediaId]s for Memories photos and optionally registers them in [index]. */
+/** Resolves persistent [MediaId]s for Memories photos. */
 internal suspend fun ingestRemotePhotos(
     photos: List<MemoriesPhotoDto>,
     identities: MediaIdentityRegistry,
-    index: MediaLibraryIndex? = null,
 ): List<MediaItem> {
     if (photos.isEmpty()) return emptyList()
     val candidates = photos.distinctBy { it.fileid }.map { photo ->
@@ -140,15 +149,13 @@ internal suspend fun ingestRemotePhotos(
         )
     }
     val resolution = identities.resolve(candidates)
-    val items = photos.map { photo ->
+    return photos.map { photo ->
         photo.toMemoriesMediaItem(
             resolution.mediaIds.getValue(
                 MediaSourceIdentity(MediaSourceKind.Memories, photo.fileid.toString()),
             ),
         )
     }
-    index?.observeRemote(items)
-    return items
 }
 
 internal fun MemoriesPhotoDto.toMemoriesMediaItem(mediaId: MediaId): MediaItem {
