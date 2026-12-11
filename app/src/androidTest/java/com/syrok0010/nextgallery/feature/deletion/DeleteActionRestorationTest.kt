@@ -2,31 +2,70 @@ package com.syrok0010.nextgallery.feature.deletion
 
 import android.app.Activity
 import android.content.ContentValues
+import android.content.Context
+import android.content.Intent
+import android.os.ParcelFileDescriptor
 import android.provider.MediaStore
+import android.provider.Settings
 import androidx.activity.compose.LocalActivityResultRegistryOwner
 import androidx.activity.result.ActivityResultRegistry
 import androidx.activity.result.ActivityResultRegistryOwner
 import androidx.activity.result.contract.ActivityResultContract
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.core.app.ActivityOptionsCompat
 import androidx.test.platform.app.InstrumentationRegistry
+import com.syrok0010.nextgallery.R
+import com.syrok0010.nextgallery.string
 import com.syrok0010.nextgallery.app.ui.OperationStatus
 import com.syrok0010.nextgallery.app.ui.rememberOperationStatus
 import com.syrok0010.nextgallery.core.media.MediaId
 import com.syrok0010.nextgallery.feature.collection.MediaSelection
 import com.syrok0010.nextgallery.feature.collection.rememberMediaSelection
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 
 class DeleteActionRestorationTest {
     @get:Rule val rule = createComposeRule()
+    private val instrumentation get() = InstrumentationRegistry.getInstrumentation()
+    private val context get() = instrumentation.targetContext
+    private val preferences get() = context.getSharedPreferences(MEDIA_MANAGEMENT_PREFERENCES, Context.MODE_PRIVATE)
+
+    @Before fun resetAccess() {
+        setMediaAccess(false)
+        preferences.edit().clear().commit()
+    }
+
+    @After fun resetPermissionState() {
+        setMediaAccessMode("default")
+        preferences.edit().clear().commit()
+    }
+
+    private fun setMediaAccess(granted: Boolean) {
+        setMediaAccessMode(if (granted) "allow" else "ignore")
+        assertEquals(granted, MediaStore.canManageMedia(context))
+    }
+
+    private fun setMediaAccessMode(mode: String) {
+        // Permission setup belongs to the isolated instrumentation package, never preview/debug.
+        check(context.packageName.endsWith(".automation"))
+        val descriptor = instrumentation.uiAutomation.executeShellCommand(
+            "cmd appops set --uid ${context.packageName} MANAGE_MEDIA $mode",
+        )
+        val output = ParcelFileDescriptor.AutoCloseInputStream(descriptor).bufferedReader().use { it.readText() }
+        check(output.isBlank()) { output }
+    }
 
     @Test fun confirmedResultClearsRestoredSelection() = checkRestoredResult(Activity.RESULT_OK)
 
@@ -36,6 +75,7 @@ class DeleteActionRestorationTest {
         )
 
     private fun checkRestoredResult(resultCode: Int) {
+        setMediaAccess(true)
         val resolver = InstrumentationRegistry.getInstrumentation().targetContext.contentResolver
         val uri = requireNotNull(
             resolver.insert(
@@ -75,10 +115,11 @@ class DeleteActionRestorationTest {
                 original = selection
                 original.select(MediaId("disposable"))
                 delete(targets)
-                assertEquals(1, registry.requests.size)
             }
             // A pending system confirmation is not a running operation and does not block logout.
             rule.runOnIdle {
+                assertEquals(1, registry.requests.size)
+                assertTrue(registry.contracts.single() is ActivityResultContracts.StartIntentSenderForResult)
                 assertFalse(status.running)
                 assertTrue(confirmed.isEmpty())
                 assertTrue(status.tryLogout {})
@@ -106,8 +147,158 @@ class DeleteActionRestorationTest {
         }
     }
 
+    @Test fun grantedAccessAfterSettingsContinuesRestoredDeletionOnce() =
+        checkAccessReturn(granted = true, trashResult = Activity.RESULT_OK)
+
+    @Test fun deniedAccessStillContinuesAndDoesNotAskAgain() =
+        checkAccessReturn(granted = false, trashResult = Activity.RESULT_OK)
+
+    @Test fun cancelledTrashAfterDeniedAccessKeepsSelection() =
+        checkAccessReturn(granted = false, trashResult = Activity.RESULT_CANCELED)
+
+    @Test fun decliningSettingsContinuesDeletionAndDoesNotAskAgain() =
+        checkAccessReturn(granted = false, trashResult = Activity.RESULT_OK, openSettings = false)
+
+    private fun checkAccessReturn(granted: Boolean, trashResult: Int, openSettings: Boolean = true) {
+        val resolver = context.contentResolver
+        val uri = requireNotNull(resolver.insert(
+            MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+            ContentValues().apply {
+                put(MediaStore.Images.Media.DISPLAY_NAME, "manage-media-restoration.jpg")
+                put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+                put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/ngs-manage-media-test/")
+            },
+        ))
+        try {
+            var starts = 0
+            val confirmed = mutableListOf<DeletionTargets>()
+            val registry = TrashRegistry()
+            val owner = object : ActivityResultRegistryOwner {
+                override val activityResultRegistry = registry
+            }
+            val restoration = StateRestorationTester(rule)
+            lateinit var delete: (DeletionTargets) -> Unit
+            lateinit var selection: MediaSelection
+            restoration.setContent {
+                CompositionLocalProvider(LocalActivityResultRegistryOwner provides owner) {
+                    val currentSelection = rememberMediaSelection()
+                    val action = rememberDeleteAction(
+                        onConfirmed = confirmed::add,
+                        onStarted = {
+                            starts++
+                            currentSelection.clear()
+                        },
+                    )
+                    SideEffect {
+                        delete = action
+                        selection = currentSelection
+                    }
+                }
+            }
+            val targets = DeletionTargets(
+                contentUris = listOf(uri.toString()),
+                fileIds = listOf(42L),
+                phoneSources = mapOf(uri.toString() to "original-source"),
+                mediaIds = listOf("original-selection"),
+            )
+            rule.runOnIdle {
+                selection.select(MediaId("original-selection"))
+                delete(targets)
+                // A second click cannot replace the original confirmed scope or targets.
+                delete(DeletionTargets(emptyList(), listOf(99L)))
+            }
+            rule.onNodeWithText(string(R.string.delete_media_access_message)).assertExists()
+            rule.runOnIdle {
+                assertTrue(registry.requests.isEmpty())
+                assertTrue(confirmed.isEmpty())
+            }
+            // The explanation and the original targets survive before opening Settings too.
+            restoration.emulateSavedInstanceStateRestore()
+            val choice = if (openSettings) R.string.delete_media_access_settings else R.string.delete_media_access_continue
+            rule.onNodeWithText(string(choice)).performClick()
+            if (openSettings) {
+                rule.runOnIdle {
+                    assertEquals(1, registry.requests.size)
+                    val intent = registry.inputs.single() as Intent
+                    assertEquals(Settings.ACTION_REQUEST_MANAGE_MEDIA, intent.action)
+                    assertEquals("package:${context.packageName}", intent.dataString)
+                    assertTrue(preferences.getBoolean(MEDIA_MANAGEMENT_OFFERED, false))
+                    assertTrue(confirmed.isEmpty())
+                    assertEquals(0, starts)
+                }
+                restoration.emulateSavedInstanceStateRestore()
+                setMediaAccess(granted)
+                rule.runOnIdle {
+                    assertEquals(1, registry.requests.size)
+                    // Settings returns no grant result: deliberately use the opposite result code.
+                    registry.dispatchResult(
+                        registry.requests.first(),
+                        if (granted) Activity.RESULT_CANCELED else Activity.RESULT_OK,
+                        null,
+                    )
+                }
+            }
+            val trashRequests = if (openSettings) 2 else 1
+            rule.runOnIdle {
+                assertEquals(trashRequests, registry.requests.size)
+                assertTrue(registry.contracts.last() is ActivityResultContracts.StartIntentSenderForResult)
+                assertTrue(confirmed.isEmpty())
+                assertTrue(selection.active)
+            }
+            restoration.emulateSavedInstanceStateRestore()
+            rule.runOnIdle {
+                assertEquals(trashRequests, registry.requests.size)
+                registry.dispatchResult(registry.requests.last(), trashResult, null)
+            }
+            rule.runOnIdle {
+                val expected = if (trashResult == Activity.RESULT_OK) listOf(targets) else emptyList()
+                assertEquals(expected, confirmed)
+                assertEquals(if (trashResult == Activity.RESULT_OK) 1 else 0, starts)
+                assertEquals(trashResult != Activity.RESULT_OK, selection.active)
+            }
+            restoration.emulateSavedInstanceStateRestore()
+            rule.runOnIdle {
+                assertEquals(trashRequests, registry.requests.size)
+                delete(targets)
+            }
+            rule.runOnIdle {
+                assertEquals(trashRequests + 1, registry.requests.size)
+                assertTrue(registry.contracts.last() is ActivityResultContracts.StartIntentSenderForResult)
+                registry.dispatchResult(registry.requests.last(), Activity.RESULT_CANCELED, null)
+            }
+        } finally {
+            resolver.delete(uri, null, null)
+            preferences.edit().clear().commit()
+        }
+    }
+
+    @Test fun cloudOnlyDeletionDoesNotRequestAccess() {
+        val registry = TrashRegistry()
+        val owner = object : ActivityResultRegistryOwner {
+            override val activityResultRegistry = registry
+        }
+        val confirmed = mutableListOf<DeletionTargets>()
+        var starts = 0
+        lateinit var delete: (DeletionTargets) -> Unit
+        rule.setContent {
+            CompositionLocalProvider(LocalActivityResultRegistryOwner provides owner) {
+                val action = rememberDeleteAction(confirmed::add, { starts++ })
+                SideEffect { delete = action }
+            }
+        }
+        val targets = DeletionTargets(emptyList(), listOf(42L))
+        rule.runOnIdle { delete(targets) }
+        rule.runOnIdle {
+            assertEquals(listOf(targets), confirmed)
+            assertEquals(1, starts)
+            assertTrue(registry.requests.isEmpty())
+        }
+    }
+
     private class TrashRegistry : ActivityResultRegistry() {
         val requests = mutableListOf<Int>()
+        val contracts = mutableListOf<ActivityResultContract<*, *>>()
+        val inputs = mutableListOf<Any?>()
 
         override fun <I, O> onLaunch(
             requestCode: Int,
@@ -116,6 +307,8 @@ class DeleteActionRestorationTest {
             options: ActivityOptionsCompat?,
         ) {
             requests += requestCode
+            contracts += contract
+            inputs += input
         }
     }
 }
