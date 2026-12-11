@@ -162,6 +162,35 @@ class TimelineWorkflowTest {
         assertEquals(listOf(listOf(20)), source.requests)
     }
 
+    @Test fun `deletion invalidates an older response even when the next refresh fails`() = runTest {
+        val source = Source()
+        val original = timelineSnapshot(
+            listOf(TimelineDay(10, 2), TimelineDay(9, 3)),
+            mapOf(10 to listOf(mediaItem(1, 10), mediaItem(2, 10))),
+            setOf(10),
+        )
+        val late = CompletableDeferred<Unit>()
+        source.initialAnswers += { original }
+        source.initialAnswers += {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { late.await() }
+            original
+        }
+        source.fail = true
+        val workflow = workflow(source)
+        runCurrent()
+        workflow.refresh()
+        runCurrent()
+        source.initialFailure = true
+        workflow.filesDeleted(setOf(1L, 999L))
+        late.complete(Unit)
+        runCurrent()
+        val after = requireNotNull(workflow.state.value.snapshot)
+        assertEquals(listOf(2L), after.items.map { it.remoteFileId })
+        assertEquals(listOf(TimelineDay(10, 1), TimelineDay(9, 3)), after.days)
+        assertEquals(4, after.totalMediaCountHint)
+        assertEquals(3, after.slots.count { it.mediaItem == null })
+    }
+
     private fun TestScope.workflow(source: Source) =
         TimelineWorkflow(credentials(), source, backgroundScope)
 
