@@ -191,6 +191,7 @@ internal class MediaDeletionRepository(
     private val phoneTrash: PhoneTrashCheck,
     private val scope: CoroutineScope,
     private val onCloudDeleted: (Set<Long>) -> Unit = {},
+    private val onPhoneTrashed: (Set<String>) -> Unit = {},
     private val onDeleted: () -> Unit,
 ) : OperationStatusSource {
     private val mutableState = MutableStateFlow(DeletionState())
@@ -234,11 +235,9 @@ internal class MediaDeletionRepository(
                     try {
                         val trashed = phoneTrash.trashed(targets.contentUris)
                         // The copies are gone: their links to cloud copies go with them.
-                        identities.forget(
-                            trashed.map { uri ->
-                                MediaSourceIdentity(MediaSourceKind.Local, targets.phoneSources[uri] ?: uri)
-                            },
-                        )
+                        val sources = trashed.mapTo(mutableSetOf()) { targets.phoneSources[it] ?: it }
+                        onPhoneTrashed(sources)
+                        identities.forget(sources.map { MediaSourceIdentity(MediaSourceKind.Local, it) })
                         trashed.size
                     } catch (cancelled: CancellationException) {
                         throw cancelled

@@ -26,6 +26,7 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.TimeSource
@@ -70,6 +71,7 @@ data class LocalMediaIndexState(
     val processed: LocalMediaIndexProgress? = progress,
     val initial: Boolean = false,
     val hasAccess: Boolean = true,
+    val completedScan: Long = 0,
 )
 
 fun interface LocalMediaReader {
@@ -97,6 +99,9 @@ class LocalMediaSource(
     private val computationDispatcher: CoroutineDispatcher = Dispatchers.Default,
     private val publicationInterval: Duration = 250.milliseconds,
 ) {
+    private val scans = AtomicLong()
+    internal val lastStartedScan: Long get() = scans.get()
+
     /**
      * Publishes local media while [access] is [LocalMediaPermissionMode.Full].
      * Any other mode (including null) publishes an empty index and stops MediaStore work.
@@ -118,6 +123,7 @@ class LocalMediaSource(
             send(LocalMediaIndexState(items = publishedItems, progress = null, initial = initialScan))
 
             suspend fun reconcile() {
+                val scan = scans.incrementAndGet()
                 val itemsByUri = publishedItems.associateByTo(linkedMapOf()) { it.localContentUri() }
                 val seenUris = mutableSetOf<String>()
                 var dirty = false
@@ -154,6 +160,7 @@ class LocalMediaSource(
                             publishedItems,
                             if (completed) null else batch.progress,
                             processed = batch.progress,
+                            completedScan = if (completed) scan else 0,
                             initial = !completed && scanningInitial,
                         ),
                     )

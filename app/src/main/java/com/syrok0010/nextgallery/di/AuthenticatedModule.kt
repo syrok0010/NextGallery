@@ -254,6 +254,7 @@ private fun mediaDeletion(
     AndroidPhoneTrash(context.contentResolver),
     scope,
     onCloudDeleted = albums::onCloudDeleted,
+    onPhoneTrashed = coordinator::forgetLocalCopies,
     onDeleted = coordinator::refresh,
 )
 private fun libraryCoordinator(

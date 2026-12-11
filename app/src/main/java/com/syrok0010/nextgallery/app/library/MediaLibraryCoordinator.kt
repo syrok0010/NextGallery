@@ -1,5 +1,6 @@
 package com.syrok0010.nextgallery.app.library
 
+import com.syrok0010.nextgallery.core.media.localCopy
 import com.syrok0010.nextgallery.core.session.AccountCredentials
 import com.syrok0010.nextgallery.feature.library.CanonicalMediaLibrary
 import com.syrok0010.nextgallery.feature.library.LocalLibraryStatus
@@ -14,12 +15,14 @@ import com.syrok0010.nextgallery.feature.timeline.TimelineWorkflow
 import com.syrok0010.nextgallery.feature.timeline.TimelineWorkflowState
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 
 /** Owns a session's indexers and publishes their reconciled canonical media identities. */
@@ -34,6 +37,13 @@ internal class MediaLibraryCoordinator(
     private var remoteIndexer: TimelineWorkflow? = null
     private val localRefresh = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
 
+    private val pendingTrash = MutableStateFlow(PendingTrash())
+
+    fun forgetLocalCopies(contentUris: Set<String>) {
+        if (contentUris.isEmpty()) return
+        pendingTrash.update { PendingTrash(it.uris + contentUris, localMedia.lastStartedScan) }
+    }
+
     suspend fun run(publish: suspend (LibraryPublication) -> Unit) {
         check(running.tryLock()) { "Library indexing already running" }
         try {
@@ -47,8 +57,24 @@ internal class MediaLibraryCoordinator(
                     val localItems = localMedia
                         .updates(reconcileRequests = localRefresh, access = permissions)
                         .onEach { index.publishLocalStatus(it.toLibraryStatus()) }
-                        .map { it.items }
-                        .distinctUntilChanged { a, b -> a === b }
+                        .distinctUntilChanged { a, b ->
+                            a.items === b.items && a.completedScan == b.completedScan
+                        }.combine(pendingTrash) { state, trash ->
+                            when {
+                                trash.uris.isEmpty() -> state.items
+
+                                // A scan already in flight may still contain the deleted rows.
+                                // A fresh complete scan also sees files restored from trash.
+                                state.completedScan > trash.afterScan -> {
+                                    pendingTrash.compareAndSet(trash, PendingTrash())
+                                    state.items
+                                }
+
+                                else -> state.items.filterNot {
+                                    it.localCopy?.contentUri in trash.uris
+                                }
+                            }
+                        }.distinctUntilChanged { a, b -> a === b }
                     val projected = combine(remoteSnapshots, localItems) { snapshot, items ->
                         val library = projectMediaLibrary(items, snapshot?.items.orEmpty())
                         index.publish(library.items)
@@ -93,6 +119,8 @@ internal class MediaLibraryCoordinator(
         index.clear()
     }
 }
+
+private data class PendingTrash(val uris: Set<String> = emptySet(), val afterScan: Long = 0)
 
 private data class ProjectedLibrary(
     val snapshot: TimelineSnapshot?,
