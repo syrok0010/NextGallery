@@ -21,6 +21,10 @@ class LocalMediaProjectionRepository(private val database: NextGalleryDatabase) 
         }
     }
 
+    override suspend fun removeLocalCopies(contentUris: Set<String>) {
+        database.withTransaction { contentUris.chunked(500).forEach { dao.deleteUris(it) } }
+    }
+
     override suspend fun finishLocalMediaReconciliation(contentUris: Set<String>) {
         database.withTransaction {
             val identityDao = database.mediaIdentityDao()

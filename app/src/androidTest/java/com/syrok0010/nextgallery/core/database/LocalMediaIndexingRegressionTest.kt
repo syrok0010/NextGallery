@@ -122,6 +122,22 @@ class LocalMediaIndexingRegressionTest {
         assertEquals(indexed, restored)
     }
 
+    @Test fun trashedCopyIsGoneFromRoomBeforeAnotherScan() = runBlocking {
+        val source = LocalMediaSource(
+            reader = LocalMediaReader {
+                flowOf(LocalMediaBatch(listOf(metadata(1), metadata(2)), LocalMediaIndexProgress(2, 2)))
+            },
+            projectionStore = LocalMediaProjectionRepository(database),
+            identityRegistry = RoomMediaIdentityRegistry(database),
+            changeObserver = LocalMediaChangeObserver { emptyFlow() },
+        )
+        source.updates().take(2).toList()
+        source.copiesTrashed(setOf(metadata(1).contentUri))
+        database.close()
+        database = Room.databaseBuilder(context, NextGalleryDatabase::class.java, DATABASE_NAME).build()
+        assertEquals(listOf(metadata(2).contentUri), database.localMediaDao().contentUris())
+    }
+
     private fun metadata(index: Int) =
         LocalMediaMetadata(
             contentUri = "content://media/external/images/media/$index",
