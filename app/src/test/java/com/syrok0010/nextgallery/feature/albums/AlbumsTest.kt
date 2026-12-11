@@ -480,8 +480,10 @@ class AlbumsTest {
 
     @Test fun `cloud deletion removes confirmed items from open remote albums and updates catalog`() = scenario { harness, scope ->
         val catalogReads = AtomicInteger()
+        val localReads = AtomicInteger()
         val albums = harness.albums(
             scope,
+            refreshLocal = { localReads.incrementAndGet() },
             catalog = {
                 catalogReads.incrementAndGet()
                 RemoteAlbumsCatalog(listOf(summary))
@@ -500,6 +502,7 @@ class AlbumsTest {
         while (catalogReads.get() == before) delay(10)
         val projected = albums.catalog.first { it.remote.items.singleOrNull()?.count == 1 }.remote.items.single()
         assertEquals(AlbumCover.Remote(2L, null), projected.cover)
+        assertEquals(0, localReads.get())
     }
 
     private class Harness {

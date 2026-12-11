@@ -45,7 +45,7 @@ class MediaDeletionTest {
                 InMemoryMediaIdentityRegistry(),
                 { it },
                 scope,
-            ) {}
+            )
             for ((position, duplicate) in duplicates.withIndex()) {
                 val preparation = requireNotNull(repository.prepare(listOf(duplicate.mediaId)))
                 assertEquals(DeletionPlan(phoneOnly = 1, cloudOnly = 0, merged = 0), preparation.plan)
@@ -154,7 +154,7 @@ class MediaDeletionTest {
                     InMemoryMediaIdentityRegistry(),
                     { it },
                     scope,
-                ) {}
+                )
                 val preparation = repository.prepare(listOf(MediaId("both"), MediaId("gone")))
                 assertEquals(DeletionPlan(phoneOnly = 0, cloudOnly = 0, merged = 1), preparation?.plan)
 
@@ -212,11 +212,10 @@ class MediaDeletionTest {
         }
     }
 
-    @Test fun `repository reports phone and cloud results and refreshes the library`() = runBlocking {
+    @Test fun `repository reports phone and cloud results for queued requests`() = runBlocking {
         NextcloudFixture(::server).use { fixture ->
             val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
             try {
-                val refreshed = AtomicInteger()
                 val sessions = SessionStore(FixedCredentials(fixture.credentials))
                 val repository = MediaDeletionRepository(
                     sessions.requireCredentials(),
@@ -225,7 +224,7 @@ class MediaDeletionTest {
                     InMemoryMediaIdentityRegistry(),
                     { it.drop(1) },
                     scope,
-                ) { refreshed.incrementAndGet() }
+                )
                 val phone = listOf("content://media/external/images/media/8", "content://media/external/images/media/9")
                 repository.delete(
                     DeletionTargets(phone, listOf(1, 3)),
@@ -234,7 +233,7 @@ class MediaDeletionTest {
                 repository.delete(
                     DeletionTargets(emptyList(), listOf(2)),
                 )
-                withTimeout(5_000) { while (refreshed.get() < 2) kotlinx.coroutines.delay(10) }
+                withTimeout(5_000) { repository.state.first { it.running == null } }
                 assertEquals(
                     DeletionResult(
                         phoneTrashed = 1,
@@ -267,7 +266,6 @@ class MediaDeletionTest {
             val cloudFailed = phoneCopyLinkedTo(identities, 3)
             phoneCopyLinkedTo(identities, 5)
             phoneCopyLinkedTo(identities, 7)
-            val refreshed = AtomicInteger()
             val repository = MediaDeletionRepository(
                 SessionStore(
                     FixedCredentials(AccountCredentials("https://cloud.example", "anna", "password", "anna")),
@@ -278,7 +276,7 @@ class MediaDeletionTest {
                 // Phone copy 7 did not move to the trash.
                 { uris -> uris.filterNot { it.endsWith("/7") } },
                 scope,
-            ) { refreshed.incrementAndGet() }
+            )
             repository.delete(DeletionTargets(emptyList(), listOf(1, 3)))
             repository.delete(
                 targets(
@@ -286,7 +284,7 @@ class MediaDeletionTest {
                     fileIds = emptyList(),
                 ),
             )
-            withTimeout(5_000) { while (refreshed.get() < 2) kotlinx.coroutines.delay(10) }
+            withTimeout(5_000) { repository.state.first { it.running == null } }
 
             // The phone file uploaded again links to the new copy; a copy still on the server stays.
             assertEquals(true, identities.link(cloudDeleted, memories(11)))
@@ -344,7 +342,7 @@ class MediaDeletionTest {
                     InMemoryMediaIdentityRegistry(),
                     { it },
                     scope,
-                ) {}
+                )
                 repository.delete(DeletionTargets(emptyList(), listOf(1, 3), mediaIds = listOf("m1", "m3")))
                 repository.delete(
                     DeletionTargets(
@@ -379,7 +377,6 @@ class MediaDeletionTest {
         val gates = listOf(CountDownLatch(1), CountDownLatch(1))
         try {
             val calls = AtomicInteger()
-            val finished = AtomicInteger()
             val repository = MediaDeletionRepository(
                 SessionStore(FixedCredentials(AccountCredentials("https://cloud.example", "anna", "password", "anna"))).requireCredentials(),
                 MediaLibraryIndex(),
@@ -391,17 +388,16 @@ class MediaDeletionTest {
                 InMemoryMediaIdentityRegistry(),
                 { it },
                 scope,
-            ) { finished.incrementAndGet() }
+            )
 
             repository.delete(DeletionTargets(emptyList(), listOf(1), mediaIds = listOf("m1")))
             repository.delete(DeletionTargets(emptyList(), listOf(1), mediaIds = listOf("m1")))
             gates[0].countDown()
-            withTimeout(5_000) { while (finished.get() < 1) kotlinx.coroutines.delay(10) }
+            withTimeout(5_000) { repository.state.first { it.running?.requests == 1 } }
 
             assertEquals(setOf(MediaId("m1")), repository.state.value.running?.mediaIds)
             gates[1].countDown()
-            // The result is published before the callback, so the queue is empty by now.
-            withTimeout(5_000) { while (finished.get() < 2) kotlinx.coroutines.delay(10) }
+            withTimeout(5_000) { repository.state.first { it.running == null } }
             assertEquals(null, repository.state.value.running)
         } finally {
             gates.forEach { it.countDown() }
@@ -413,7 +409,6 @@ class MediaDeletionTest {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val checked = CountDownLatch(1)
         try {
-            val finished = AtomicInteger()
             val repository = MediaDeletionRepository(
                 SessionStore(FixedCredentials(AccountCredentials("https://cloud.example", "anna", "password", "anna"))).requireCredentials(),
                 MediaLibraryIndex(),
@@ -424,7 +419,7 @@ class MediaDeletionTest {
                     uris
                 },
                 scope,
-            ) { finished.incrementAndGet() }
+            )
 
             repository.delete(
                 targets(listOf("content://media/external/images/media/5"), emptyList(), listOf("phone-5")),
@@ -436,7 +431,7 @@ class MediaDeletionTest {
             assertEquals("delete_progress_phone", resourceName(shown.title))
             assertEquals(listOf(MediaId("phone-5")), shown.media.map { it.mediaId })
             checked.countDown()
-            withTimeout(5_000) { while (finished.get() < 1) kotlinx.coroutines.delay(10) }
+            withTimeout(5_000) { repository.state.first { it.running == null } }
             assertEquals(null, repository.state.value.running)
         } finally {
             checked.countDown()
@@ -447,6 +442,8 @@ class MediaDeletionTest {
     @Test fun `an unreadable phone trash check counts the confirmed copies as trashed`() = runBlocking {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         try {
+            val reconciliations = AtomicInteger()
+            val hidden = mutableSetOf<String>()
             val repository = MediaDeletionRepository(
                 SessionStore(FixedCredentials(AccountCredentials("https://cloud.example", "anna", "password", "anna"))).requireCredentials(),
                 MediaLibraryIndex(),
@@ -454,7 +451,9 @@ class MediaDeletionTest {
                 InMemoryMediaIdentityRegistry(),
                 { error("MediaStore did not answer") },
                 scope,
-            ) {}
+                onPhoneTrashed = { hidden.addAll(it) },
+                onPhoneReconciliationNeeded = { reconciliations.incrementAndGet() },
+            )
 
             repository.delete(
                 targets(listOf("content://media/external/images/media/5", "content://media/external/images/media/7"), listOf(1)),
@@ -465,6 +464,8 @@ class MediaDeletionTest {
                 DeletionResult(phoneTrashed = 2, cloud = CloudDeleteResult(deleted = 1, failed = 0), phoneFailed = 0),
                 withTimeout(5_000) { repository.state.map { it.unseen }.filterNotNull().first() },
             )
+            assertEquals(emptySet<String>(), hidden)
+            assertEquals(1, reconciliations.get())
         } finally {
             scope.cancel()
         }
@@ -474,7 +475,6 @@ class MediaDeletionTest {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         try {
             val deleted = mutableListOf<Set<Long>>()
-            val finished = AtomicInteger()
             val repository = MediaDeletionRepository(
                 SessionStore(FixedCredentials(AccountCredentials("https://cloud.example", "anna", "password", "anna"))).requireCredentials(),
                 MediaLibraryIndex(),
@@ -483,12 +483,11 @@ class MediaDeletionTest {
                 { it },
                 scope,
                 onCloudDeleted = { deleted += it },
-                onDeleted = { finished.incrementAndGet() },
             )
 
             repository.delete(targets(emptyList(), listOf(1L, 2L)))
 
-            withTimeout(5_000) { while (finished.get() < 1) kotlinx.coroutines.delay(10) }
+            withTimeout(5_000) { repository.state.first { it.running == null } }
             assertEquals(listOf(setOf(1L)), deleted)
         } finally {
             scope.cancel()

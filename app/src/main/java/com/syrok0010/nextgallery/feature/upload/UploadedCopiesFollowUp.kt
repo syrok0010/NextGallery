@@ -9,8 +9,10 @@ import com.syrok0010.nextgallery.core.session.AccountCredentials
  * Links a phone file and its uploaded or already existing server copy as one media object.
  * The explicit link does not depend on matching AUID/BUID; upload knows both source identities.
  */
-internal class UploadedCopiesFollowUp(private val identities: MediaIdentityRegistry) :
-    UploadFollowUp {
+internal class UploadedCopiesFollowUp(
+    private val identities: MediaIdentityRegistry,
+    private val onLinked: suspend (String, Long) -> Unit,
+) : UploadFollowUp {
     /** Without a server file id there is nothing exact to link. Linking again is harmless. */
     override suspend fun run(
         account: AccountCredentials,
@@ -19,12 +21,16 @@ internal class UploadedCopiesFollowUp(private val identities: MediaIdentityRegis
         recovered: Boolean,
     ): Boolean = file.fileId?.let { link(job.selection.identityUri, it) } == true
 
-    internal suspend fun link(contentUri: String, fileId: Long): Boolean =
-        identities.link(
+    internal suspend fun link(contentUri: String, fileId: Long): Boolean {
+        val uri = uploadedLocalIdentityUri(contentUri)
+        val linked = identities.link(
             existing = MediaSourceIdentity(
                 MediaSourceKind.Local,
-                uploadedLocalIdentityUri(contentUri),
+                uri,
             ),
             linked = MediaSourceIdentity(MediaSourceKind.Memories, fileId.toString()),
         )
+        if (linked) onLinked(uri, fileId)
+        return linked
+    }
 }

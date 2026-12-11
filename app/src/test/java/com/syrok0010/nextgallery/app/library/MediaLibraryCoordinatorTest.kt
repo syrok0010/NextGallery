@@ -21,16 +21,24 @@ import com.syrok0010.nextgallery.feature.timeline.TimelineDay
 import com.syrok0010.nextgallery.feature.timeline.TimelineSnapshot
 import com.syrok0010.nextgallery.feature.timeline.TimelineSnapshotAssembler
 import com.syrok0010.nextgallery.feature.timeline.remote.InMemoryMediaIdentityRegistry
+import com.syrok0010.nextgallery.feature.deletion.CloudTrash
+import com.syrok0010.nextgallery.feature.deletion.DeletionScope
+import com.syrok0010.nextgallery.feature.deletion.MediaDeletionRepository
+import com.syrok0010.nextgallery.feature.collection.ViewerSequenceController
+import com.syrok0010.nextgallery.feature.collection.toMediaSlots
+import org.junit.Assert.assertFalse
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.emptyFlow
-import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
@@ -43,24 +51,30 @@ class MediaLibraryCoordinatorTest {
     private val sessions = SessionStore(NoStoredCredentials)
     private val remote = Remote()
     private val reads = AtomicInteger()
+    @Volatile private var localReadGate: CompletableDeferred<Unit>? = null
 
     @Volatile private var phoneFiles = listOf(phoneFile(PHONE_FILE))
     private val phoneIds = ArrayDeque(listOf(PHONE_FILE, LATER_PHONE_FILE))
     private val permissions =
         MutableStateFlow<LocalMediaPermissionMode?>(LocalMediaPermissionMode.Full)
+    private val identities = InMemoryMediaIdentityRegistry { MediaId(phoneIds.removeFirst()) }
     private val index = MediaLibraryIndex()
+    private val projection = InMemoryProjection()
     private val coordinator = MediaLibraryCoordinator(
         index = index,
         credentials = account,
         remoteSource = remote,
         localMedia = LocalMediaSource(
             reader = LocalMediaReader {
-                reads.incrementAndGet()
-                val files = phoneFiles
-                flowOf(LocalMediaBatch(files, LocalMediaIndexProgress(files.size, files.size)))
+                flow {
+                    reads.incrementAndGet()
+                    localReadGate?.await()
+                    val files = phoneFiles
+                    emit(LocalMediaBatch(files, LocalMediaIndexProgress(files.size, files.size)))
+                }
             },
-            projectionStore = InMemoryProjection(),
-            identityRegistry = InMemoryMediaIdentityRegistry { MediaId(phoneIds.removeFirst()) },
+            projectionStore = projection,
+            identityRegistry = identities,
             changeObserver = LocalMediaChangeObserver { emptyFlow() },
         ),
         permissions = permissions,
@@ -88,11 +102,173 @@ class MediaLibraryCoordinatorTest {
 
             phoneFiles = listOf(phoneFile(PHONE_FILE), phoneFile(LATER_PHONE_FILE))
             remote.photo = cloudItem(LATER_CLOUD_PHOTO)
-            coordinator.refresh()
+            coordinator.refreshAll()
 
             waitFor { shown() == setOf(PHONE_FILE, LATER_PHONE_FILE, LATER_CLOUD_PHOTO) }
             assertEquals(shown(), index.state.value.keys.map(MediaId::value).toSet())
         }
+
+    @Test fun remoteDeletionSurvivesOfflineRefreshAndLocalPublication() = running {
+        waitFor { shown() == setOf(PHONE_FILE, CLOUD_PHOTO) }
+        remote.offline = true
+        coordinator.remoteCopiesDeleted(setOf(1L))
+        waitFor { shown() == setOf(PHONE_FILE) && remote.initialLoads.get() == 2 }
+        assertEquals(1, reads.get())
+        assertEquals(0, publications.last().remote.snapshot?.totalMediaCountHint)
+        phoneFiles = phoneFiles + phoneFile(LATER_PHONE_FILE)
+        coordinator.refreshLocal()
+        waitFor { LATER_PHONE_FILE in shown() }
+        assertEquals(setOf(PHONE_FILE, LATER_PHONE_FILE), shown())
+        assertEquals(null, index.findByRemoteFileId(1L))
+    }
+
+    @Test fun albumObservationsEnrichLocalSlotsWithoutInsertingAlbumOnlyFiles() = running {
+        waitFor { PHONE_FILE in shown() && CLOUD_PHOTO in shown() }
+        val matched = cloudItem("cloud:7").copy(mediaId = MediaId(PHONE_FILE))
+        val outside = cloudItem("cloud:8")
+        index.observeRemote(listOf(matched, outside))
+        waitFor { publications.last().library.items.any { it.remoteFileId == 7L } }
+        assertEquals(setOf(PHONE_FILE, CLOUD_PHOTO), shown())
+        assertEquals(outside, index[outside.mediaId])
+    }
+
+    @Test fun uploadReceiptAddsCopyWithoutAddingSlotsOrReadingDevice() = running {
+        waitFor { PHONE_FILE in shown() && CLOUD_PHOTO in shown() }
+        val id = MediaId(PHONE_FILE)
+        index.uploaded(PHONE_FILE, 42L)
+        waitFor { publications.last().library.items.any { it.mediaId == id && it.remoteFileId == 42L } }
+        assertEquals(42L, index[id]?.remoteFileId)
+        assertEquals(setOf(PHONE_FILE, CLOUD_PHOTO), shown())
+        assertEquals(1, reads.get())
+        remote.offline = true
+        coordinator.remoteCopiesDeleted(setOf(42L))
+        waitFor { publications.last().library.items.any { it.mediaId == id && it.remoteFileId == null } }
+        assertTrue(index[id]?.assetRef is MediaAssetRef.LocalContent)
+    }
+
+    @Test fun phoneTrashRefreshesTimelineAndReleasesViewerWithoutObserver() =
+        checkPhoneTrashRefresh(blockRescan = false)
+
+    @Test fun successfulPhoneTrashMustLeaveTimelineAndViewerBeforeRescanCompletes() =
+        checkPhoneTrashRefresh(blockRescan = true)
+
+    @Test fun failedPhoneTrashKeepsTimelineAndViewerWhileRescanIsBlocked() =
+        checkPhoneTrashRefresh(blockRescan = true, trashSucceeds = false)
+
+    @Test fun phoneTrashKeepsCloudCopyAndViewerWhileRescanIsBlocked() =
+        checkPhoneTrashRefresh(blockRescan = true, cloudCopyRemains = true)
+
+    @Test fun completeRescanRetiresExclusionSoRestoredPhoneFileCanReturn() =
+        checkPhoneTrashRefresh(blockRescan = true, verifyRestore = true)
+
+    @Test fun restoreBeforeNextScanDoesNotHideTheSameUriForever() = running {
+        waitFor { PHONE_FILE in shown() }
+        coordinator.localCopiesTrashed(setOf(PHONE_FILE))
+        waitFor { PHONE_FILE !in shown() }
+        // Android has already restored the row when the next scan starts.
+        coordinator.refreshLocal()
+        waitFor { PHONE_FILE in shown() }
+    }
+
+    @Test fun scanStartedBeforeTrashCannotBringBackTheDeletedCopy() = running {
+        waitFor { PHONE_FILE in shown() }
+        val gate = CompletableDeferred<Unit>()
+        localReadGate = gate
+        coordinator.refreshLocal()
+        waitFor { reads.get() == 2 }
+        coordinator.localCopiesTrashed(setOf(PHONE_FILE))
+        waitFor { PHONE_FILE !in shown() }
+        phoneFiles = phoneFiles + phoneFile(LATER_PHONE_FILE)
+        gate.complete(Unit)
+        waitFor { LATER_PHONE_FILE in shown() }
+        assertFalse(PHONE_FILE in shown())
+    }
+
+    private fun checkPhoneTrashRefresh(
+        blockRescan: Boolean,
+        trashSucceeds: Boolean = true,
+        cloudCopyRemains: Boolean = false,
+        verifyRestore: Boolean = false,
+    ) {
+        if (cloudCopyRemains) remote.photo = cloudItem(CLOUD_PHOTO).copy(mediaId = MediaId(PHONE_FILE))
+        running {
+            val initialIds = if (cloudCopyRemains) setOf(PHONE_FILE) else setOf(PHONE_FILE, CLOUD_PHOTO)
+            waitFor { shown() == initialIds }
+            val deleted = MediaId(PHONE_FILE)
+            val viewer = ViewerSequenceController()
+            val initial = publications.last()
+            val initialTimeline = requireNotNull(TimelineSnapshotProjection.project(initial.remote.snapshot, initial.library))
+            viewer.updateSlots(initialTimeline.items.toMediaSlots(), deleted)
+            val deletionScope = CoroutineScope(coroutineContext + SupervisorJob())
+            try {
+                val deletion = MediaDeletionRepository(
+                    account,
+                    index,
+                    CloudTrash { _, _ -> error("Phone-only deletion") },
+                    identities,
+                    phoneTrash = { uris ->
+                        if (trashSucceeds) phoneFiles = emptyList()
+                        if (trashSucceeds) uris else emptyList()
+                    },
+                    scope = deletionScope,
+                    onPhoneTrashed = coordinator::localCopiesTrashed,
+                )
+                val targets = requireNotNull(deletion.prepare(listOf(deleted)))
+                    .confirm(DeletionScope.PhoneOnly, cloudAllowed = true)
+                if (blockRescan) {
+                    localReadGate = CompletableDeferred()
+                    coordinator.refreshLocal()
+                    waitFor { reads.get() == 2 }
+                }
+                deletion.delete(targets)
+                waitFor { deletion.state.value.unseen != null }
+                assertEquals(if (trashSucceeds) 1 else 0, deletion.state.value.unseen?.phoneTrashed)
+                assertEquals(if (trashSucceeds) 0 else 1, deletion.state.value.unseen?.phoneFailed)
+                val expectedIds = when {
+                    !trashSucceeds -> initialIds
+                    cloudCopyRemains -> setOf(PHONE_FILE)
+                    else -> setOf(CLOUD_PHOTO)
+                }
+                waitFor { shown() == expectedIds }
+                assertEquals(1, remote.initialLoads.get())
+                assertEquals(if (blockRescan) 2 else 1, reads.get())
+                assertEquals(!trashSucceeds, projection.loadLocalMediaProjection().isNotEmpty())
+                if (blockRescan) {
+                    assertFalse(requireNotNull(localReadGate).isCompleted)
+                    // A cloud refresh must not reintroduce a copy still present in an old local snapshot.
+                    remote.photo = remote.photo.copy(displayName = "updated-cloud.jpg")
+                    coordinator.refreshRemote()
+                    waitFor { publications.last().library.items.any { it.displayName == "updated-cloud.jpg" } }
+                }
+                val current = publications.last()
+                val timeline = requireNotNull(TimelineSnapshotProjection.project(current.remote.snapshot, current.library))
+                val remains = !trashSucceeds || cloudCopyRemains
+                assertEquals(remains, timeline.items.any { it.mediaId == deleted })
+                assertEquals(remains, deleted in index.state.value)
+                assertEquals(remains, deleted in viewer.updateSlots(timeline.items.toMediaSlots(), deleted, setOf(deleted)))
+                if (trashSucceeds && cloudCopyRemains) {
+                    assertEquals(MediaAssetRef.MemoriesFile(1), index[deleted]?.assetRef)
+                }
+                if (verifyRestore) {
+                    requireNotNull(localReadGate).complete(Unit)
+                    coordinator.refreshLocal()
+                    // Starting another scan proves the blocked reconciliation has finished.
+                    waitFor { reads.get() >= 3 }
+                    // Restoring the same MediaStore URI after a completed scan must undo the exclusion.
+                    val previousReads = reads.get()
+                    phoneFiles = listOf(phoneFile(PHONE_FILE))
+                    coordinator.refreshLocal()
+                    waitFor {
+                        reads.get() > previousReads && publications.last().library.items.any {
+                            (it.assetRef as? MediaAssetRef.LocalContent)?.contentUri == PHONE_FILE
+                        }
+                    }
+                }
+            } finally {
+                deletionScope.cancel()
+            }
+        }
+    }
 
     @Test fun loadingDaysStatusChangeReusesProjectedLibraryWithoutRecomputing() =
         running {
@@ -100,7 +276,7 @@ class MediaLibraryCoordinatorTest {
             val release = CompletableDeferred<Unit>()
             remote.pendingDayId = 19_699
             remote.dayLoadGate = release
-            coordinator.refresh()
+            coordinator.refreshAll()
             waitFor {
                 publications.lastOrNull()?.remote?.snapshot?.days?.any {
                     it.dayId == 19_699
@@ -143,6 +319,7 @@ class MediaLibraryCoordinatorTest {
 
     private inner class Remote : RemoteTimelineSource {
         val initialLoads = AtomicInteger()
+        var offline = false
 
         @Volatile var photo = cloudItem(CLOUD_PHOTO)
 
@@ -158,6 +335,7 @@ class MediaLibraryCoordinatorTest {
             credentials: AccountCredentials,
         ): TimelineSnapshot {
             initialLoads.incrementAndGet()
+            check(!offline)
             val photo = this.photo
             val extra = pendingDayId?.let { listOf(TimelineDay(it, 1)) }.orEmpty()
             return TimelineSnapshotAssembler.assemble(

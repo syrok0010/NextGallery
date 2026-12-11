@@ -149,6 +149,7 @@ internal fun PhotosScreen(
     ) { viewerVisible, content ->
         LibraryScreenScaffold(
             TopLevelDestination.Photos,
+            onRefresh = coordinator::refreshAll,
             viewerVisible = viewerVisible,
             operations = operations,
         ) {
