@@ -13,9 +13,6 @@ import com.syrok0010.nextgallery.core.network.memories.MemoriesPhotoDto
 import com.syrok0010.nextgallery.feature.library.local.LocalMediaIndexProgress
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.intOrNull
@@ -45,11 +42,10 @@ internal class MediaLibraryIndex {
         val items: Map<MediaId, MediaItem> = mergeCatalog(published, observedRemote)
     }
 
-    private val snapshot = MutableStateFlow(Snapshot())
+    private var snapshot = Snapshot()
     private val mutableState = MutableStateFlow<Map<MediaId, MediaItem>>(emptyMap())
     private val mutableLocalStatus = MutableStateFlow(LocalLibraryStatus())
     val state = mutableState.asStateFlow()
-    internal val observedRemote = snapshot.map { it.observedRemote }.distinctUntilChanged()
     val localStatus = mutableLocalStatus.asStateFlow()
 
     operator fun get(mediaId: MediaId): MediaItem? = state.value[mediaId]
@@ -62,12 +58,25 @@ internal class MediaLibraryIndex {
             copy(published = items.associateBy { it.mediaId })
         }
 
+    /** Album observations change copies, not the membership or dates of timeline slots. */
+    internal fun applyIndexedCopies(library: CanonicalMediaLibrary): CanonicalMediaLibrary {
+        val current = synchronized(this) { snapshot }
+        if (current.observedRemote.isEmpty()) return library
+        val items = library.items.map { item ->
+            val copies = current.items[item.mediaId]?.assetRef as? MediaAssetRef.LocalFirst ?: return@map item
+            if (item.assetRef != copies.local) return@map item
+            item.copy(assetRef = copies)
+        }
+        return library.copy(items = items)
+    }
+
     internal fun publishLocalStatus(status: LocalLibraryStatus) {
         mutableLocalStatus.value = status
     }
 
     /** A successful upload already identifies both copies, before Memories indexes the file. */
-    internal fun uploaded(uri: String, fileId: Long) {
+    @Synchronized
+    internal fun recordUpload(uri: String, fileId: Long) {
         val local = state.value.values.firstOrNull { it.localCopy?.contentUri == uri } ?: return
         if (local.remoteFileId != null) return
         observeRemote(listOf(local.copy(assetRef = MediaAssetRef.MemoriesFile(fileId))))
@@ -105,8 +114,10 @@ internal class MediaLibraryIndex {
         mutableLocalStatus.value = LocalLibraryStatus()
     }
 
+    @Synchronized
     private fun update(transform: Snapshot.() -> Snapshot) {
-        mutableState.value = snapshot.updateAndGet(transform).items
+        snapshot = snapshot.transform()
+        mutableState.value = snapshot.items
     }
 }
 

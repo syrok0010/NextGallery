@@ -78,6 +78,7 @@ class MediaLibraryCoordinatorTest {
             changeObserver = LocalMediaChangeObserver { emptyFlow() },
         ),
         permissions = permissions,
+        updateAlbums = {},
     )
     private val publications = CopyOnWriteArrayList<LibraryPublication>()
 
@@ -111,7 +112,7 @@ class MediaLibraryCoordinatorTest {
     @Test fun remoteDeletionSurvivesOfflineRefreshAndLocalPublication() = running {
         waitFor { shown() == setOf(PHONE_FILE, CLOUD_PHOTO) }
         remote.offline = true
-        coordinator.remoteCopiesDeleted(setOf(1L))
+        coordinator.removeRemoteCopies(setOf(1L))
         waitFor { shown() == setOf(PHONE_FILE) && remote.initialLoads.get() == 2 }
         assertEquals(1, reads.get())
         assertEquals(0, publications.last().remote.snapshot?.totalMediaCountHint)
@@ -124,24 +125,29 @@ class MediaLibraryCoordinatorTest {
 
     @Test fun albumObservationsEnrichLocalSlotsWithoutInsertingAlbumOnlyFiles() = running {
         waitFor { PHONE_FILE in shown() && CLOUD_PHOTO in shown() }
+        val original = publications.last().library.items.single { it.mediaId == MediaId(PHONE_FILE) }
         val matched = cloudItem("cloud:7").copy(mediaId = MediaId(PHONE_FILE))
         val outside = cloudItem("cloud:8")
         index.observeRemote(listOf(matched, outside))
         waitFor { publications.last().library.items.any { it.remoteFileId == 7L } }
         assertEquals(setOf(PHONE_FILE, CLOUD_PHOTO), shown())
         assertEquals(outside, index[outside.mediaId])
+        val slot = publications.last().library.items.single { it.mediaId == original.mediaId }
+        assertEquals(original.dayId, slot.dayId)
+        assertEquals(original.takenAtEpochSeconds, slot.takenAtEpochSeconds)
+        assertEquals(index[original.mediaId]?.assetRef, slot.assetRef)
     }
 
     @Test fun uploadReceiptAddsCopyWithoutAddingSlotsOrReadingDevice() = running {
         waitFor { PHONE_FILE in shown() && CLOUD_PHOTO in shown() }
         val id = MediaId(PHONE_FILE)
-        index.uploaded(PHONE_FILE, 42L)
+        index.recordUpload(PHONE_FILE, 42L)
         waitFor { publications.last().library.items.any { it.mediaId == id && it.remoteFileId == 42L } }
         assertEquals(42L, index[id]?.remoteFileId)
         assertEquals(setOf(PHONE_FILE, CLOUD_PHOTO), shown())
         assertEquals(1, reads.get())
         remote.offline = true
-        coordinator.remoteCopiesDeleted(setOf(42L))
+        coordinator.removeRemoteCopies(setOf(42L))
         waitFor { publications.last().library.items.any { it.mediaId == id && it.remoteFileId == null } }
         assertTrue(index[id]?.assetRef is MediaAssetRef.LocalContent)
     }
@@ -163,7 +169,7 @@ class MediaLibraryCoordinatorTest {
 
     @Test fun restoreBeforeNextScanDoesNotHideTheSameUriForever() = running {
         waitFor { PHONE_FILE in shown() }
-        coordinator.localCopiesTrashed(setOf(PHONE_FILE))
+        coordinator.removeLocalCopies(setOf(PHONE_FILE))
         waitFor { PHONE_FILE !in shown() }
         // Android has already restored the row when the next scan starts.
         coordinator.refreshLocal()
@@ -176,7 +182,7 @@ class MediaLibraryCoordinatorTest {
         localReadGate = gate
         coordinator.refreshLocal()
         waitFor { reads.get() == 2 }
-        coordinator.localCopiesTrashed(setOf(PHONE_FILE))
+        coordinator.removeLocalCopies(setOf(PHONE_FILE))
         waitFor { PHONE_FILE !in shown() }
         phoneFiles = phoneFiles + phoneFile(LATER_PHONE_FILE)
         gate.complete(Unit)
@@ -211,7 +217,7 @@ class MediaLibraryCoordinatorTest {
                         if (trashSucceeds) uris else emptyList()
                     },
                     scope = deletionScope,
-                    onPhoneTrashed = coordinator::localCopiesTrashed,
+                    updates = coordinator,
                 )
                 val targets = requireNotNull(deletion.prepare(listOf(deleted)))
                     .confirm(DeletionScope.PhoneOnly, cloudAllowed = true)

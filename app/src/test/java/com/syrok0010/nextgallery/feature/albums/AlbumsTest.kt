@@ -495,7 +495,7 @@ class AlbumsTest {
         albums.catalog.first { it.remote.items.singleOrNull()?.count == 2 }
         val before = catalogReads.get()
 
-        albums.onCloudDeleted(setOf(1L))
+        albums.removeRemoteCopies(setOf(1L))
 
         val after = contents.first { it.items.map { item -> item.mediaId } == listOf(second.mediaId) }
         assertEquals(1, after.total)

@@ -176,7 +176,13 @@ internal data class DeletionState(
  * even when single items fail to move.
  */
 internal fun interface PhoneTrashCheck {
-    suspend fun trashed(contentUris: List<String>): List<String>
+    suspend fun findTrashedUris(contentUris: List<String>): List<String>
+}
+
+internal interface DeletionUpdates {
+    suspend fun removeLocalCopies(uris: Set<String>)
+    fun removeRemoteCopies(fileIds: Set<Long>)
+    fun refreshLocal()
 }
 
 /**
@@ -190,9 +196,7 @@ internal class MediaDeletionRepository(
     private val identities: MediaIdentityRegistry,
     private val phoneTrash: PhoneTrashCheck,
     private val scope: CoroutineScope,
-    private val onCloudDeleted: (Set<Long>) -> Unit = {},
-    private val onPhoneTrashed: suspend (Set<String>) -> Unit = {},
-    private val onPhoneReconciliationNeeded: () -> Unit = {},
+    private val updates: DeletionUpdates,
 ) : OperationStatusSource {
     private val mutableState = MutableStateFlow(DeletionState())
     val state = mutableState.asStateFlow()
@@ -235,7 +239,7 @@ internal class MediaDeletionRepository(
                 } else {
                     deleteCloud(credentials, fileIds)
                 }
-                if (deletedCloudIds.isNotEmpty()) onCloudDeleted(deletedCloudIds)
+                if (deletedCloudIds.isNotEmpty()) updates.removeRemoteCopies(deletedCloudIds)
                 val done = DeletionResult(
                     phoneTrashed = phoneTrashed,
                     cloud = cloud,
@@ -276,24 +280,24 @@ internal class MediaDeletionRepository(
     private suspend fun applyPhoneTrash(targets: DeletionTargets): Int {
         if (targets.contentUris.isEmpty()) return 0
         val trashed = try {
-            phoneTrash.trashed(targets.contentUris)
+            phoneTrash.findTrashedUris(targets.contentUris)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
             // Preserve the system confirmation result, but never hide unverified URIs.
-            onPhoneReconciliationNeeded()
+            updates.refreshLocal()
             return targets.contentUris.size
         }
         if (trashed.isEmpty()) return 0
         val sources = trashed.mapTo(mutableSetOf()) { targets.phoneSources[it] ?: it }
         try {
-            onPhoneTrashed(sources)
+            updates.removeLocalCopies(sources)
             identities.forget(sources.map { MediaSourceIdentity(MediaSourceKind.Local, it) })
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
             // A cache write failure cannot change the confirmed count of a partial deletion.
-            onPhoneReconciliationNeeded()
+            updates.refreshLocal()
         }
         return trashed.size
     }

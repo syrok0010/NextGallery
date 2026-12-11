@@ -33,7 +33,7 @@ internal class TimelineWorkflow(
 
     init { refresh() }
 
-    fun filesDeleted(fileIds: Set<Long>) {
+    fun removeFiles(fileIds: Set<Long>) {
         mutableState.update { current ->
             current.copy(snapshot = current.snapshot?.let { TimelineSnapshotAssembler.withoutFiles(it, fileIds) })
         }

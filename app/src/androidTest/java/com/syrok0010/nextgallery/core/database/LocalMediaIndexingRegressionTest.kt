@@ -132,7 +132,7 @@ class LocalMediaIndexingRegressionTest {
             changeObserver = LocalMediaChangeObserver { emptyFlow() },
         )
         source.updates().take(2).toList()
-        source.copiesTrashed(setOf(metadata(1).contentUri))
+        source.removeLocalCopies(setOf(metadata(1).contentUri))
         database.close()
         database = Room.databaseBuilder(context, NextGalleryDatabase::class.java, DATABASE_NAME).build()
         assertEquals(listOf(metadata(2).contentUri), database.localMediaDao().contentUris())

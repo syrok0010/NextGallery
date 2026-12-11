@@ -9,7 +9,7 @@ import kotlinx.coroutines.withContext
 
 /** A row gone from MediaStore was not moved to the trash, so it is not counted as trashed. */
 internal class AndroidPhoneTrash(private val resolver: ContentResolver) : PhoneTrashCheck {
-    override suspend fun trashed(contentUris: List<String>): List<String> =
+    override suspend fun findTrashedUris(contentUris: List<String>): List<String> =
         withContext(Dispatchers.IO) {
             val args = Bundle().apply {
                 putInt(MediaStore.QUERY_ARG_MATCH_TRASHED, MediaStore.MATCH_INCLUDE)
