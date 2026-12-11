@@ -45,6 +45,7 @@ class MediaDeletionTest {
                 InMemoryMediaIdentityRegistry(),
                 { it },
                 scope,
+                RecordingUpdates(),
             )
             for ((position, duplicate) in duplicates.withIndex()) {
                 val preparation = requireNotNull(repository.prepare(listOf(duplicate.mediaId)))
@@ -154,6 +155,7 @@ class MediaDeletionTest {
                     InMemoryMediaIdentityRegistry(),
                     { it },
                     scope,
+                    RecordingUpdates(),
                 )
                 val preparation = repository.prepare(listOf(MediaId("both"), MediaId("gone")))
                 assertEquals(DeletionPlan(phoneOnly = 0, cloudOnly = 0, merged = 1), preparation?.plan)
@@ -224,6 +226,7 @@ class MediaDeletionTest {
                     InMemoryMediaIdentityRegistry(),
                     { it.drop(1) },
                     scope,
+                    RecordingUpdates(),
                 )
                 val phone = listOf("content://media/external/images/media/8", "content://media/external/images/media/9")
                 repository.delete(
@@ -276,6 +279,7 @@ class MediaDeletionTest {
                 // Phone copy 7 did not move to the trash.
                 { uris -> uris.filterNot { it.endsWith("/7") } },
                 scope,
+                RecordingUpdates(),
             )
             repository.delete(DeletionTargets(emptyList(), listOf(1, 3)))
             repository.delete(
@@ -342,6 +346,7 @@ class MediaDeletionTest {
                     InMemoryMediaIdentityRegistry(),
                     { it },
                     scope,
+                    RecordingUpdates(),
                 )
                 repository.delete(DeletionTargets(emptyList(), listOf(1, 3), mediaIds = listOf("m1", "m3")))
                 repository.delete(
@@ -388,6 +393,7 @@ class MediaDeletionTest {
                 InMemoryMediaIdentityRegistry(),
                 { it },
                 scope,
+                RecordingUpdates(),
             )
 
             repository.delete(DeletionTargets(emptyList(), listOf(1), mediaIds = listOf("m1")))
@@ -419,6 +425,7 @@ class MediaDeletionTest {
                     uris
                 },
                 scope,
+                RecordingUpdates(),
             )
 
             repository.delete(
@@ -442,8 +449,7 @@ class MediaDeletionTest {
     @Test fun `an unreadable phone trash check counts the confirmed copies as trashed`() = runBlocking {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         try {
-            val reconciliations = AtomicInteger()
-            val hidden = mutableSetOf<String>()
+            val updates = RecordingUpdates()
             val repository = MediaDeletionRepository(
                 SessionStore(FixedCredentials(AccountCredentials("https://cloud.example", "anna", "password", "anna"))).requireCredentials(),
                 MediaLibraryIndex(),
@@ -451,8 +457,7 @@ class MediaDeletionTest {
                 InMemoryMediaIdentityRegistry(),
                 { error("MediaStore did not answer") },
                 scope,
-                onPhoneTrashed = { hidden.addAll(it) },
-                onPhoneReconciliationNeeded = { reconciliations.incrementAndGet() },
+                updates,
             )
 
             repository.delete(
@@ -464,17 +469,17 @@ class MediaDeletionTest {
                 DeletionResult(phoneTrashed = 2, cloud = CloudDeleteResult(deleted = 1, failed = 0), phoneFailed = 0),
                 withTimeout(5_000) { repository.state.map { it.unseen }.filterNotNull().first() },
             )
-            assertEquals(emptySet<String>(), hidden)
-            assertEquals(1, reconciliations.get())
+            assertEquals(emptySet<String>(), updates.local)
+            assertEquals(1, updates.refreshes)
         } finally {
             scope.cancel()
         }
     }
 
-    @Test fun `confirmed cloud deletions notify onCloudDeleted with only deleted file ids`() = runBlocking {
+    @Test fun `only confirmed cloud deletions leave the library`() = runBlocking {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         try {
-            val deleted = mutableListOf<Set<Long>>()
+            val updates = RecordingUpdates()
             val repository = MediaDeletionRepository(
                 SessionStore(FixedCredentials(AccountCredentials("https://cloud.example", "anna", "password", "anna"))).requireCredentials(),
                 MediaLibraryIndex(),
@@ -482,13 +487,13 @@ class MediaDeletionTest {
                 InMemoryMediaIdentityRegistry(),
                 { it },
                 scope,
-                onCloudDeleted = { deleted += it },
+                updates,
             )
 
             repository.delete(targets(emptyList(), listOf(1L, 2L)))
 
             withTimeout(5_000) { repository.state.first { it.running == null } }
-            assertEquals(listOf(setOf(1L)), deleted)
+            assertEquals(setOf(1L), updates.remote)
         } finally {
             scope.cancel()
         }
@@ -545,4 +550,13 @@ class MediaDeletionTest {
             isHidden = false,
             assetRef = asset,
         )
+}
+
+private class RecordingUpdates : DeletionUpdates {
+    val local = mutableSetOf<String>()
+    val remote = mutableSetOf<Long>()
+    var refreshes = 0
+    override suspend fun removeLocalCopies(uris: Set<String>) { local += uris }
+    override fun removeRemoteCopies(fileIds: Set<Long>) { remote += fileIds }
+    override fun refreshLocal() { refreshes++ }
 }

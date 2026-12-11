@@ -210,7 +210,7 @@ internal class Albums(
 
     /** Drops cloud files confirmed deleted from cached remote albums and refreshes catalog counts. */
     @MainThread
-    fun onCloudDeleted(fileIds: Set<Long>) {
+    fun removeRemoteCopies(fileIds: Set<Long>) {
         if (fileIds.isEmpty()) return
         entries.forEach { (location, entry) ->
             if (entry.state.value.items.any { it.remoteFileId in fileIds }) {

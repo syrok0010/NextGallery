@@ -107,7 +107,7 @@ class LocalMediaSource(
     private val writes = Mutex()
     private var active: Catalog? = null
 
-    internal suspend fun copiesTrashed(uris: Set<String>) = withContext(computationDispatcher) {
+    internal suspend fun removeLocalCopies(uris: Set<String>) = withContext(computationDispatcher) {
         if (uris.isEmpty()) return@withContext
         writes.withLock {
             active?.remove(uris)
@@ -129,41 +129,41 @@ class LocalMediaSource(
                 return@collectLatest
             }
 
-            val catalog = Catalog(channel)
-            try {
-                writes.withLock {
-                    check(active == null) { "Local indexing already running" }
-                    catalog.loadCache()
-                    active = catalog
+            val catalog = writes.withLock {
+                check(active == null) { "Local indexing already running" }
+                val cached = runCatching { projectionStore.loadLocalMediaProjection() }.getOrDefault(emptyList())
+                Catalog(channel, cached).also {
+                    send(it.published)
+                    active = it
                 }
+            }
+            try {
                 catalog.run(reconcileRequests)
             } finally {
                 withContext(NonCancellable) {
-                    writes.withLock { if (active === catalog) active = null }
+                    writes.withLock { active = null }
                 }
             }
         }
     }.flowOn(computationDispatcher)
 
     /** One full-access interval. Cache, trash and scan batches publish through the same writer. */
-    private inner class Catalog(private val output: SendChannel<LocalMediaIndexState>) {
+    private inner class Catalog(private val output: SendChannel<LocalMediaIndexState>, cached: List<MediaItem>) {
+        private val itemsByUri = cached.associateByTo(linkedMapOf()) { it.localContentUri() }
         private val removed = mutableSetOf<String>()
-        private var published = LocalMediaIndexState(emptyList(), progress = null)
-        private var initialScan = false
+        private var dirty = false
+        private var initialScan = cached.isEmpty()
+        var published = LocalMediaIndexState(cached, progress = null, initial = initialScan)
+            private set
 
         private suspend fun publish(state: LocalMediaIndexState) {
             published = state
             output.send(state)
         }
 
-        suspend fun loadCache() {
-            val cached = runCatching { projectionStore.loadLocalMediaProjection() }.getOrDefault(emptyList())
-            initialScan = cached.isEmpty()
-            publish(LocalMediaIndexState(cached, progress = null, initial = initialScan))
-        }
-
         suspend fun remove(uris: Set<String>) {
             removed.addAll(uris)
+            itemsByUri.keys.removeAll(uris)
             publish(published.copy(items = published.items.filterNot { it.localContentUri() in uris }))
         }
 
@@ -208,31 +208,21 @@ class LocalMediaSource(
 
         private suspend fun reconcile() {
             // A new query can see files restored from trash. An old cursor cannot undo a deletion.
-            val itemsByUri = writes.withLock {
-                removed.clear()
-                published.items.associateByTo(linkedMapOf()) { it.localContentUri() }
-            }
+            writes.withLock { removed.clear() }
             val seenUris = mutableSetOf<String>()
-            var dirty = false
             var lastPublication = TimeSource.Monotonic.markNow()
             var completed = false
 
             reader.readBatches(batchSize).collect { batch ->
                 writes.withLock {
                     check(!completed) { "MediaStore emitted data after completion" }
-                    val metadata = if (removed.isEmpty()) batch.metadata else {
-                        removed.forEach(itemsByUri::remove)
-                        batch.metadata.filterNot { it.contentUri in removed }
-                    }
+                    val metadata = batch.metadata.filterNot { it.contentUri in removed }
                     val mappedItems = mapMetadata(metadata, itemsByUri)
                     val changedItems = mappedItems.filter { itemsByUri[it.localContentUri()] != it }
                     projectionStore.saveLocalMediaBatch(changedItems)
                     // A row without usable timeline metadata still proves the source exists.
-                    seenUris.addAll(metadata.map { it.contentUri })
-                    mappedItems.forEach { item ->
-                        val uri = item.localContentUri()
-                        itemsByUri[uri] = item
-                    }
+                    metadata.mapTo(seenUris) { it.contentUri }
+                    changedItems.associateByTo(itemsByUri) { it.localContentUri() }
                     dirty = dirty || changedItems.isNotEmpty()
                     completed = batch.progress.indexedCount >= batch.progress.totalCount
                     if (completed) {
@@ -241,19 +231,18 @@ class LocalMediaSource(
                         projectionStore.finishLocalMediaReconciliation(seenUris)
                         dirty = itemsByUri.keys.retainAll(seenUris) || dirty
                     }
-                    if (dirty && (completed || lastPublication.elapsedNow() >= publicationInterval)) {
-                        published = published.copy(items = itemsByUri.values.toList().sortedForTimeline())
+                    val items = if (dirty && (completed || lastPublication.elapsedNow() >= publicationInterval)) {
                         dirty = false
                         lastPublication = TimeSource.Monotonic.markNow()
-                    }
-                    val scanningInitial = initialScan
+                        itemsByUri.values.toList().sortedForTimeline()
+                    } else published.items
                     if (completed) initialScan = false
                     publish(
                         LocalMediaIndexState(
-                            published.items,
+                            items,
                             if (completed) null else batch.progress,
                             processed = batch.progress,
-                            initial = !completed && scanningInitial,
+                            initial = initialScan,
                         ),
                     )
                 }

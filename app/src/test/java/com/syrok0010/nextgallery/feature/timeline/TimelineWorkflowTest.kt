@@ -181,7 +181,7 @@ class TimelineWorkflowTest {
         workflow.refresh()
         runCurrent()
         source.initialFailure = true
-        workflow.filesDeleted(setOf(1L, 999L))
+        workflow.removeFiles(setOf(1L, 999L))
         late.complete(Unit)
         runCurrent()
         val after = requireNotNull(workflow.state.value.snapshot)

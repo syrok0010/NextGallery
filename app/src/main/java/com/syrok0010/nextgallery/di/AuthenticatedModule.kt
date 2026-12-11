@@ -69,7 +69,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import org.koin.core.module.dsl.viewModel
 import org.koin.core.qualifier.named
 import org.koin.dsl.bind
@@ -231,11 +230,7 @@ private fun uploadQueue(
         journal,
         source::snapshot,
         UploadFollowUps(
-            UploadedCopiesFollowUp(identities) { uri, fileId ->
-                withContext(
-                    Dispatchers.Main.immediate,
-                ) { library.uploaded(uri, fileId) }
-            },
+            UploadedCopiesFollowUp(identities, library::recordUpload),
             AlbumUploadFollowUp(albums),
         ),
         refreshLibrary = { scope.launch { coordinator.refreshRemote() } },
@@ -251,7 +246,6 @@ private fun mediaDeletion(
     context: Context,
     scope: CoroutineScope,
     coordinator: MediaLibraryCoordinator,
-    albums: Albums,
 ) = MediaDeletionRepository(
     credentials,
     library,
@@ -259,12 +253,7 @@ private fun mediaDeletion(
     identities,
     AndroidPhoneTrash(context.contentResolver),
     scope,
-    onCloudDeleted = { ids ->
-        coordinator.remoteCopiesDeleted(ids)
-        albums.onCloudDeleted(ids)
-    },
-    onPhoneTrashed = coordinator::localCopiesTrashed,
-    onPhoneReconciliationNeeded = coordinator::refreshLocal,
+    coordinator,
 )
 private fun libraryCoordinator(
     library: MediaLibraryIndex,
@@ -272,7 +261,15 @@ private fun libraryCoordinator(
     remote: MemoriesRepository,
     local: LocalMediaSource,
     permissions: LocalMediaPermissionCoordinator,
-) = MediaLibraryCoordinator(library, credentials, remote, local, permissions.mode)
+    albums: Albums,
+) = MediaLibraryCoordinator(
+    library,
+    credentials,
+    remote,
+    local,
+    permissions.mode,
+    albums::removeRemoteCopies,
+)
 private fun mediaReader(
     context: Context,
     db: NextGalleryDatabase,

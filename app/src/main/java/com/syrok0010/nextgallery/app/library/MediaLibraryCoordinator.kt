@@ -1,10 +1,7 @@
 package com.syrok0010.nextgallery.app.library
 
-import com.syrok0010.nextgallery.core.media.MediaAssetRef
-import com.syrok0010.nextgallery.core.media.MediaId
-import com.syrok0010.nextgallery.core.media.MediaItem
-import com.syrok0010.nextgallery.core.media.remoteCopy
 import com.syrok0010.nextgallery.core.session.AccountCredentials
+import com.syrok0010.nextgallery.feature.deletion.DeletionUpdates
 import com.syrok0010.nextgallery.feature.library.CanonicalMediaLibrary
 import com.syrok0010.nextgallery.feature.library.LocalLibraryStatus
 import com.syrok0010.nextgallery.feature.library.MediaLibraryIndex
@@ -33,7 +30,8 @@ internal class MediaLibraryCoordinator(
     private val remoteSource: RemoteTimelineSource,
     private val localMedia: LocalMediaSource,
     private val permissions: StateFlow<LocalMediaPermissionMode?>,
-) {
+    private val updateAlbums: (Set<Long>) -> Unit,
+) : DeletionUpdates {
     private val running = Mutex()
     private var remoteIndexer: TimelineWorkflow? = null
     private val localRefresh = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
@@ -44,56 +42,41 @@ internal class MediaLibraryCoordinator(
             coroutineScope {
                 val remote = TimelineWorkflow(credentials, remoteSource, this)
                 remoteIndexer = remote
-                try {
-                    val remoteSnapshots = remote.state
-                        .map { it.snapshot }
-                        .distinctUntilChanged { a, b -> a === b }
-                    val localItems = localMedia
-                        .updates(reconcileRequests = localRefresh, access = permissions)
-                        .onEach { index.publishLocalStatus(it.toLibraryStatus()) }
-                        .map { it.items }
-                        .distinctUntilChanged { a, b -> a === b }
-                    val projected = combine(remoteSnapshots, localItems) { snapshot, items ->
-                        val library = projectMediaLibrary(items, snapshot?.items.orEmpty())
-                        if (remote.state.value.snapshot === snapshot) index.publish(library.items)
-                        ProjectedLibrary(snapshot, library)
-                    }
-                    val visible = combine(projected, index.observedRemote) { projection, observed ->
-                        if (observed.isEmpty()) {
-                            projection
-                        } else {
-                            projection.copy(
-                                library = projection.library.withObservedCopies(observed),
-                            )
-                        }
-                    }
-                    combine(remote.state, visible) { remoteState, projected ->
-                        if (remoteState.snapshot === projected.snapshot) {
-                            LibraryPublication(
-                                remoteState,
-                                projected.library,
-                            )
-                        } else {
-                            null
-                        }
-                    }.filterNotNull().collect(publish)
-                } finally {
-                    remoteIndexer = null
+                val remoteSnapshots = remote.state
+                    .map { it.snapshot }
+                    .distinctUntilChanged { a, b -> a === b }
+                val localItems = localMedia
+                    .updates(reconcileRequests = localRefresh, access = permissions)
+                    .onEach { index.publishLocalStatus(it.toLibraryStatus()) }
+                    .map { it.items }
+                    .distinctUntilChanged { a, b -> a === b }
+                val projected = combine(remoteSnapshots, localItems) { snapshot, items ->
+                    val library = projectMediaLibrary(items, snapshot?.items.orEmpty())
+                    if (remote.state.value.snapshot === snapshot) index.publish(library.items)
+                    ProjectedLibrary(snapshot, library)
                 }
+                val visible = combine(projected, index.state) { projection, _ ->
+                    projection.copy(library = index.applyIndexedCopies(projection.library))
+                }
+                combine(remote.state, visible) { remoteState, projected ->
+                    if (remoteState.snapshot !== projected.snapshot) return@combine null
+                    LibraryPublication(remoteState, projected.library)
+                }.filterNotNull().collect(publish)
             }
         } finally {
             remoteIndexer = null
-            clearIndex()
+            index.clear()
             publish(LibraryPublication())
             running.unlock()
         }
     }
 
-    suspend fun localCopiesTrashed(uris: Set<String>) = localMedia.copiesTrashed(uris)
+    override suspend fun removeLocalCopies(uris: Set<String>) = localMedia.removeLocalCopies(uris)
 
-    fun remoteCopiesDeleted(fileIds: Set<Long>) {
+    override fun removeRemoteCopies(fileIds: Set<Long>) {
         index.forgetRemote(fileIds)
-        remoteIndexer?.filesDeleted(fileIds)
+        remoteIndexer?.removeFiles(fileIds)
+        updateAlbums(fileIds)
     }
 
     fun refreshAll() {
@@ -105,28 +88,14 @@ internal class MediaLibraryCoordinator(
         remoteIndexer?.refresh()
     }
 
-    fun refreshLocal() {
+    override fun refreshLocal() {
         localRefresh.tryEmit(Unit)
     }
 
     fun requestDays(dayIds: List<Int>, debounced: Boolean = false) {
         remoteIndexer?.requestDays(dayIds, debounced)
     }
-
-    private fun clearIndex() {
-        index.clear()
-    }
 }
-
-/** Album membership or an upload receipt adds a copy, not a new timeline slot or a new date. */
-private fun CanonicalMediaLibrary.withObservedCopies(observed: Map<MediaId, MediaItem>) =
-    copy(
-        items = items.map { item ->
-            val local = item.assetRef as? MediaAssetRef.LocalContent ?: return@map item
-            val remote = observed[item.mediaId]?.remoteCopy ?: return@map item
-            item.copy(assetRef = MediaAssetRef.LocalFirst(local, remote))
-        },
-    )
 
 private data class ProjectedLibrary(
     val snapshot: TimelineSnapshot?,
