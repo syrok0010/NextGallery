@@ -130,6 +130,11 @@ class RoomMediaIdentityRegistry(
         database.withTransaction {
             sources.groupBy({ it.source }, { it.sourceKey }).forEach { (source, keys) ->
                 keys.distinct().chunked(QUERY_CHUNK_SIZE).forEach { chunk ->
+                    if (source == MediaSourceKind.Memories) {
+                        database.memoriesTimelineDao().deleteFiles(
+                            chunk.mapNotNull(String::toLongOrNull),
+                        )
+                    }
                     dao.deleteIdentifiers(source, chunk)
                     dao.deleteConflicts(source, chunk)
                 }

@@ -58,6 +58,9 @@ interface MemoriesTimelineDao {
     @Query("DELETE FROM memories_loaded_days WHERE dayId IN (:dayIds)")
     suspend fun deleteLoadedDays(dayIds: Collection<Int>)
 
+    @Query("DELETE FROM memories_media WHERE fileId IN (:fileIds)")
+    suspend fun deleteFiles(fileIds: List<Long>)
+
     @Query("DELETE FROM memories_media")
     suspend fun deleteAllMediaItems()
 }

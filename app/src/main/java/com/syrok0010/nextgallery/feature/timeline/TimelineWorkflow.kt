@@ -33,6 +33,14 @@ internal class TimelineWorkflow(
 
     init { refresh() }
 
+    fun filesDeleted(fileIds: Set<Long>) {
+        mutableState.update { current ->
+            current.copy(snapshot = current.snapshot?.let { TimelineSnapshotAssembler.withoutFiles(it, fileIds) })
+        }
+        // Invalidate outstanding day loads and reconcile counts for unmaterialized days.
+        refresh()
+    }
+
     fun refresh() {
         val currentGeneration = ++generation
         refreshJob?.cancel()

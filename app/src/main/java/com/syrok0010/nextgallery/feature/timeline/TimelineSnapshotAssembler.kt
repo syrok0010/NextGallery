@@ -23,6 +23,28 @@ object TimelineSnapshotAssembler {
         )
     }
 
+    /** Remove only known slots. Missing details for other days remain placeholders. */
+    internal fun withoutFiles(snapshot: TimelineSnapshot, fileIds: Set<Long>): TimelineSnapshot {
+        val removed = snapshot.items.filter { it.remoteFileId in fileIds }
+        if (removed.isEmpty()) return snapshot
+        val remaining = snapshot.items.filterNot { it.remoteFileId in fileIds }
+        val knownCounts = remaining.groupingBy { it.dayId }.eachCount()
+        val counts = removed.groupingBy { it.dayId }.eachCount()
+        val days = snapshot.days.mapNotNull { day ->
+            val count = maxOf(
+                day.count - counts.getOrDefault(day.dayId, 0),
+                knownCounts.getOrDefault(day.dayId, 0),
+            )
+            if (count > 0) day.copy(count = count) else null
+        }
+        return assemble(
+            snapshot.config,
+            days,
+            remaining,
+            snapshot.loadedDayIds.intersect(days.map { it.dayId }.toSet()),
+        )
+    }
+
     fun assembleLocal(items: List<MediaItem>): TimelineSnapshot {
         val empty = assemble(
             config = null,
