@@ -14,7 +14,6 @@ import kotlinx.coroutines.flow.Flow
 
 internal enum class DownloadJobState {
     Queued,
-    Downloading,
     Done,
     Failed,
 }
@@ -27,11 +26,11 @@ internal data class DownloadJobEntity(
     val displayName: String,
     val takenAtEpochSeconds: Long?,
     val state: DownloadJobState = DownloadJobState.Queued,
-    val claim: String? = null,
+    val failures: Int = 0,
     val seen: Boolean = false,
 ) {
     val active: Boolean
-        get() = state == DownloadJobState.Queued || state == DownloadJobState.Downloading
+        get() = state == DownloadJobState.Queued
 }
 
 @Dao
@@ -56,7 +55,7 @@ internal interface DownloadJobDao {
 }
 
 /** Bump [version] on every schema change: the destructive fallback runs only when it changes. */
-@Database(entities = [DownloadJobEntity::class], version = 2, exportSchema = false)
+@Database(entities = [DownloadJobEntity::class], version = 3, exportSchema = false)
 internal abstract class DownloadQueueDatabase : RoomDatabase() {
     abstract fun jobs(): DownloadJobDao
 

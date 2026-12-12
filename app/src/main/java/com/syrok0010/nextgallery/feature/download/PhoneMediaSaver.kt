@@ -7,6 +7,9 @@ import android.provider.MediaStore
 import androidx.core.content.contentValuesOf
 import java.io.IOException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import okio.Sink
 import okio.sink
@@ -40,11 +43,15 @@ internal data class DownloadMediaRequest(
 )
 
 /**
- * Persists downloaded bytes into the device media library and returns the canonical MediaStore
+ * Persists downloaded bytes into the device media library and passes [onSaved] the canonical MediaStore
  * content URI (`content://media/external/.../<id>`) matching the local media indexer.
  */
 internal fun interface PhoneMediaSaver {
-    suspend fun save(request: DownloadMediaRequest, write: suspend (Sink) -> Unit): String
+    suspend fun save(
+        request: DownloadMediaRequest,
+        onSaved: suspend (String) -> Unit,
+        write: suspend (Sink) -> Unit,
+    )
 }
 
 /**
@@ -56,8 +63,9 @@ internal class AndroidPhoneMediaSaver(private val contentResolver: ContentResolv
     PhoneMediaSaver {
     override suspend fun save(
         request: DownloadMediaRequest,
+        onSaved: suspend (String) -> Unit,
         write: suspend (Sink) -> Unit,
-    ): String =
+    ): Unit =
         withContext(Dispatchers.IO) {
             val insertCollection = when (request.kind) {
                 DownloadMediaKind.Image ->
@@ -95,15 +103,18 @@ internal class AndroidPhoneMediaSaver(private val contentResolver: ContentResolv
                     write(sink)
                     sink.flush()
                 }
-                contentResolver.update(
+                currentCoroutineContext().ensureActive()
+                val published = contentResolver.update(
                     insertedUri,
                     contentValuesOf(MediaStore.MediaColumns.IS_PENDING to 0),
                     null,
                     null,
                 )
+                check(published == 1) { "Could not publish MediaStore entry" }
                 // Normalize to EXTERNAL_CONTENT_URI so the sourceKey matches AndroidMediaStoreReader.
                 val id = ContentUris.parseId(insertedUri)
-                ContentUris.withAppendedId(canonicalCollection, id).toString()
+                val canonicalUri = ContentUris.withAppendedId(canonicalCollection, id).toString()
+                withContext(NonCancellable) { onSaved(canonicalUri) }
             } catch (error: Throwable) {
                 runCatching { contentResolver.delete(insertedUri, null, null) }
                 throw error
