@@ -67,38 +67,67 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.syrok0010.nextgallery.R
 import com.syrok0010.nextgallery.core.ui.asString
 import com.syrok0010.nextgallery.feature.images.LocalThumbnail
-import com.syrok0010.nextgallery.feature.upload.UploadEntry
-import com.syrok0010.nextgallery.feature.upload.UploadPhase
+import com.syrok0010.nextgallery.feature.download.MediaDownloadRepository
+import com.syrok0010.nextgallery.feature.library.MediaLibraryIndex
+import com.syrok0010.nextgallery.feature.library.local.LocalMediaPermissionCoordinator
+import com.syrok0010.nextgallery.feature.library.local.LocalMediaPermissionMode
+import com.syrok0010.nextgallery.feature.images.MediaAssetImage
+import com.syrok0010.nextgallery.feature.images.MediaImagePurpose
 import com.syrok0010.nextgallery.feature.upload.UploadQueue
-import com.syrok0010.nextgallery.feature.upload.UploadSelection
 import com.syrok0010.nextgallery.router.AppNavigator
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.koin.compose.koinInject
 
-/** Files grouped by status rather than by batch: batches are how files were sent, not what the user tracks. */
+@Composable
+internal fun TransfersScreen(
+    uploads: UploadQueue = koinInject(),
+    downloads: MediaDownloadRepository = koinInject(),
+    navigator: AppNavigator = koinInject(),
+    library: MediaLibraryIndex = koinInject(),
+    permissions: LocalMediaPermissionCoordinator = koinInject(),
+) {
+    val jobs by downloads.entries.collectAsStateWithLifecycle()
+    val activity by downloads.activity.collectAsStateWithLifecycle()
+    val catalog by library.state.collectAsStateWithLifecycle()
+    val mode by permissions.mode.collectAsStateWithLifecycle()
+    val incoming = remember(jobs, activity, catalog, mode) {
+        jobs.map { it.asTransfer(activity, catalog, mode == LocalMediaPermissionMode.Full) }
+    }
+    TransfersContent(
+        uploads, navigator, incoming,
+        cancelDownload = { downloads.cancel(it) },
+        retryDownload = { downloads.retry(it) },
+        clearDownloads = { downloads.clearFinished() },
+    )
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun UploadsScreen(
-    queue: UploadQueue = koinInject(),
-    navigator: AppNavigator = koinInject(),
+internal fun TransfersContent(
+    queue: UploadQueue,
+    navigator: AppNavigator,
+    incoming: List<TransferEntry>,
+    cancelDownload: (String?) -> Unit,
+    retryDownload: (String) -> Unit,
+    clearDownloads: () -> Unit,
 ) {
-    val entries by queue.entries.collectAsStateWithLifecycle()
+    val outgoing by queue.entries.collectAsStateWithLifecycle()
     val paused by queue.paused.collectAsStateWithLifecycle()
+    val entries = remember(outgoing, incoming) { outgoing.map { it.asTransfer() } + incoming }
     val moves = rememberRowMoves(entries)
-    val uploading = entries.filter { it.phase == UploadPhase.Uploading || it.id in moves.finishing }
-    val waiting = entries.filter { it.phase == UploadPhase.Waiting }
-    val rest = (entries - uploading.toSet() - waiting.toSet()).asReversed()
+    val transferring = entries.filter { it.phase == TransferPhase.Active || (it.phase != TransferPhase.Waiting && it.key in moves.finishing) }
+    val waiting = entries.filter { it.phase == TransferPhase.Waiting }
+    val rest = (entries - transferring.toSet() - waiting.toSet()).asReversed()
     // Unfinished work the user has to retry or cancel; «Clear» does not reach it, so it is not
     // mixed with the outcomes. A taken name is an outcome: nothing is left to do about it.
     val attention = rest.filter { it.problem != null }
-    // The latest come first, so a file that has just moved here stays in sight.
     val done = rest - attention.toSet()
 
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(stringResource(R.string.uploads_title)) },
+                title = { Text(stringResource(R.string.transfers_title)) },
                 navigationIcon = {
                     IconButton(onClick = navigator::back) {
                         Icon(
@@ -116,22 +145,22 @@ internal fun UploadsScreen(
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
-                    stringResource(R.string.uploads_empty),
+                    stringResource(R.string.transfers_empty),
                     style = MaterialTheme.typography.bodyLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
             return@Scaffold
         }
-        // One key per file in every section: a finished upload moves to «Done» instead of reappearing.
+        // One key per file in every section: a finished transfer moves to «Done» instead of reappearing.
         // Slow enough for the eye to follow the row across the list.
         val moveSpec = tween<IntOffset>(ROW_MOVE_MILLIS, easing = FastOutSlowInEasing)
-        val row: @Composable LazyItemScope.(UploadEntry) -> Unit = { entry ->
-            UploadRow(
+        val row: @Composable LazyItemScope.(TransferEntry) -> Unit = { entry ->
+            TransferRow(
                 entry,
-                { queue.cancel(entry.id) },
-                { queue.retry(entry.id) },
-                entry.id in moves.moving,
+                { if (entry.direction == TransferDirection.ToCloud) queue.cancel(entry.id) else cancelDownload(entry.id) },
+                { if (entry.direction == TransferDirection.ToCloud) queue.retry(entry.id) else retryDownload(entry.id) },
+                entry.key in moves.moving,
                 Modifier.animateItem(placementSpec = moveSpec),
             )
         }
@@ -146,16 +175,16 @@ internal fun UploadsScreen(
                         Modifier.animateItem(placementSpec = moveSpec),
                     )
                 }
-                items(attention, key = { it.id }) { row(it) }
+                items(attention, key = { it.key }) { row(it) }
             }
-            if (uploading.isNotEmpty()) {
-                item(key = "uploading") {
+            if (transferring.isNotEmpty()) {
+                item(key = "transferring") {
                     SectionHeader(
-                        stringResource(R.string.uploads_section_uploading),
+                        stringResource(R.string.transfers_active),
                         Modifier.animateItem(placementSpec = moveSpec),
                     )
                 }
-                items(uploading, key = { it.id }) { row(it) }
+                items(transferring, key = { it.key }) { row(it) }
             }
             if (waiting.isNotEmpty()) {
                 item(key = "waiting") {
@@ -163,11 +192,11 @@ internal fun UploadsScreen(
                         sectionTitle(R.string.uploads_section_waiting, waiting),
                         Modifier.animateItem(placementSpec = moveSpec),
                         stringResource(R.string.uploads_cancel_all),
-                        queue::cancelAll,
+                        { queue.cancelAll(); cancelDownload(null) },
                         retry = queue::retryNow.takeIf { paused },
                     )
                 }
-                items(waiting, key = { it.id }) { row(it) }
+                items(waiting, key = { it.key }) { row(it) }
             }
             if (done.isNotEmpty()) {
                 item(key = "done") {
@@ -175,61 +204,65 @@ internal fun UploadsScreen(
                         sectionTitle(R.string.uploads_section_done, done),
                         Modifier.animateItem(placementSpec = moveSpec),
                         stringResource(R.string.uploads_clear),
-                        queue::clearFinished,
+                        { queue.clearFinished(); clearDownloads() },
                     )
                 }
-                items(done, key = { it.id }) { row(it) }
+                items(done, key = { it.key }) { row(it) }
             }
         }
     }
 }
 
 /**
- * [finishing]: files whose transfer has just ended. They stay a moment under «Uploading» in their
+ * [finishing]: files whose transfer has just ended. They stay a moment under «Transferring» in their
  * final state, so the user sees the outcome before the row moves on to «Done».
  * [moving]: files on their way to «Done», lifted above the list while they travel.
  */
 private class RowMoves(val finishing: Set<String>, val moving: Set<String>)
 
 @Composable
-private fun rememberRowMoves(entries: List<UploadEntry>): RowMoves {
+private fun rememberRowMoves(entries: List<TransferEntry>): RowMoves {
     val scope = rememberCoroutineScope()
     val finishing = remember { mutableStateSetOf<String>() }
     val moving = remember { mutableStateSetOf<String>() }
     var transferring by remember { mutableStateOf(emptySet<String>()) }
-    val now = entries.filter { it.phase == UploadPhase.Uploading }.mapTo(HashSet()) { it.id }
+    val now = entries.filter { it.phase == TransferPhase.Active }.mapTo(HashSet()) { it.key }
     // A file sent back to waiting moves at once: it has no outcome to show.
     val ended = entries.filter {
-        it.id in transferring && it.id !in now && it.phase != UploadPhase.Waiting
+        it.key in transferring && it.key !in now && it.phase != TransferPhase.Waiting
     }
     SideEffect {
         transferring = now
         ended.forEach { entry ->
-            if (finishing.add(entry.id)) {
+            if (finishing.add(entry.key)) {
                 scope.launch {
                     delay(FINISHED_PAUSE_MILLIS)
-                    moving.add(entry.id)
-                    finishing.remove(entry.id)
+                    moving.add(entry.key)
+                    finishing.remove(entry.key)
                     delay(ROW_MOVE_MILLIS.toLong())
-                    moving.remove(entry.id)
+                    moving.remove(entry.key)
                 }
             }
         }
     }
-    return RowMoves(finishing + ended.map { it.id }, moving)
+    return RowMoves(finishing + ended.map { it.key }, moving)
 }
 
 private const val FINISHED_PAUSE_MILLIS = 800L
 private const val ROW_MOVE_MILLIS = 600
 
 @Composable
-private fun sectionTitle(title: Int, entries: List<UploadEntry>): String =
-    stringResource(
-        R.string.uploads_section_count_size,
-        stringResource(title),
-        entries.size,
-        fileSize(entries.sumOf { it.selection.local.sizeBytes }),
-    )
+private fun sectionTitle(title: Int, entries: List<TransferEntry>): String =
+    if (entries.any { it.totalBytes == null }) {
+        stringResource(R.string.transfers_count, stringResource(title), entries.size)
+    } else {
+        stringResource(
+            R.string.uploads_section_count_size,
+            stringResource(title),
+            entries.size,
+            fileSize(entries.sumOf { checkNotNull(it.totalBytes) }),
+        )
+    }
 
 @Composable
 private fun SectionHeader(
@@ -264,8 +297,8 @@ private fun SectionHeader(
 
 /** The same row in every section, so a file keeps its place on screen while its state changes. */
 @Composable
-private fun UploadRow(
-    entry: UploadEntry,
+private fun TransferRow(
+    entry: TransferEntry,
     onCancel: () -> Unit,
     onRetry: () -> Unit,
     lifted: Boolean,
@@ -278,13 +311,13 @@ private fun UploadRow(
     )
     val elevation by animateDpAsState(if (lifted) 6.dp else 0.dp)
     val phase = entry.phase
-    val uploading = phase == UploadPhase.Uploading
+    val transferring = phase == TransferPhase.Active
     val problem = when {
         entry.problem != null -> stringResource(R.string.uploads_failed, entry.problem.asString())
-        phase == UploadPhase.NameConflict -> stringResource(R.string.uploads_conflict)
+        phase == TransferPhase.NameConflict -> stringResource(R.string.uploads_conflict)
         else -> null
     }
-    val alpha by animateFloatAsState(if (phase == UploadPhase.Cancelled) 0.55f else 1f)
+    val alpha by animateFloatAsState(if (phase == TransferPhase.Cancelled) 0.55f else 1f)
     Row(
         modifier
             .zIndex(if (lifted) 1f else 0f)
@@ -297,16 +330,33 @@ private fun UploadRow(
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        LocalThumbnail(
-            entry.selection.local,
-            Modifier.size(36.dp).clip(RoundedCornerShape(6.dp)),
-        )
+        val thumbnail = Modifier.size(36.dp).clip(RoundedCornerShape(6.dp))
+        when {
+            entry.local != null -> LocalThumbnail(entry.local, thumbnail)
+            entry.item != null -> MediaAssetImage(entry.item, MediaImagePurpose.TimelineThumbnail, null, thumbnail)
+            else -> Box(thumbnail.background(colors.surfaceContainerHigh))
+        }
         Column(Modifier.weight(1f)) {
-            FileName(entry.selection)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Icon(
+                    painterResource(entry.direction.icon),
+                    if (transferring) null else stringResource(entry.direction.label),
+                    Modifier.size(18.dp),
+                    tint = colors.primary,
+                )
+                Text(
+                    entry.name,
+                    modifier = Modifier.weight(1f),
+                    style = MaterialTheme.typography.bodyMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (transferring) SizeText(stringResource(entry.direction.label))
+            }
             // The line folds away in its last transfer state, not in the finished one.
             var transfer by remember { mutableStateOf(entry) }
-            if (uploading) transfer = entry
-            AnimatedVisibility(uploading) { TransferProgress(transfer) }
+            if (transferring) transfer = entry
+            AnimatedVisibility(transferring) { TransferProgress(transfer) }
             if (problem != null) {
                 Text(
                     problem,
@@ -316,15 +366,15 @@ private fun UploadRow(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            if (entry.retryable) {
+            if (entry.retryLabel != null) {
                 TextButton(
                     onClick = onRetry,
                     contentPadding = PaddingValues(horizontal = 0.dp),
-                ) { Text(stringResource(R.string.uploads_retry_actions)) }
+                ) { Text(stringResource(entry.retryLabel)) }
             }
         }
         // While the file is on the wire its size is part of the progress line.
-        AnimatedVisibility(!uploading) { SizeText(fileSize(entry.selection.local.sizeBytes)) }
+        entry.totalBytes?.let { size -> AnimatedVisibility(!transferring) { SizeText(fileSize(size)) } }
         Crossfade(entry.cancellable) { cancellable ->
             if (cancellable) CancelButton(onCancel) else StatusIcon(entry)
         }
@@ -333,9 +383,9 @@ private fun UploadRow(
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun TransferProgress(entry: UploadEntry) {
-    val percent = entry.percent
-    val size = entry.totalBytes ?: entry.selection.local.sizeBytes
+private fun TransferProgress(entry: TransferEntry) {
+    val size = entry.totalBytes
+    val bytes = entry.bytes
     Row(
         // One height for both states, so the row does not jump when the bar gives way.
         Modifier.padding(top = 4.dp).height(24.dp),
@@ -348,21 +398,21 @@ private fun TransferProgress(entry: UploadEntry) {
             SizeText(stringResource(R.string.uploads_saving))
         } else {
             val bar = Modifier.weight(1f)
-            if (percent == null) {
+            if (size == null || bytes == null) {
                 LinearProgressIndicator(bar)
             } else {
                 LinearProgressIndicator(
-                    { (entry.sentBytes ?: 0L).toFloat() / size.coerceAtLeast(1L) },
+                    { bytes.toFloat() / size.coerceAtLeast(1L) },
                     bar,
                 )
             }
             SizeText(
-                if (percent == null) {
-                    fileSize(size)
+                if (size == null || bytes == null) {
+                    (bytes ?: size)?.let { fileSize(it) }.orEmpty()
                 } else {
                     stringResource(
                         R.string.uploads_sent,
-                        fileSize(entry.sentBytes ?: 0L),
+                        fileSize(bytes),
                         fileSize(size),
                     )
                 },
@@ -372,31 +422,31 @@ private fun TransferProgress(entry: UploadEntry) {
 }
 
 @Composable
-private fun StatusIcon(entry: UploadEntry) {
+private fun StatusIcon(entry: TransferEntry) {
     val colors = MaterialTheme.colorScheme
     val (painter: Painter, tint: Color, description: String) = when (entry.phase) {
-        UploadPhase.Uploaded ->
+        TransferPhase.Done ->
             Triple(
                 painterResource(R.drawable.ic_check),
                 colors.primary,
-                stringResource(R.string.uploads_uploaded),
+                stringResource(if (entry.direction == TransferDirection.ToCloud) R.string.uploads_uploaded else R.string.transfer_saved),
             )
 
-        UploadPhase.Existing ->
+        TransferPhase.Existing ->
             Triple(
                 painterResource(R.drawable.ic_cloud),
                 colors.onSurfaceVariant,
                 stringResource(R.string.uploads_existing),
             )
 
-        UploadPhase.NameConflict ->
+        TransferPhase.NameConflict ->
             Triple(
                 rememberVectorPainter(Icons.Filled.Warning),
                 colors.error,
                 stringResource(R.string.uploads_conflict),
             )
 
-        UploadPhase.NeedsAttention -> Triple(
+        TransferPhase.NeedsAttention -> Triple(
             painterResource(R.drawable.ic_error),
             colors.error,
             stringResource(R.string.uploads_failed, entry.problem?.asString().orEmpty()),
@@ -424,16 +474,6 @@ private fun CancelButton(onCancel: () -> Unit) {
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
-}
-
-@Composable
-private fun FileName(selection: UploadSelection) {
-    Text(
-        selection.displayName,
-        style = MaterialTheme.typography.bodyMedium,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-    )
 }
 
 @Composable

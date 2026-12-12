@@ -13,7 +13,7 @@ import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.test.platform.app.InstrumentationRegistry
-import com.syrok0010.nextgallery.app.ui.UploadsScreen
+import com.syrok0010.nextgallery.app.ui.TransfersContent
 import com.syrok0010.nextgallery.core.media.MediaAssetRef
 import com.syrok0010.nextgallery.core.media.MediaId
 import com.syrok0010.nextgallery.core.media.MediaItem
@@ -85,7 +85,7 @@ class UploadsRetryUiTest {
             puts++
             UploadedFile(job.selection, DavFilePath.of(account.userId, "/Photos/retry.jpg"), true, 42)
         }
-        rule.setContent { MaterialTheme { UploadsScreen(queue, AppNavigator()) } }
+        rule.setContent { MaterialTheme { TransfersContent(queue, AppNavigator(), emptyList(), {}, {}, {}) } }
         rule.onNodeWithText(string(R.string.uploads_retry_actions)).assertIsDisplayed()
         linked = true
         rule.onNodeWithText(string(R.string.uploads_retry_actions)).performClick()

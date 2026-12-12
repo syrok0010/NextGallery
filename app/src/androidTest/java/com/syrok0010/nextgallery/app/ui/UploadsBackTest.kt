@@ -26,9 +26,9 @@ class UploadsBackTest {
                 AccountCredentials("http://127.0.0.1:9", "fixture", "password", "fixture"),
             )
         try {
-            graph.koin.get<AppNavigator>().follow(AppLinks.Uploads)
+            graph.koin.get<AppNavigator>().follow(AppLinks.Transfers)
             rule.setContent { graph.Content { NextGalleryApp() } }
-            val title = string(R.string.uploads_title)
+            val title = string(R.string.transfers_title)
             rule.waitUntil(
                 10_000,
             ) { rule.onAllNodesWithText(title).fetchSemanticsNodes().isNotEmpty() }

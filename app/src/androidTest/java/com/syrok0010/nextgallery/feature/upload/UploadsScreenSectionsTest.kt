@@ -15,7 +15,12 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.test.platform.app.InstrumentationRegistry
 import com.syrok0010.nextgallery.R
-import com.syrok0010.nextgallery.app.ui.UploadsScreen
+import com.syrok0010.nextgallery.app.ui.TransfersContent
+import com.syrok0010.nextgallery.app.ui.TransferEntry
+import com.syrok0010.nextgallery.app.ui.TransferDirection
+import com.syrok0010.nextgallery.app.ui.TransferPhase
+import com.syrok0010.nextgallery.core.ui.uiText
+import androidx.compose.ui.test.onFirst
 import com.syrok0010.nextgallery.core.media.MediaAssetRef
 import com.syrok0010.nextgallery.core.media.MediaId
 import com.syrok0010.nextgallery.core.media.MediaItem
@@ -87,10 +92,45 @@ class UploadsScreenSectionsTest {
             Unit
         }
 
+    @Test fun simultaneousTransfersShowBothDirectionsAndDispatchDownloadActions() = runBlocking {
+        queue.submit(files.map(::MediaId))
+        val incoming = listOf(
+            TransferEntry("a", TransferDirection.ToPhone, "Lake.jpg", TransferPhase.Active,
+                bytes = 400000, totalBytes = 1000000, cancellable = true),
+            TransferEntry("b", TransferDirection.ToPhone, "Beach.jpg", TransferPhase.Waiting, cancellable = true),
+            TransferEntry("c", TransferDirection.ToPhone, "Mountains.jpg", TransferPhase.NeedsAttention,
+                problem = uiText(R.string.download_error_network), retryLabel = R.string.transfer_retry, cancellable = true),
+        )
+        var cancelled: String? = "none"
+        var retried = ""
+        rule.setContent {
+            MaterialTheme {
+                TransfersContent(queue, AppNavigator(), incoming, { cancelled = it }, { retried = it }, {})
+            }
+        }
+        queue.drain { _, job, report ->
+            report(500000L, 1000000L)
+            rule.waitUntil(5000) { visible(R.string.transfer_to_cloud) }
+            rule.onNodeWithText(string(R.string.transfer_to_phone)).assertIsDisplayed()
+            rule.onNodeWithText(string(R.string.transfer_to_cloud)).assertIsDisplayed()
+            rule.onNodeWithText(string(R.string.transfer_retry)).performClick()
+            rule.onAllNodesWithContentDescription(string(R.string.uploads_cancel_file)).onFirst().performClick()
+            assertEquals("c", retried)
+            assertEquals("c", cancelled)
+            list().performScrollToNode(hasText(string(R.string.uploads_cancel_all)))
+            rule.onNodeWithText(string(R.string.uploads_cancel_all)).performClick()
+            rule.waitUntil(5000) { queue.entries.value.all { it.phase == UploadPhase.Cancelled } }
+            throw IOException("cancelled")
+        }
+        assertEquals(null, cancelled)
+    }
+
     @Test fun byteCounterChangesBeforeTheFirstPercent() =
         runBlocking {
             queue.submit(listOf(MediaId(UPLOADED)))
-            rule.setContent { MaterialTheme { UploadsScreen(queue, AppNavigator()) } }
+            rule.setContent {
+                MaterialTheme { TransfersContent(queue, AppNavigator(), emptyList(), {}, {}, {}) }
+            }
             queue.drain { account, job, report ->
                 val total = 4_294_967_296L
                 for (sent in listOf(1_048_576L, 2_097_152L)) {
@@ -118,7 +158,9 @@ class UploadsScreenSectionsTest {
     @Test fun clearLeavesFilesThatNeedAttentionAndRetryNowShowsOnlyWhilePaused() =
         runBlocking {
             queue.submit(files.map(::MediaId))
-            rule.setContent { MaterialTheme { UploadsScreen(queue, AppNavigator()) } }
+            rule.setContent {
+                MaterialTheme { TransfersContent(queue, AppNavigator(), emptyList(), {}, {}, {}) }
+            }
 
             // Queued files simply wait for the worker: nothing to hurry.
             rule.waitUntil(5_000) { visible(R.string.uploads_section_waiting) }

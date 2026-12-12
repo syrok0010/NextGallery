@@ -245,7 +245,7 @@ internal fun OperationStatusPill(
                 ) {
                     StatusList(entries) {
                         expanded = false
-                        navigator.open(NextGalleryRoute.Uploads)
+                        navigator.open(NextGalleryRoute.Transfers)
                     }
                 }
             }
@@ -265,7 +265,7 @@ private object StatusListPosition : PopupPositionProvider {
 
 /** As wide as a phone screen allows, but not stretched across a tablet. */
 @Composable
-private fun StatusList(entries: List<OperationEntry>, onOpenUploads: () -> Unit) {
+private fun StatusList(entries: List<OperationEntry>, onOpenTransfers: () -> Unit) {
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -281,15 +281,15 @@ private fun StatusList(entries: List<OperationEntry>, onOpenUploads: () -> Unit)
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             entries.forEach { entry -> OperationRow(entry) }
-            if (entries.any { it.operation == MediaTileOperation.Upload }) {
-                FilledTonalButton(onClick = onOpenUploads, modifier = Modifier.fillMaxWidth()) {
+            if (entries.any { it.operation == MediaTileOperation.Upload || it.operation == MediaTileOperation.Download }) {
+                FilledTonalButton(onClick = onOpenTransfers, modifier = Modifier.fillMaxWidth()) {
                     Icon(
-                        painterResource(R.drawable.ic_cloud_upload),
+                        painterResource(R.drawable.ic_transfers),
                         contentDescription = null,
                         modifier = Modifier.size(ButtonDefaults.IconSize),
                     )
                     Spacer(Modifier.width(ButtonDefaults.IconSpacing))
-                    Text(stringResource(R.string.uploads_open))
+                    Text(stringResource(R.string.transfers_open))
                 }
             }
         }

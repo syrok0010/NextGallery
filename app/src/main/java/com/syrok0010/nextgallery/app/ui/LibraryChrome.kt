@@ -31,6 +31,7 @@ internal fun LibraryHeader(
     destination: TopLevelDestination,
     onRefresh: () -> Unit,
     onLogout: () -> Unit,
+    onTransfers: () -> Unit = {},
     onBack: (() -> Unit)? = null,
     title: String? = null,
     /** While [statusActive], takes the place of the app name, between the logo and the menu. */
@@ -91,6 +92,11 @@ internal fun LibraryHeader(
                         },
                         text = { Text(stringResource(R.string.action_refresh)) },
                         onClick = { menu = false; onRefresh() },
+                    )
+                    DropdownMenuItem(
+                        leadingIcon = { Icon(painterResource(R.drawable.ic_transfers), null) },
+                        text = { Text(stringResource(R.string.transfers_title)) },
+                        onClick = { menu = false; onTransfers() },
                     )
                     DropdownMenuItem(
                         leadingIcon = {
