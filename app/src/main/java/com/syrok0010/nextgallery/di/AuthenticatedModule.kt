@@ -271,6 +271,7 @@ private fun mediaDeletion(
 private fun mediaDownload(
     library: MediaLibraryIndex,
     store: DownloadJobDao,
+    permissions: LocalMediaPermissionCoordinator,
     memories: MemoriesApiClient,
     saver: PhoneMediaSaver,
     identities: MediaIdentityRegistry,
@@ -280,6 +281,7 @@ private fun mediaDownload(
 ) = MediaDownloadRepository(
     library = library,
     store = store,
+    hasAccess = { permissions.currentMode() == LocalMediaPermissionMode.Full },
     streamRemote = memories::stream,
     saver = saver,
     identities = identities,

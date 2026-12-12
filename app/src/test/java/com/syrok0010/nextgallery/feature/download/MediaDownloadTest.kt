@@ -66,6 +66,7 @@ class MediaDownloadTest {
             val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
             try {
                 val repository = MediaDownloadRepository(
+                    hasAccess = { true },
                     library = library,
                     store = InMemoryDownloadStore(),
                     streamRemote = remoteStream { fileId ->
@@ -131,6 +132,51 @@ class MediaDownloadTest {
             }
         }
 
+    @Test fun `access is required at submission and checked again before streaming`() =
+        runBlocking {
+            var access = false
+            var opened = false
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            try {
+                val repository = repository(
+                    scope,
+                    hasAccess = { access },
+                    stream = remoteStream {
+                        opened = true
+                        error("Unexpected stream")
+                    },
+                )
+                assertEquals(DownloadEnqueueResult.NothingToDownload, repository.submit(listOf(id)))
+                access = true
+                assertEquals(DownloadEnqueueResult.Accepted(1), repository.submit(listOf(id)))
+                access = false
+                assertFalse(repository.drain())
+                assertFalse(opened)
+                assertEquals(DownloadResult(0, 1), repository.unseenResult())
+            } finally {
+                scope.cancel()
+            }
+        }
+
+    private val id = MediaId("cloud")
+
+    private fun repository(
+        scope: CoroutineScope,
+        hasAccess: () -> Boolean,
+        stream: suspend (Long, suspend (MediaStreamBody) -> String) -> String,
+    ) = MediaDownloadRepository(
+        library = MediaLibraryIndex().apply {
+            publish(listOf(cloudItem(id, 1L, "photo.jpg", "image/jpeg", false)))
+        },
+        store = InMemoryDownloadStore(),
+        hasAccess = hasAccess,
+        streamRemote = stream,
+        saver = PhoneMediaSaver { _, _ -> error("Unexpected save") },
+        identities = InMemoryMediaIdentityRegistry(),
+        scope = scope,
+        onDownloaded = {},
+    )
+
     @Test fun `skips items already on phone or without a cloud copy`() =
         runBlocking {
             val library = MediaLibraryIndex().apply {
@@ -144,6 +190,7 @@ class MediaDownloadTest {
             val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
             try {
                 val repository = MediaDownloadRepository(
+                    hasAccess = { true },
                     library = library,
                     store = InMemoryDownloadStore(),
                     streamRemote = remoteStream { error("Should not stream") },
@@ -175,6 +222,7 @@ class MediaDownloadTest {
             val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
             try {
                 val repository = MediaDownloadRepository(
+                    hasAccess = { true },
                     library = library,
                     store = InMemoryDownloadStore(),
                     streamRemote = remoteStream {
@@ -240,6 +288,7 @@ class MediaDownloadTest {
             val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
             try {
                 val repository = MediaDownloadRepository(
+                    hasAccess = { true },
                     library = library,
                     store = store,
                     streamRemote = remoteStream { fileId ->
@@ -303,6 +352,7 @@ class MediaDownloadTest {
             val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
             try {
                 MediaDownloadRepository(
+                    hasAccess = { true },
                     library = MediaLibraryIndex(),
                     store = store,
                     streamRemote = remoteStream { error("unused") },
