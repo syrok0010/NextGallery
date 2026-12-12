@@ -1,10 +1,14 @@
 package com.syrok0010.nextgallery.app.ui
 
 import com.syrok0010.nextgallery.R
+import com.syrok0010.nextgallery.core.media.MediaAssetRef
 import com.syrok0010.nextgallery.core.media.MediaId
+import com.syrok0010.nextgallery.core.ui.uiText
 import com.syrok0010.nextgallery.feature.download.DownloadActivity
 import com.syrok0010.nextgallery.feature.download.DownloadJobEntity
 import com.syrok0010.nextgallery.feature.download.DownloadJobState
+import com.syrok0010.nextgallery.feature.download.DownloadProblem
+import com.syrok0010.nextgallery.feature.upload.*
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -27,14 +31,57 @@ class TransferEntryTest {
     }
 
     @Test fun `only failed downloads with full access offer retry`() {
-        val failure = job.copy(state = DownloadJobState.Failed, seen = true)
+        val failure = job.copy(state = DownloadJobState.Failed, problem = DownloadProblem.Network)
         val denied = failure.asTransfer(null, emptyMap(), false)
-        assertEquals(TransferPhase.NeedsAttention, denied.phase)
-        assertNull(denied.retryLabel)
+        val error = denied.phase as TransferPhase.Error.Download
+        assertEquals(DownloadProblem.Network, error.problem)
+        assertEquals(uiText(R.string.download_error_access), error.message)
+        assertNull(error.retryLabel)
         assertTrue(denied.cancellable)
-        assertEquals(R.string.transfer_retry, failure.asTransfer(null, emptyMap(), true).retryLabel)
+        val allowed = failure
+            .asTransfer(
+                null,
+                emptyMap(),
+                true,
+            ).phase as TransferPhase.Error.Download
+        assertEquals(uiText(R.string.download_error_network), allowed.message)
+        assertEquals(R.string.transfer_retry, allowed.retryLabel)
         val done = job.copy(state = DownloadJobState.Done).asTransfer(null, emptyMap(), true)
-        assertNull(done.retryLabel)
+        assertEquals(TransferPhase.Done, done.phase)
         assertFalse(done.cancellable)
+    }
+
+    @Test fun `upload failure, failed follow-up and terminal conflict have different retries`() {
+        val upload = UploadJob(
+            "id",
+            UploadSelection(
+                MediaAssetRef.LocalContent("content://media/1", 1L, 10L),
+                "a.jpg",
+                "image/jpeg",
+                mediaId = "media",
+            ),
+        )
+        fun error(row: UploadJob) =
+            uploadEntries(listOf(row), null).single().asTransfer().phase as TransferPhase.Error
+
+        val failed =
+            error(upload.copy(state = TransferState.Attention, problem = UploadProblem.Source))
+        assertTrue(failed is TransferPhase.Error.Upload)
+        assertEquals(R.string.transfer_retry, failed.retryLabel)
+        for (created in listOf(true, false)) {
+            val followUp = error(
+                upload.copy(
+                    state = TransferState.Accepted,
+                    receipt = UploadReceipt(listOf("a.jpg"), created, 1L),
+                    steps = mapOf(FollowUp.Album to StepState.Attention),
+                ),
+            )
+            assertTrue(followUp is TransferPhase.Error.FollowUp)
+            assertEquals(uiText(R.string.upload_error_album), followUp.message)
+            assertEquals(R.string.uploads_retry_actions, followUp.retryLabel)
+        }
+        val conflict = error(upload.copy(state = TransferState.Conflict))
+        assertEquals(TransferPhase.Error.NameConflict, conflict)
+        assertNull(conflict.retryLabel)
     }
 }

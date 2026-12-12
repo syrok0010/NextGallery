@@ -20,7 +20,7 @@ import com.syrok0010.nextgallery.app.ui.TransfersContent
 import com.syrok0010.nextgallery.app.ui.TransferEntry
 import com.syrok0010.nextgallery.app.ui.TransferDirection
 import com.syrok0010.nextgallery.app.ui.TransferPhase
-import com.syrok0010.nextgallery.core.ui.uiText
+import com.syrok0010.nextgallery.feature.download.DownloadProblem
 import androidx.compose.ui.test.onFirst
 import com.syrok0010.nextgallery.core.media.MediaAssetRef
 import com.syrok0010.nextgallery.core.media.MediaId
@@ -99,8 +99,7 @@ class UploadsScreenSectionsTest {
             TransferEntry("a", TransferDirection.ToPhone, "Lake.jpg", TransferPhase.Active,
                 bytes = 400000, totalBytes = 1000000, cancellable = true),
             TransferEntry("b", TransferDirection.ToPhone, "Beach.jpg", TransferPhase.Waiting, cancellable = true),
-            TransferEntry("c", TransferDirection.ToPhone, "Mountains.jpg", TransferPhase.NeedsAttention,
-                problem = uiText(R.string.download_error_network), retryLabel = R.string.transfer_retry, cancellable = true),
+            TransferEntry("c", TransferDirection.ToPhone, "Mountains.jpg", TransferPhase.Error.Download(DownloadProblem.Network, true), cancellable = true),
         )
         var cancelled: String? = "none"
         var retried = ""
