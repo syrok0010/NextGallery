@@ -48,6 +48,8 @@ internal data class DeletionTargets(
     val fileIds: List<Long>,
     val phoneSources: Map<String, String> = emptyMap(),
     val mediaIds: List<String> = emptyList(),
+    val phoneMediaIds: Map<String, String> = emptyMap(),
+    val cloudMediaIds: List<String> = emptyList(),
 )
 
 /** How many selected objects have only a phone copy, only a cloud copy, or both. */
@@ -87,6 +89,10 @@ internal class DeletionPreparation private constructor(
             phoneSources = phone.associate { it.trashUri to it.sourceKey },
             fileIds = cloud.map { it.fileId }.distinct(),
             mediaIds = (phone.map { it.mediaId.value } + cloud.map { it.mediaId.value }).distinct(),
+            phoneMediaIds = phone.associate { it.trashUri to it.mediaId.value },
+            cloudMediaIds = (merged.map { it.cloud }.filterNot { it in cloud })
+                .map { it.mediaId.value }
+                .distinct(),
         )
     }
 
@@ -228,8 +234,8 @@ internal class MediaDeletionRepository(
         }
         scope.launch(operationParent) {
             deletionMutex.withLock {
-                val phoneTrashed = if (targets.contentUris.isEmpty()) {
-                    0
+                val phoneResult = if (targets.contentUris.isEmpty()) {
+                    emptyList<String>() to emptySet<MediaId>()
                 } else {
                     try {
                         val trashed = phoneTrash.trashed(targets.contentUris)
@@ -239,13 +245,20 @@ internal class MediaDeletionRepository(
                                 MediaSourceIdentity(MediaSourceKind.Local, targets.phoneSources[uri] ?: uri)
                             },
                         )
-                        trashed.size
+                        trashed to trashed.mapNotNull { uri -> targets.phoneMediaIds[uri]?.let(::MediaId) }.toSet()
                     } catch (cancelled: CancellationException) {
                         throw cancelled
                     } catch (_: Exception) {
                         // The dialog was confirmed; an unreadable result is not reported as failure.
-                        targets.contentUris.size
+                        targets.contentUris to emptySet()
                     }
+                }
+                val (trashedUris, removedMediaIds) = phoneResult
+                val phoneTrashed = trashedUris.size
+                if (trashedUris.isNotEmpty()) {
+                    val remainingCloudIds = targets.cloudMediaIds.map(::MediaId).toSet()
+                    library.forgetLocal(removedMediaIds - remainingCloudIds)
+                    library.retainRemote(remainingCloudIds)
                 }
                 val (cloud, deletedCloudIds) = if (fileIds.isEmpty()) {
                     CloudDeleteResult(deleted = 0, failed = 0) to emptySet()

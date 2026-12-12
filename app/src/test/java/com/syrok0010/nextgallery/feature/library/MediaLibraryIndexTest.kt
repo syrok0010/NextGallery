@@ -64,4 +64,16 @@ class MediaLibraryIndexTest {
         assertEquals(local.assetRef, index[remote.mediaId]?.assetRef)
         assertNull(index.findByRemoteFileId(42L))
     }
+
+    @Test fun `confirmed local deletion removes viewer entry and preserves independently known cloud copy`() {
+        val index = MediaLibraryIndex()
+        index.publish(listOf(local))
+        index.observeRemote(listOf(remote))
+
+        index.forgetLocal(setOf(local.mediaId))
+        assertNull(index[local.mediaId])
+
+        index.retainRemote(setOf(local.mediaId))
+        assertEquals(remote.assetRef, index[local.mediaId]?.assetRef)
+    }
 }

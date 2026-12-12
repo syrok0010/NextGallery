@@ -26,11 +26,65 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.yield
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class MediaDeletionTest {
+    @Test fun `confirmed phone trash removes local-only item immediately and preserves cloud copy`() = runBlocking {
+        val index = MediaLibraryIndex()
+        val localOnly = item("phone", local(1))
+        val both = item("both", MediaAssetRef.LocalFirst(local(2), MediaAssetRef.MemoriesFile(22)))
+        index.publish(listOf(localOnly, both))
+        index.observeRemote(listOf(both.copy(assetRef = MediaAssetRef.MemoriesFile(22))))
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val repository = MediaDeletionRepository(
+                SessionStore(FixedCredentials(AccountCredentials("https://cloud.example", "anna", "password", "anna"))).requireCredentials(),
+                index,
+                CloudTrash { _, _ -> error("Phone-only deletion must not touch cloud") },
+                InMemoryMediaIdentityRegistry(),
+                { it },
+                scope,
+            ) {}
+            val targets = requireNotNull(repository.prepare(listOf(localOnly.mediaId, both.mediaId)))
+                .confirm(DeletionScope.PhoneOnly, cloudAllowed = true)
+            repository.delete(targets)
+            withTimeout(2_000) { while (repository.state.value.unseen == null) yield() }
+
+            assertNull(index[localOnly.mediaId])
+            assertEquals(MediaAssetRef.MemoriesFile(22), index[both.mediaId]?.assetRef)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test fun `failed phone trash keeps local item visible`() = runBlocking {
+        val index = MediaLibraryIndex()
+        val localOnly = item("phone", local(1))
+        index.publish(listOf(localOnly))
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val repository = MediaDeletionRepository(
+                SessionStore(FixedCredentials(AccountCredentials("https://cloud.example", "anna", "password", "anna"))).requireCredentials(),
+                index,
+                CloudTrash { _, _ -> error("No cloud deletion expected") },
+                InMemoryMediaIdentityRegistry(),
+                { emptyList() },
+                scope,
+            ) {}
+            repository.delete(requireNotNull(repository.prepare(listOf(localOnly.mediaId)))
+                .confirm(DeletionScope.PhoneOnly, cloudAllowed = true))
+            withTimeout(2_000) { while (repository.state.value.unseen == null) yield() }
+
+            assertEquals(localOnly, index[localOnly.mediaId])
+        } finally {
+            scope.cancel()
+        }
+    }
+
     @Test fun `each local duplicate prepares only its own URI after library projection`() = runBlocking {
         val duplicates = listOf(item("first", local(1)), item("second", local(2)))
             .map { it.copy(auid = "same", buid = "same") }
@@ -324,6 +378,11 @@ class MediaDeletionTest {
             fileIds = fileIds,
             phoneSources = contentUris.associateWith { "content://media/external/file/${it.substringAfterLast('/')}" },
             mediaIds = mediaIds,
+            phoneMediaIds = contentUris.zip(mediaIds).toMap(),
+            cloudMediaIds = listOfNotNull(
+                "cloud".takeIf { it in mediaIds && 10L !in fileIds },
+                "both".takeIf { it in mediaIds && 20L !in fileIds },
+            ),
         )
 
     @Test fun `progress marks queued media ids until the queue is done`() = runBlocking {

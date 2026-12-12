@@ -36,11 +36,12 @@ internal data class LocalLibraryStatus(
  * any visible [MediaId] and its merged copies from one place.
  */
 internal class MediaLibraryIndex {
-    private data class Snapshot(
+    internal data class Snapshot(
         val published: Map<MediaId, MediaItem> = emptyMap(),
         val observedRemote: Map<MediaId, MediaItem> = emptyMap(),
+        val forgotten: Set<MediaId> = emptySet(),
     ) {
-        val items: Map<MediaId, MediaItem> = mergeCatalog(published, observedRemote)
+        val items: Map<MediaId, MediaItem> = mergeCatalog(this)
     }
 
     private val snapshot = MutableStateFlow(Snapshot())
@@ -56,7 +57,11 @@ internal class MediaLibraryIndex {
 
     internal fun publish(items: List<MediaItem>) =
         update {
-            copy(published = items.associateBy { it.mediaId })
+            val incoming = items.associateBy { it.mediaId }
+            copy(
+                published = incoming,
+                forgotten = forgotten - incoming.keys,
+            )
         }
 
     internal fun publishLocalStatus(status: LocalLibraryStatus) {
@@ -69,7 +74,45 @@ internal class MediaLibraryIndex {
             val remote = item.remoteCopy ?: return@mapNotNull null
             item.mediaId to if (item.assetRef == remote) item else item.copy(assetRef = remote)
         }
-        if (incoming.isNotEmpty()) update { copy(observedRemote = observedRemote + incoming) }
+        if (incoming.isNotEmpty()) {
+            update {
+                copy(
+                    observedRemote = observedRemote + incoming.filterNot { it.first in forgotten },
+                )
+            }
+        }
+    }
+
+    /** Removes a confirmed local-only object from the session catalog until a source republishes it. */
+    internal fun forgetLocal(mediaIds: Set<MediaId>) {
+        if (mediaIds.isEmpty()) return
+        update {
+            copy(
+                published = published - mediaIds,
+                forgotten = forgotten + mediaIds,
+            )
+        }
+    }
+
+    /** A local deletion must retain a separately observed cloud copy under the same media id. */
+    internal fun retainRemote(mediaIds: Set<MediaId>) {
+        if (mediaIds.isEmpty()) return
+        update {
+            copy(
+                published = published.mapValues { (id, item) ->
+                    if (id in mediaIds) {
+                        item.remoteCopy?.let {
+                            item.copy(
+                                assetRef = it,
+                            )
+                        } ?: item
+                    } else {
+                        item
+                    }
+                },
+                forgotten = forgotten - mediaIds,
+            )
+        }
     }
 
     /** Drops confirmed deleted cloud copies immediately without waiting for the next timeline refresh. */
@@ -100,13 +143,11 @@ internal class MediaLibraryIndex {
     }
 }
 
-private fun mergeCatalog(
-    published: Map<MediaId, MediaItem>,
-    observedRemote: Map<MediaId, MediaItem>,
-): Map<MediaId, MediaItem> {
-    if (observedRemote.isEmpty()) return published
-    val mergedRemote = observedRemote.mapValues { (id, remoteItem) ->
-        val existing = published[id]
+private fun mergeCatalog(snapshot: MediaLibraryIndex.Snapshot): Map<MediaId, MediaItem> {
+    val visibleRemote = snapshot.observedRemote - snapshot.forgotten
+    if (visibleRemote.isEmpty()) return snapshot.published
+    val mergedRemote = visibleRemote.mapValues { (id, remoteItem) ->
+        val existing = snapshot.published[id]
         when {
             existing == null -> remoteItem
 
@@ -122,7 +163,7 @@ private fun mergeCatalog(
             else -> remoteItem
         }
     }
-    return published + mergedRemote
+    return snapshot.published + mergedRemote
 }
 
 /** Resolves persistent [MediaId]s for Memories photos and optionally registers them in [index]. */
