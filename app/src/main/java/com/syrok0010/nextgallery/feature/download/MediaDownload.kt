@@ -105,6 +105,7 @@ private sealed interface DownloadAttempt {
 internal class MediaDownloadRepository(
     private val library: MediaLibraryIndex,
     private val store: DownloadJobDao,
+    private val hasAccess: () -> Boolean,
     private val streamRemote: suspend (Long, suspend (MediaStreamBody) -> String) -> String,
     private val saver: PhoneMediaSaver,
     private val identities: MediaIdentityRegistry,
@@ -171,6 +172,7 @@ internal class MediaDownloadRepository(
      */
     suspend fun submit(mediaIds: Collection<MediaId>): DownloadEnqueueResult =
         commands.withLock {
+            if (!hasAccess()) return@withLock DownloadEnqueueResult.NothingToDownload
             val catalog = library.state.value
             val existingActive = store
                 .jobs()
@@ -265,6 +267,7 @@ internal class MediaDownloadRepository(
         }
 
     private suspend fun downloadOne(job: DownloadJobEntity): DownloadAttempt {
+        if (!hasAccess()) return DownloadAttempt.Failed
         val mediaId = MediaId(job.mediaId)
         val displayName = DownloadDisplayName.sanitize(job.displayName)
         return try {
