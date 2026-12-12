@@ -7,6 +7,8 @@ import com.syrok0010.nextgallery.core.network.NextcloudTransport
 import com.syrok0010.nextgallery.core.session.AccountCredentials
 import com.syrok0010.nextgallery.feature.images.MediaImageRequestFactory
 import com.syrok0010.nextgallery.feature.viewer.VideoFramesFactory
+import com.syrok0010.nextgallery.feature.viewer.ViewerDetailsLoader
+import com.syrok0010.nextgallery.feature.viewer.ViewerMediaDetails
 import com.syrok0010.nextgallery.feature.viewer.playback.VideoPlayerFactory
 import kotlinx.serialization.json.Json
 import org.koin.compose.KoinIsolatedContext
@@ -23,6 +25,7 @@ internal fun MediaTestContext(content: @Composable () -> Unit) {
                 single { AccountCredentials("http://127.0.0.1:9", "fixture", "unused", "fixture") }
                 single { VideoPlayerFactory(NextcloudTransport(Json), get()) }
                 single { VideoFramesFactory(context, get()) }
+                single { ViewerDetailsLoader { ViewerMediaDetails() } }
                 single { MediaImageRequestFactory(context, get()) }
                 single { ImageLoader.Builder(context).build() }
             })

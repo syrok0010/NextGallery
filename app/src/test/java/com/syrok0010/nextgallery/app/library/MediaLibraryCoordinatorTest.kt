@@ -24,8 +24,6 @@ import com.syrok0010.nextgallery.feature.timeline.remote.InMemoryMediaIdentityRe
 import com.syrok0010.nextgallery.feature.deletion.CloudTrash
 import com.syrok0010.nextgallery.feature.deletion.DeletionScope
 import com.syrok0010.nextgallery.feature.deletion.MediaDeletionRepository
-import com.syrok0010.nextgallery.feature.collection.ViewerSequenceController
-import com.syrok0010.nextgallery.feature.collection.toMediaSlots
 import com.syrok0010.nextgallery.feature.collection.toViewerSequence
 import org.junit.Assert.assertFalse
 import java.util.concurrent.CopyOnWriteArrayList
@@ -202,10 +200,9 @@ class MediaLibraryCoordinatorTest {
             val initialIds = if (cloudCopyRemains) setOf(PHONE_FILE) else setOf(PHONE_FILE, CLOUD_PHOTO)
             waitFor { shown() == initialIds }
             val deleted = MediaId(PHONE_FILE)
-            val viewer = ViewerSequenceController()
             val initial = publications.last()
             val initialTimeline = requireNotNull(TimelineSnapshotProjection.project(initial.remote.snapshot, initial.library))
-            viewer.updateSlots(initialTimeline.items.toMediaSlots(), deleted)
+            assertTrue(deleted in initialTimeline.slots.toViewerSequence())
             val deletionScope = CoroutineScope(coroutineContext + SupervisorJob())
             try {
                 val deletion = MediaDeletionRepository(
@@ -252,7 +249,7 @@ class MediaLibraryCoordinatorTest {
                 val remains = !trashSucceeds || cloudCopyRemains
                 assertEquals(remains, timeline.items.any { it.mediaId == deleted })
                 assertEquals(remains, deleted in index.state.value)
-                assertEquals(remains, deleted in viewer.updateSlots(timeline.items.toMediaSlots(), deleted, setOf(deleted)))
+                assertEquals(remains, deleted in timeline.slots.toViewerSequence())
                 if (trashSucceeds && cloudCopyRemains) {
                     assertEquals(MediaAssetRef.MemoriesFile(1), index[deleted]?.assetRef)
                 }

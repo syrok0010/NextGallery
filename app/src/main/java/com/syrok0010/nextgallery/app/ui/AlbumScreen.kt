@@ -106,8 +106,6 @@ internal fun AlbumScreen(
         selection = selection.takeIf { supported },
         selectionActions = actions,
         viewerActions = actions,
-        // Members that left the album after a full refresh: the viewer stops holding them.
-        deletedMediaIds = departedIds,
         viewerStatus = { visible ->
             if (operations.active) {
                 OperationStatusPill(

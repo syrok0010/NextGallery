@@ -5,44 +5,10 @@ import androidx.compose.runtime.remember
 import com.syrok0010.nextgallery.core.media.MediaId
 import com.syrok0010.nextgallery.core.media.MediaItem
 import com.syrok0010.nextgallery.feature.viewer.ViewerSequence
-import com.syrok0010.nextgallery.feature.viewer.reconcileCurrentMedia
-
-internal class ViewerSequenceController {
-    private var sourceSlots: List<MediaSlot>? = null
-    private var liveSequence = ViewerSequence.Empty
-    private var displayedSequence = ViewerSequence.Empty
-
-    /** A deleted current object is not held once it leaves the library: the pager shows what took its place. */
-    fun updateSlots(
-        slots: List<MediaSlot>,
-        currentMediaId: MediaId?,
-        deletedMediaIds: Set<MediaId> = emptySet(),
-    ): ViewerSequence {
-        if (slots !== sourceSlots) {
-            sourceSlots = slots
-            liveSequence = slots.toViewerSequence()
-        }
-
-        displayedSequence = reconcileCurrentMedia(
-            live = liveSequence,
-            previous = displayedSequence,
-            currentMediaId = currentMediaId?.takeUnless { it in deletedMediaIds },
-        )
-        return displayedSequence
-    }
-}
 
 @Composable
-internal fun rememberViewerSequence(
-    slots: List<MediaSlot>,
-    currentMediaId: MediaId?,
-    deletedMediaIds: Set<MediaId> = emptySet(),
-): ViewerSequence {
-    val controller = remember { ViewerSequenceController() }
-    return remember(slots, currentMediaId, deletedMediaIds) {
-        controller.updateSlots(slots, currentMediaId, deletedMediaIds)
-    }
-}
+internal fun rememberViewerSequence(slots: List<MediaSlot>): ViewerSequence =
+    remember(slots) { slots.toViewerSequence() }
 
 internal fun List<MediaSlot>.toViewerSequence(): ViewerSequence {
     if (isEmpty()) return ViewerSequence.Empty

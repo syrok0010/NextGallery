@@ -40,11 +40,10 @@ class ViewerHydrationAnchorTest {
                 },
             )
         val current = mutableStateOf(target.mediaId)
-        val deleted = mutableStateOf(emptySet<MediaId>())
         val observed = CopyOnWriteArrayList<MediaId>()
         rule.setContent {
             MediaTestContext {
-                val sequence = rememberViewerSequence(slots.value, current.value, deleted.value)
+                val sequence = rememberViewerSequence(slots.value)
                 MaterialTheme {
                     MediaDetailScreen(
                         initialMediaId = current.value,
@@ -90,7 +89,6 @@ class ViewerHydrationAnchorTest {
 
         rule.runOnIdle {
             slots.value = slots.value.filterNot { it.mediaItem?.mediaId == photos[392].mediaId }
-            deleted.value = setOf(photos[392].mediaId)
         }
         rule.waitUntil(5_000) { current.value == photos[393].mediaId }
         rule.onNodeWithText(photos[393].displayName).assertIsDisplayed()

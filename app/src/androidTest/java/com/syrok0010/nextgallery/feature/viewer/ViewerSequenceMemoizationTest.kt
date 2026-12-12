@@ -46,7 +46,7 @@ class ViewerSequenceMemoizationTest {
 
         composeRule.setContent {
             val unrelatedValue = unrelatedState.intValue
-            val sequence = rememberViewerSequence(snapshotState.value.slots, currentMediaId = null)
+            val sequence = rememberViewerSequence(snapshotState.value.slots)
             SideEffect {
                 check(unrelatedValue >= 0)
                 currentSequence.set(sequence)
@@ -83,7 +83,6 @@ class ViewerSequenceMemoizationTest {
             ),
         )
         val snapshotState = mutableStateOf(snapshot(first, current, last))
-        val currentMediaIdState = mutableStateOf(current.mediaId)
         val currentSequence = AtomicReference<ViewerSequence>()
         val pagerState = AtomicReference<PagerState>()
         val observedCurrentMediaId = AtomicReference<MediaId>()
@@ -92,7 +91,6 @@ class ViewerSequenceMemoizationTest {
         composeRule.setContent {
             val sequence = rememberViewerSequence(
                 slots = snapshotState.value.slots,
-                currentMediaId = currentMediaIdState.value,
             )
             val state = rememberPagerState(
                 initialPage = checkNotNull(sequence.pageIndex(current.mediaId)),
@@ -131,33 +129,6 @@ class ViewerSequenceMemoizationTest {
         assertEquals("merged-current.jpg", currentSequence.get().item(current.mediaId)?.displayName)
         assertEquals(current.mediaId, observedCurrentMediaId.get())
         assertEquals(1, surfaceCompositions[current.mediaId])
-    }
-
-    // rememberViewerSequence must re-key on the current id: only it changes in the last step.
-    @Test
-    fun orphanCurrentIsRetainedUntilCurrentMediaChanges() {
-        val current = mediaItem("current", 22)
-        val next = mediaItem("next", 33)
-        val snapshotState = mutableStateOf(snapshot(current, next))
-        val currentMediaIdState = mutableStateOf(current.mediaId)
-        val currentSequence = AtomicReference<ViewerSequence>()
-
-        composeRule.setContent {
-            val sequence = rememberViewerSequence(
-                slots = snapshotState.value.slots,
-                currentMediaId = currentMediaIdState.value,
-            )
-            SideEffect { currentSequence.set(sequence) }
-        }
-        composeRule.waitForIdle()
-
-        composeRule.runOnIdle { snapshotState.value = snapshot(next) }
-        composeRule.waitForIdle()
-        assertEquals(listOf(current, next), currentSequence.get().items)
-
-        composeRule.runOnIdle { currentMediaIdState.value = next.mediaId }
-        composeRule.waitForIdle()
-        assertEquals(listOf(next), currentSequence.get().items)
     }
 
     private fun snapshot(vararg mediaItems: MediaItem?): TimelineSnapshot {
