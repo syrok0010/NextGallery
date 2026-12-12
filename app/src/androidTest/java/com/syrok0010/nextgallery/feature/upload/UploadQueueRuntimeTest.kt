@@ -241,6 +241,11 @@ class UploadQueueRuntimeTest {
         assertEquals(TransferState.Uncertain, journal.jobs().first { it.id == first }.state)
         assertFalse(queue.drain(::transfer))
         waitFor { phases() == listOf(UploadPhase.Uploaded, UploadPhase.NeedsAttention) }
+        assertTrue(queue.entries.value.last().retryable)
+        queue.retry(second)
+        waitFor { phases().last() == UploadPhase.Waiting }
+        assertFalse(queue.drain(::transfer))
+        waitFor { phases().all { it == UploadPhase.Uploaded } }
     }
 
     @Test fun serverErrorInAFollowUpDefersOnlyThatStep() = runBlocking {
