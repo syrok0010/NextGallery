@@ -25,7 +25,7 @@ class RouterIntegrationTest {
         val navigator = graph.koin.get<AppNavigator>()
         val mounted = mutableStateOf(true)
         try {
-            navigator.follow(AppLinks.Uploads)
+            navigator.follow(AppLinks.Transfers)
             val restoration = StateRestorationTester(rule)
             restoration.setContent { if (mounted.value) graph.Content { NextGalleryApp() } }
             rule.onNodeWithText(string(R.string.login_title)).assertIsDisplayed()
@@ -38,7 +38,7 @@ class RouterIntegrationTest {
             rule.waitUntil(10_000) {
                 rule
                     .onAllNodesWithText(
-                        string(R.string.uploads_title),
+                        string(R.string.transfers_title),
                     ).fetchSemanticsNodes()
                     .isNotEmpty()
             }
@@ -53,11 +53,11 @@ class RouterIntegrationTest {
             }
             rule.runOnIdle { assertTrue(navigator.commands.value.isEmpty()) }
             // Same command path as onNewIntent, and the current top destination is not duplicated.
-            navigator.follow(AppLinks.Uploads)
-            navigator.open(NextGalleryRoute.Uploads)
+            navigator.follow(AppLinks.Transfers)
+            navigator.open(NextGalleryRoute.Transfers)
             rule.waitForIdle()
             restoration.emulateSavedInstanceStateRestore()
-            rule.onNodeWithText(string(R.string.uploads_title)).assertIsDisplayed()
+            rule.onNodeWithText(string(R.string.transfers_title)).assertIsDisplayed()
             Espresso.pressBack()
             rule.onNodeWithTag("library_page:Photos").assertIsSelected()
             restoration.emulateSavedInstanceStateRestore()

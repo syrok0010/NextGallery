@@ -86,7 +86,7 @@ internal class UploadNotifications(private val context: Context) {
         PendingIntent.getActivity(
             context,
             128,
-            Intent(Intent.ACTION_VIEW, AppLinks.Uploads, context, MainActivity::class.java)
+            Intent(Intent.ACTION_VIEW, AppLinks.Transfers, context, MainActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )

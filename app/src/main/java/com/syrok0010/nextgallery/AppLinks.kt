@@ -7,5 +7,5 @@ import android.net.Uri
  * to its route, so a new destination needs a link, not another launch flag.
  */
 object AppLinks {
-    val Uploads: Uri = Uri.parse("nextgallery://uploads")
+    val Transfers: Uri = Uri.parse("nextgallery://transfers")
 }

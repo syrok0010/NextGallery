@@ -6,7 +6,7 @@ import org.junit.Test
 class AppNavigatorTest {
     @Test fun `commands wait without a host and are consumed once in order`() {
         val navigator = AppNavigator()
-        navigator.open(NextGalleryRoute.Uploads)
+        navigator.open(NextGalleryRoute.Transfers)
         navigator.back()
         val first = navigator.commands.value.first()
         val received = mutableListOf<NavigationCommand>()
@@ -16,7 +16,7 @@ class AppNavigatorTest {
         val second = navigator.commands.value.single()
         navigator.consume(second.id) { received += it }
         assertEquals(
-            listOf(NavigationCommand.Open(NextGalleryRoute.Uploads), NavigationCommand.Back),
+            listOf(NavigationCommand.Open(NextGalleryRoute.Transfers), NavigationCommand.Back),
             received,
         )
         assertTrue(navigator.commands.value.isEmpty())
@@ -24,7 +24,7 @@ class AppNavigatorTest {
 
     @Test fun `command arriving during consumption stays queued`() {
         val navigator = AppNavigator()
-        navigator.open(NextGalleryRoute.Uploads)
+        navigator.open(NextGalleryRoute.Transfers)
         val first = navigator.commands.value.single()
         navigator.consume(first.id) { navigator.back() }
         assertEquals(NavigationCommand.Back, navigator.commands.value.single().command)
@@ -32,7 +32,7 @@ class AppNavigatorTest {
 
     @Test fun `failed host action leaves command pending for the next host`() {
         val navigator = AppNavigator()
-        navigator.open(NextGalleryRoute.Uploads)
+        navigator.open(NextGalleryRoute.Transfers)
         val pending = navigator.commands.value.single()
         assertThrows(IllegalStateException::class.java) {
             navigator.consume(pending.id) { error("host failed") }
@@ -43,10 +43,10 @@ class AppNavigatorTest {
     @Test fun `navigation keeps root and selects existing tabs without duplicates`() {
         val photos = listOf(NextGalleryRoute.Photos)
         val uploads =
-            applyNavigationCommand(photos, NavigationCommand.Open(NextGalleryRoute.Uploads))
+            applyNavigationCommand(photos, NavigationCommand.Open(NextGalleryRoute.Transfers))
         assertEquals(
             uploads,
-            applyNavigationCommand(uploads, NavigationCommand.Open(NextGalleryRoute.Uploads)),
+            applyNavigationCommand(uploads, NavigationCommand.Open(NextGalleryRoute.Transfers)),
         )
         assertEquals(photos, applyNavigationCommand(uploads, NavigationCommand.Back))
         assertEquals(photos, applyNavigationCommand(photos, NavigationCommand.Back))

@@ -8,6 +8,7 @@ import android.content.Context
 import android.content.Intent
 import android.text.format.Formatter
 import androidx.core.content.getSystemService
+import com.syrok0010.nextgallery.AppLinks
 import com.syrok0010.nextgallery.MainActivity
 import com.syrok0010.nextgallery.R
 import com.syrok0010.nextgallery.core.ui.asString
@@ -92,7 +93,7 @@ internal class DownloadNotifications(private val context: Context) {
         PendingIntent.getActivity(
             context,
             129,
-            Intent(context, MainActivity::class.java)
+            Intent(Intent.ACTION_VIEW, AppLinks.Transfers, context, MainActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )

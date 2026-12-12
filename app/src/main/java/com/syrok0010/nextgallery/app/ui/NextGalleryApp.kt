@@ -230,11 +230,11 @@ private fun AuthenticatedApp(navigator: AppNavigator, onLogout: () -> Unit) {
                     )
                 },
                 entryProvider = entryProvider {
-                    entry<NextGalleryRoute.Uploads>(
+                    entry<NextGalleryRoute.Transfers>(
                         clazzContentKey = { it.navContentKey() },
                         metadata = subscreenTransitions,
                     ) {
-                        UploadsScreen()
+                        TransfersScreen()
                     }
                     entry<NextGalleryRoute.Photos>(
                         clazzContentKey = { it.navContentKey() },
@@ -261,7 +261,7 @@ private fun AuthenticatedApp(navigator: AppNavigator, onLogout: () -> Unit) {
                     }
                 },
             )
-            if (!selectionMode && page !is NextGalleryRoute.Album && page != NextGalleryRoute.Uploads) {
+            if (!selectionMode && page !is NextGalleryRoute.Album && page != NextGalleryRoute.Transfers) {
                 // It floats over the pages and so over the viewer too: it steps down out of
                 // the way while the viewer opens, and comes back once it has closed.
                 AnimatedVisibility(

@@ -41,11 +41,11 @@ Login
 Photos
 Albums
 Album(location, title)
-Uploads
+Transfers
 ```
 
 - `SessionUiState` синхронизирует один плоский back stack (`syncedBackStack`). `NextGalleryApp` связывает session boundary, destinations и плавающий переключатель вкладок (`LibraryIsland`). `MainActivity` переводит `AppLinks` в команды того же `AppNavigator`, который получают экраны через DI.
-- Экраны получают свои зависимости внутри destination: `PhotosScreen` и `UploadsScreen` инжектируют сторы и репозитории через `koinInject`, а `AlbumsScreen` и `AlbumScreen` используют свои ViewModel (`AlbumsViewModel`, `AlbumContentsViewModel`) и владеют прокруткой/фильтром.
+- Экраны получают свои зависимости внутри destination: `PhotosScreen` и `TransfersScreen` инжектируют сторы и репозитории через `koinInject`, а `AlbumsScreen` и `AlbumScreen` используют свои ViewModel (`AlbumsViewModel`, `AlbumContentsViewModel`) и владеют прокруткой/фильтром.
 - Saveable state вкладок (`Photos`, `Albums`) сохраняется через `rememberSaveableStateHolder` при переключении и сбрасывается на границе сессии.
 - Viewer отображается внутри экрана фото или конкретного альбома поверх его сетки и адресуется по `MediaId`; `ViewerTransitionCoordinator` связывает tile bounds, reveal и закрытие viewer. Корень получает только признаки видимости viewer и режима выбора для скрытия нижнего переключателя вкладок.
 
@@ -64,7 +64,7 @@ Host собирает команды только в RESUMED и после вх�
 
 - Выход из аккаунта очищает данные приложения и завершает процесс (ADR 0010); при старте без сессии корневым экраном является `Login`.
 - Timeline state не уничтожается отдельным detail route во время просмотра.
-- Уведомление загрузки открывает экран `Uploads` поверх текущей сессии через `AppLinks.Uploads`.
+- Уведомления о передаче в облако и на телефон открывают экран `Transfers` поверх текущей сессии через `AppLinks.Transfers`.
 - Deep links на конкретный медиаобъект и самостоятельная route-модель viewer потребуют отдельного решения.
 
 ## Открытые вопросы

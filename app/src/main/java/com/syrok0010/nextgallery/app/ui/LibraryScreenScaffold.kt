@@ -17,6 +17,7 @@ import com.syrok0010.nextgallery.R
 import com.syrok0010.nextgallery.feature.library.LocalLibraryStatus
 import com.syrok0010.nextgallery.feature.library.MediaLibraryIndex
 import com.syrok0010.nextgallery.router.AppNavigator
+import com.syrok0010.nextgallery.router.NextGalleryRoute
 import org.koin.compose.koinInject
 
 /** Shared presentation for the library chrome and page content. */
@@ -46,6 +47,7 @@ internal fun LibraryScreenScaffold(
             LibraryHeader(
                 destination = destination,
                 onRefresh = onRefresh,
+                onTransfers = { navigator.open(NextGalleryRoute.Transfers) },
                 onLogout = {
                     if (!operations.tryLogout(logout)) {
                         Toast

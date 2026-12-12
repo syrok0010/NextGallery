@@ -12,7 +12,7 @@ internal sealed interface NextGalleryRoute : NavKey {
     data object Photos : NextGalleryRoute
 
     @Serializable
-    data object Uploads : NextGalleryRoute
+    data object Transfers : NextGalleryRoute
 
     @Serializable
     data object Albums : NextGalleryRoute
@@ -26,7 +26,7 @@ internal sealed interface NextGalleryRoute : NavKey {
 
             Albums -> "albums"
 
-            Uploads -> "uploads"
+            Transfers -> "transfers"
 
             is Album ->
                 when (val location = location) {
@@ -39,7 +39,7 @@ internal sealed interface NextGalleryRoute : NavKey {
 /** The screen an [AppLinks] link opens; null for a link this version does not know. */
 internal fun linkRoute(link: Uri): NextGalleryRoute? =
     when (link) {
-        AppLinks.Uploads -> NextGalleryRoute.Uploads
+        AppLinks.Transfers -> NextGalleryRoute.Transfers
         else -> null
     }
 
