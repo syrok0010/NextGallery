@@ -13,6 +13,8 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import com.syrok0010.nextgallery.R
 import com.syrok0010.nextgallery.core.media.MediaId
+import com.syrok0010.nextgallery.core.media.MediaItem
+import com.syrok0010.nextgallery.core.media.hasLocalCopy
 import com.syrok0010.nextgallery.core.media.hasRemoteCopy
 import com.syrok0010.nextgallery.feature.albums.AddToAlbumSheet
 import com.syrok0010.nextgallery.feature.albums.AlbumAdditionPreparation
@@ -27,6 +29,8 @@ import com.syrok0010.nextgallery.feature.deletion.DeletionPreparation
 import com.syrok0010.nextgallery.feature.deletion.MediaDeletionRepository
 import com.syrok0010.nextgallery.feature.deletion.NextcloudTrashBin
 import com.syrok0010.nextgallery.feature.deletion.rememberDeleteAction
+import com.syrok0010.nextgallery.feature.download.DownloadEnqueueResult
+import com.syrok0010.nextgallery.feature.download.MediaDownloadRepository
 import com.syrok0010.nextgallery.feature.upload.EnqueueResult
 import com.syrok0010.nextgallery.feature.upload.UploadQueue
 import com.syrok0010.nextgallery.feature.upload.rememberUploadNotificationRequest
@@ -63,6 +67,7 @@ internal fun rememberMediaActions(
     selection: MediaSelection,
     albums: Albums = koinInject(),
     uploads: UploadQueue = koinInject(),
+    downloads: MediaDownloadRepository = koinInject(),
     deletions: MediaDeletionRepository = koinInject(),
     trashBin: NextcloudTrashBin = koinInject(),
 ): MediaActions {
@@ -78,17 +83,27 @@ internal fun rememberMediaActions(
         if (deleteRequest?.plan?.hasCloudCopies == true) value = trashBin.status()
     }
     val delete = rememberDeleteAction(deletions::delete, onStarted = selection::clear)
+
+    val everywhereIcon = painterResource(R.drawable.ic_cloud_done)
+    val everywhereLabel = stringResource(R.string.viewer_everywhere)
     val actions = buildMediaActions(
         context = context,
+        download = SelectionAction(
+            icon = painterResource(R.drawable.ic_download),
+            label = stringResource(R.string.download_action),
+            visibleFor = { items -> items.any(::canDownload) },
+        ) { items, onDone ->
+            scope.launch {
+                val result = downloads.submit(items.map { it.mediaId })
+                onDone()
+                if (result is DownloadEnqueueResult.Accepted) askForNotifications()
+            }
+        },
         upload = SelectionAction(
             icon = painterResource(R.drawable.ic_cloud_upload),
             label = stringResource(R.string.upload_action),
             isPrimary = true,
-            done = SelectionActionDone(
-                icon = painterResource(R.drawable.ic_cloud_done),
-                label = stringResource(R.string.viewer_in_cloud),
-                appliesTo = { it.hasRemoteCopy },
-            ),
+            visibleFor = { items -> items.any(::canUpload) },
         ) { items, onDone ->
             // A queue that could not be saved keeps the selection, so the user can try again.
             scope.launch {
@@ -110,6 +125,16 @@ internal fun rememberMediaActions(
                 }
             }
         },
+        everywhere = SelectionAction(
+            icon = everywhereIcon,
+            label = everywhereLabel,
+            visibleFor = { items -> items.any(::hasBothCopies) },
+            done = SelectionActionDone(
+                icon = everywhereIcon,
+                label = everywhereLabel,
+                appliesTo = { true },
+            ),
+        ) { _, _ -> },
         addToAlbum = SelectionAction(
             icon = painterResource(R.drawable.ic_albums),
             label = stringResource(R.string.album_add_action),
@@ -213,27 +238,36 @@ internal fun rememberMediaActions(
 
 internal fun buildMediaActions(
     context: MediaActionContext,
+    download: SelectionAction,
     upload: SelectionAction,
+    everywhere: SelectionAction,
     addToAlbum: SelectionAction,
     removeFromAlbum: SelectionAction,
     delete: SelectionAction,
-): MediaActions {
-    val actions = when (context) {
-        MediaActionContext.Timeline -> return MediaActions(
-            selectionActions = listOf(delete, addToAlbum, upload),
-            viewerActions = listOf(addToAlbum, upload, delete),
+): MediaActions =
+    when (context) {
+        MediaActionContext.Timeline -> MediaActions(
+            selectionActions = listOf(delete, addToAlbum, download, upload),
+            viewerActions = listOf(addToAlbum, download, upload, everywhere, delete),
         )
 
         is MediaActionContext.RemoteAlbum -> if (context.canModify) {
-            listOf(removeFromAlbum, addToAlbum, delete)
+            MediaActions(
+                selectionActions = listOf(removeFromAlbum, addToAlbum, download, delete),
+                viewerActions = listOf(removeFromAlbum, addToAlbum, download, everywhere, delete),
+            )
         } else {
-            emptyList()
+            MediaActions(
+                selectionActions = listOf(download),
+                viewerActions = listOf(download, everywhere),
+            )
         }
 
-        is MediaActionContext.PhoneFolder -> listOf(addToAlbum, delete)
+        is MediaActionContext.PhoneFolder -> MediaActions(
+            selectionActions = listOf(addToAlbum, upload, delete),
+            viewerActions = listOf(addToAlbum, upload, everywhere, delete),
+        )
     }
-    return MediaActions(actions, actions)
-}
 
 private val MediaActionContext.albumLocation: AlbumLocation?
     get() = when (this) {
@@ -248,3 +282,9 @@ private data class PendingAlbumAddition(
 )
 
 private data class PendingAlbumRemoval(val mediaIds: List<MediaId>, val onDone: () -> Unit)
+
+internal fun canDownload(item: MediaItem): Boolean = item.hasRemoteCopy && !item.hasLocalCopy
+
+internal fun canUpload(item: MediaItem): Boolean = item.hasLocalCopy && !item.hasRemoteCopy
+
+internal fun hasBothCopies(item: MediaItem): Boolean = item.hasLocalCopy && item.hasRemoteCopy

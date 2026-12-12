@@ -1,5 +1,6 @@
 package com.syrok0010.nextgallery.di
 
+import com.syrok0010.nextgallery.feature.download.DownloadWorker
 import com.syrok0010.nextgallery.feature.upload.UploadWorker
 import org.koin.android.ext.koin.androidContext
 import org.koin.androidx.workmanager.dsl.worker
@@ -16,6 +17,14 @@ internal fun workerModule() =
                 queue = scope?.get(),
                 transport = scope?.get(),
                 memories = scope?.get(),
+            )
+        }
+        worker { params ->
+            val scope = get<AuthenticatedGraph>().startIfSignedIn(get())
+            DownloadWorker(
+                context = androidContext(),
+                params = params.get(),
+                repository = scope?.get(),
             )
         }
     }
