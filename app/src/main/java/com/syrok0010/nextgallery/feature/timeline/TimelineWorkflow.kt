@@ -56,7 +56,9 @@ internal class TimelineWorkflow(
                 }
                 val remote = source.loadInitialTimeline(credentials)
                 if (currentGeneration != generation) return@launch
-                mutableState.update { it.copy(snapshot = remote) }
+                mutableState.update {
+                    it.copy(snapshot = TimelineSnapshotAssembler.refresh(it.snapshot, remote))
+                }
                 if (requestedDays == null) requestedDays = remote.slots.take(24).map { it.dayId }.distinct()
             } catch (cancelled: CancellationException) {
                 throw cancelled

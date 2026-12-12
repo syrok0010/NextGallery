@@ -12,6 +12,64 @@ import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class TimelineWorkflowTest {
+    @Test fun `refresh keeps the visible day while loading and on error until details replace it`() = runTest {
+        val source = Source()
+        val workflow = workflow(source)
+        runCurrent()
+        val original = workflow.state.value.snapshot!!.items.single()
+        source.blocked = CompletableDeferred()
+        source.fail = true
+        workflow.refresh()
+        runCurrent()
+        val pending = workflow.state.value
+        assertEquals(setOf(10), pending.loadingDayIds)
+        assertTrue(pending.snapshot!!.loadedDayIds.isEmpty())
+        assertSame(original, pending.snapshot.items.single())
+        source.blocked!!.complete(Unit)
+        runCurrent()
+        assertEquals(setOf(10), workflow.state.value.failedDayIds)
+        assertSame(original, workflow.state.value.snapshot!!.items.single())
+
+        source.fail = false
+        source.details = listOf(mediaItem(20, 10))
+        workflow.refresh()
+        runCurrent()
+        assertEquals(listOf(20L), workflow.state.value.snapshot!!.items.map { it.remoteFileId })
+        source.details = emptyList()
+        workflow.refresh()
+        runCurrent()
+        assertTrue(workflow.state.value.snapshot!!.items.isEmpty())
+    }
+
+    @Test fun `partial index keeps older details only for incomplete days without duplicating moved files`() = runTest {
+        val source = Source()
+        val days = (10..13).map { TimelineDay(it, 2) }
+        source.initialAnswers += {
+            timelineSnapshot(days, days.associate { it.dayId to listOf(
+                mediaItem(it.dayId.toLong(), it.dayId), mediaItem(it.dayId + 100L, it.dayId),
+            ) }, (10..13).toSet())
+        }
+        val workflow = workflow(source)
+        runCurrent()
+        source.initialAnswers += {
+            timelineSnapshot(
+                listOf(TimelineDay(10, 1), TimelineDay(11, 3), TimelineDay(12, 1)),
+                mapOf(10 to listOf(mediaItem(11, 10)), 11 to listOf(mediaItem(42, 11))),
+                setOf(10),
+            )
+        }
+        source.blocked = CompletableDeferred()
+        workflow.refresh()
+        runCurrent()
+        val shown = workflow.state.value.snapshot!!
+        assertEquals(listOf(11L, 42L, 111L, 12L, 112L), shown.items.map { it.remoteFileId })
+        assertEquals(setOf(10), shown.loadedDayIds)
+        source.details = listOf(mediaItem(112, 11), mediaItem(12, 12))
+        source.blocked!!.complete(Unit)
+        runCurrent()
+        assertEquals(listOf(11L, 112L, 12L), workflow.state.value.snapshot!!.items.map { it.remoteFileId })
+    }
+
     @Test fun `failed day is retried by refresh and actual projection is published`() = runTest {
         val source = Source()
         source.fail = true
@@ -203,6 +261,7 @@ class TimelineWorkflowTest {
 
         /** Answers of the timeline structure, one per load; [days] once they run out. */
         val initialAnswers = ArrayDeque<suspend () -> TimelineSnapshot>()
+        var details: List<MediaItem>? = null
         val requests = mutableListOf<List<Int>>()
         override suspend fun loadCachedTimeline(credentials: AccountCredentials): TimelineSnapshot? {
             cacheReads++
@@ -216,7 +275,7 @@ class TimelineWorkflowTest {
             requests += dayIds
             blocked?.await()
             if (fail) error("transient")
-            return dayIds.map { mediaItem((it - 9).toLong(), it) }
+            return details ?: dayIds.map { mediaItem((it - 9).toLong(), it) }
         }
     }
     private fun timelineSnapshot(
