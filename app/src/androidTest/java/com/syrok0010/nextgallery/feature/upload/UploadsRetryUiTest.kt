@@ -2,6 +2,7 @@ package com.syrok0010.nextgallery.feature.upload
 
 import com.syrok0010.nextgallery.router.AppNavigator
 import com.syrok0010.nextgallery.R
+import com.syrok0010.nextgallery.di.MediaTestContext
 import com.syrok0010.nextgallery.string
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.test.assertCountEquals
@@ -85,7 +86,7 @@ class UploadsRetryUiTest {
             puts++
             UploadedFile(job.selection, DavFilePath.of(account.userId, "/Photos/retry.jpg"), true, 42)
         }
-        rule.setContent { MaterialTheme { TransfersContent(queue, AppNavigator(), emptyList(), {}, {}, {}) } }
+        rule.setContent { MediaTestContext { MaterialTheme { TransfersContent(queue, AppNavigator(), emptyList(), {}, {}, {}) } } }
         rule.onNodeWithText(string(R.string.uploads_retry_actions)).assertIsDisplayed()
         linked = true
         rule.onNodeWithText(string(R.string.uploads_retry_actions)).performClick()
