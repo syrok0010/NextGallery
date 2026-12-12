@@ -6,7 +6,6 @@ import com.syrok0010.nextgallery.core.media.MediaItem
 import com.syrok0010.nextgallery.feature.collection.MediaSlot
 import com.syrok0010.nextgallery.feature.collection.MediaSlotKey
 import com.syrok0010.nextgallery.feature.collection.ViewerMediaIndex
-import com.syrok0010.nextgallery.feature.collection.ViewerSequenceController
 import com.syrok0010.nextgallery.feature.collection.toMediaSlots
 import com.syrok0010.nextgallery.feature.collection.toViewerSequence
 import com.syrok0010.nextgallery.feature.timeline.MemoriesConfig
@@ -26,13 +25,9 @@ class ViewerTimelineBridgeTest {
         val slots = members.toMediaSlots()
         assertEquals(listOf(0, 1, 0), slots.map { it.indexInDay })
         assertEquals(listOf(DAY_ID, DAY_ID, DAY_ID - 1), slots.map { it.dayId })
-        val controller = ViewerSequenceController()
-        assertEquals(members, controller.updateSlots(slots, second.mediaId).items)
+        assertEquals(members, slots.toViewerSequence().items)
         val enriched = second.copy(displayName = "canonical.jpg")
-        val updated = controller.updateSlots(
-            listOf(first, enriched, yesterday).toMediaSlots(),
-            second.mediaId,
-        )
+        val updated = listOf(first, enriched, yesterday).toMediaSlots().toViewerSequence()
         assertSame(enriched, updated.item(second.mediaId))
         assertEquals(members.map { it.mediaId }, updated.items.map { it.mediaId })
     }
@@ -87,13 +82,11 @@ class ViewerTimelineBridgeTest {
 
     @Test
     fun `live reorder changes neighbors while retaining current identity`() {
-        val controller = ViewerSequenceController()
         val first = mediaItem("first", 11)
         val current = mediaItem("current", 22)
         val last = mediaItem("last", 33)
-        controller.updateSlots(snapshot(first, current, last).slots, current.mediaId)
 
-        val updated = controller.updateSlots(snapshot(last, current, first).slots, current.mediaId)
+        val updated = snapshot(last, current, first).slots.toViewerSequence()
 
         assertEquals(listOf(last, current, first), updated.items)
         assertEquals(1, updated.pageIndex(current.mediaId))
@@ -118,14 +111,7 @@ class ViewerTimelineBridgeTest {
 
     @Test
     fun `merge updates current media without changing its identity`() {
-        val controller = ViewerSequenceController()
         val current = mediaItem("current", 22)
-        controller.updateSlots(
-            snapshot(current).slots.map {
-                MediaSlot(it.key, it.dayId, it.indexInDay, it.mediaItem)
-            },
-            current.mediaId,
-        )
         val merged = current.copy(
             displayName = "remote-current.jpg",
             assetRef = MediaAssetRef.LocalFirst(
@@ -138,116 +124,9 @@ class ViewerTimelineBridgeTest {
             ),
         )
 
-        val updated = controller.updateSlots(
-            snapshot(merged).slots.map {
-                MediaSlot(it.key, it.dayId, it.indexInDay, it.mediaItem)
-            },
-            current.mediaId,
-        )
-
+        val updated = snapshot(merged).slots.toViewerSequence()
         assertSame(merged, updated.item(current.mediaId))
         assertEquals(current.mediaId.value, updated.pageKey(0))
-    }
-
-    @Test
-    fun `removed current is retained beside its live neighbor`() {
-        val controller = ViewerSequenceController()
-        val first = mediaItem("first", 11)
-        val current = mediaItem("current", 22)
-        val next = mediaItem("next", 33)
-        controller.updateSlots(
-            snapshot(first, current, next).slots.map {
-                MediaSlot(it.key, it.dayId, it.indexInDay, it.mediaItem)
-            },
-            current.mediaId,
-        )
-
-        val updated = controller.updateSlots(
-            snapshot(first, next).slots.map {
-                MediaSlot(it.key, it.dayId, it.indexInDay, it.mediaItem)
-            },
-            current.mediaId,
-        )
-
-        assertEquals(listOf(first, current, next), updated.items)
-        assertEquals(null, ViewerMediaIndex(snapshot(first, next).slots).slotIndex(current.mediaId))
-    }
-
-    @Test
-    fun `removed current remains as the only page when no neighbors survive`() {
-        val controller = ViewerSequenceController()
-        val current = mediaItem("current", 22)
-        controller.updateSlots(
-            snapshot(current).slots.map {
-                MediaSlot(it.key, it.dayId, it.indexInDay, it.mediaItem)
-            },
-            current.mediaId,
-        )
-
-        val updated = controller.updateSlots(snapshot().slots, current.mediaId)
-
-        assertEquals(listOf(current), updated.items)
-    }
-
-    @Test
-    fun `leaving removed current drops it from sequence`() {
-        val controller = ViewerSequenceController()
-        val current = mediaItem("current", 22)
-        val next = mediaItem("next", 33)
-        controller.updateSlots(snapshot(current, next).slots, current.mediaId)
-        controller.updateSlots(
-            snapshot(next).slots.map {
-                MediaSlot(it.key, it.dayId, it.indexInDay, it.mediaItem)
-            },
-            current.mediaId,
-        )
-
-        val updated = controller.updateSlots(
-            snapshot(next).slots.map {
-                MediaSlot(it.key, it.dayId, it.indexInDay, it.mediaItem)
-            },
-            next.mediaId,
-        )
-
-        assertEquals(listOf(next), updated.items)
-    }
-
-    @Test fun `successful deletion releases orphan regardless of publication order`() {
-        val controller = ViewerSequenceController()
-        val current = mediaItem("current", 22)
-        val next = mediaItem("next", 33)
-        controller.updateSlots(snapshot(current, next).slots, current.mediaId)
-        val survivingSlots = snapshot(next).slots
-        assertEquals(
-            listOf(current, next),
-            controller.updateSlots(survivingSlots, current.mediaId).items,
-        )
-        assertEquals(
-            listOf(next),
-            controller.updateSlots(survivingSlots, current.mediaId, setOf(current.mediaId)).items,
-        )
-
-        val other = ViewerSequenceController()
-        val oldSlots = snapshot(current, next).slots
-        other.updateSlots(oldSlots, current.mediaId)
-        assertEquals(
-            listOf(current, next),
-            other.updateSlots(oldSlots, current.mediaId, setOf(current.mediaId)).items,
-        )
-        assertEquals(
-            listOf(next),
-            other.updateSlots(survivingSlots, current.mediaId, setOf(current.mediaId)).items,
-        )
-    }
-
-    @Test fun `deleting the only object leaves an empty sequence`() {
-        val controller = ViewerSequenceController()
-        val current = mediaItem("current", 22)
-        controller.updateSlots(snapshot(current).slots, current.mediaId)
-        assertEquals(
-            emptyList<MediaItem>(),
-            controller.updateSlots(snapshot().slots, current.mediaId, setOf(current.mediaId)).items,
-        )
     }
 
     private fun snapshot(vararg mediaItems: MediaItem?): TimelineSnapshot {

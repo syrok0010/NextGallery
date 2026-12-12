@@ -7,11 +7,13 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
-import com.syrok0010.nextgallery.core.media.MediaId
 import com.syrok0010.nextgallery.core.media.MediaItem
 import com.syrok0010.nextgallery.feature.viewer.MediaDetailScreen
 
@@ -29,20 +31,22 @@ internal fun MediaCollectionScreen(
     selectionActions: List<SelectionAction> = emptyList(),
     viewerActions: List<SelectionAction> = emptyList(),
     viewerStatus: @Composable (visible: Boolean) -> Unit = {},
-    deletedMediaIds: Set<MediaId> = emptySet(),
     /** Running operations on a tile's object; reads snapshot state, see [MediaSlotTile]. */
     tileActivity: (MediaItem) -> MediaTileActivity? = { null },
     scaffold: @Composable (viewerVisible: Boolean, content: @Composable () -> Unit) -> Unit,
 ) {
     val transition = rememberViewerTransitionCoordinator()
     val gridState = rememberLazyGridState()
-    val sequence = rememberViewerSequence(slots, transition.viewerMediaId, deletedMediaIds)
+    val sequence = rememberViewerSequence(slots)
     val index = remember(slots) { ViewerMediaIndex(slots) }
-    // A deleted current object leaves the sequence; the open pager reports what took its place.
-    val viewerId = transition.viewerMediaId?.takeIf { it in sequence || it in deletedMediaIds }
+    // A restored viewer waits for its item. An open pager handles removal by showing
+    // the neighbour at the same position, or closing when there are no pages left.
+    var pagerOpen by remember { mutableStateOf(false) }
+    val viewerId = transition.viewerMediaId?.takeIf { pagerOpen || it in sequence }
     val selectionActive = selection?.active == true
     SideEffect {
-        onViewerVisibilityChanged(viewerId != null)
+        pagerOpen = viewerId != null
+        onViewerVisibilityChanged(pagerOpen)
         onSelectionModeChanged(selectionActive)
     }
     DisposableEffect(Unit) {

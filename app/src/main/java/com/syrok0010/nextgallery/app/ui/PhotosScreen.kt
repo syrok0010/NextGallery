@@ -5,7 +5,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -14,7 +13,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.syrok0010.nextgallery.R
 import com.syrok0010.nextgallery.app.library.MediaLibraryCoordinator
 import com.syrok0010.nextgallery.app.library.TimelineProjectionStore
-import com.syrok0010.nextgallery.core.media.MediaId
 import com.syrok0010.nextgallery.core.media.hasRemoteCopy
 import com.syrok0010.nextgallery.feature.albums.AddToAlbumSheet
 import com.syrok0010.nextgallery.feature.albums.AlbumAdditionPreparation
@@ -67,16 +65,11 @@ internal fun PhotosScreen(
     }
     val selection = rememberMediaSelection()
     val delete = rememberDeleteAction(deletions::delete, onStarted = selection::clear)
-    // The last objects the user asked to delete: the viewer stops holding its current object once
-    // it leaves the library. One that keeps a copy stays in the library, so it is never released.
-    var deletedIds by rememberSaveable { mutableStateOf(emptyList<String>()) }
-    val deletedMediaIds = remember(deletedIds) { deletedIds.mapTo(HashSet(), ::MediaId) }
     val deleteAction = SelectionAction(
         icon = rememberVectorPainter(Icons.Default.Delete),
         label = stringResource(R.string.delete_action),
         isDestructive = true,
     ) { items, _ ->
-        deletedIds = items.map { it.mediaId.value }
         deletions.prepare(items.map { it.mediaId })?.let { deleteRequest = it }
     }
     val albumAction = SelectionAction(
@@ -144,7 +137,6 @@ internal fun PhotosScreen(
                 )
             }
         },
-        deletedMediaIds = deletedMediaIds,
         tileActivity = tileActivity,
     ) { viewerVisible, content ->
         LibraryScreenScaffold(

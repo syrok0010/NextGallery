@@ -48,7 +48,7 @@ Viewer должен показывать full-resolution still images с zoom/su
 ### Фото, pager и переход
 
 - Telephoto `zoomable-image-coil3` отображает still originals и управляет zoom/subsampling; Coil 3 загружает local `content://` или authenticated Memories `/stream/{fileId}`.
-- Compose `HorizontalPager` использует stable key `MediaId`. `ViewerSequence` принимает live-обновления коллекции и удерживает текущий объект при временном исчезновении, кроме явно удалённых объектов.
+- Compose `HorizontalPager` использует stable key `MediaId`. При обновлении индекса лента сохраняет известные фото неполного дня до получения его деталей. Поэтому `ViewerSequence` отражает текущую коллекцию без вставки исчезнувших объектов. Если текущий объект выбыл, просмотрщик показывает следующий, для последнего — предыдущий, а при пустой коллекции закрывается.
 - Viewer передаёт диапазон предзагрузки в timeline через `ViewerMediaIndex` (ADR 0001); originals соседей явно не предзагружаются.
 - Swipe-down и predictive back используют одну модель возврата в тайл через `ViewerTransitionCoordinator`.
 

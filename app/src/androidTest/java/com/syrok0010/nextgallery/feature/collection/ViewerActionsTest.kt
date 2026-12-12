@@ -1,27 +1,18 @@
 package com.syrok0010.nextgallery.feature.collection
 
-import com.syrok0010.nextgallery.R
-import com.syrok0010.nextgallery.string
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.painter.ColorPainter
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import com.syrok0010.nextgallery.R
 import com.syrok0010.nextgallery.core.media.MediaAssetRef
 import com.syrok0010.nextgallery.core.media.MediaId
 import com.syrok0010.nextgallery.core.media.MediaItem
 import com.syrok0010.nextgallery.core.media.hasRemoteCopy
 import com.syrok0010.nextgallery.core.ui.theme.NextGalleryTheme
-import androidx.test.platform.app.InstrumentationRegistry
-import com.syrok0010.nextgallery.core.session.AccountCredentials
-import com.syrok0010.nextgallery.core.session.CredentialsStore
-import com.syrok0010.nextgallery.core.session.SessionStore
-import com.syrok0010.nextgallery.feature.images.MediaImageRequestFactory
-import org.koin.compose.KoinIsolatedContext
-import org.koin.dsl.koinApplication
-import org.koin.dsl.module
-import org.koin.core.context.GlobalContext
-import com.syrok0010.nextgallery.feature.viewer.playback.VideoPlayerFactory
+import com.syrok0010.nextgallery.di.MediaTestContext
+import com.syrok0010.nextgallery.string
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -29,7 +20,6 @@ import org.junit.Test
 class ViewerActionsTest {
     @get:Rule val rule = createComposeRule()
     private val items = mutableStateOf(listOf(first, middle, last))
-    private val removed = mutableStateOf(emptySet<MediaId>())
     private val visible = mutableStateOf(false)
     private var received = emptyList<MediaItem>()
 
@@ -78,11 +68,11 @@ class ViewerActionsTest {
         rule.runOnIdle { assertEquals(listOf(surviving), received) }
     }
 
-    @Test fun temporaryDisappearanceWithoutSuccessfulDeletionRetainsCurrent() {
+    @Test fun externalRemovalShowsTheNextItemWithoutADeleteAction() {
         show()
         rule.onNodeWithContentDescription(middle.displayName).performClick()
         rule.runOnIdle { items.value = listOf(first, last) }
-        rule.onNodeWithText(middle.displayName).assertIsDisplayed()
+        rule.onNodeWithText(last.displayName).assertIsDisplayed()
     }
 
     @Test fun albumViewerHasNoActionsByDefault() {
@@ -118,7 +108,9 @@ class ViewerActionsTest {
         rule.onNodeWithTag("viewer_details").performTouchInput {
             swipe(center, center.copy(y = center.y + height), durationMillis = 250)
         }
-        rule.waitUntil { rule.onAllNodesWithText(string(R.string.viewer_details)).fetchSemanticsNodes().isEmpty() }
+        rule.waitUntil {
+            rule.onAllNodesWithText(string(R.string.viewer_details)).fetchSemanticsNodes().isEmpty()
+        }
         rule.runOnIdle { assertEquals(true, visible.value) }
     }
 
@@ -127,67 +119,53 @@ class ViewerActionsTest {
         rule.onNodeWithText("Удалить").performClick()
         rule.runOnIdle {
             assertEquals(listOf(item), received)
-            // Index publication and completion can arrive in either order.
             items.value = items.value.filterNot { it.mediaId == item.mediaId }
         }
-        rule.onNodeWithText(item.displayName).assertIsDisplayed()
-        rule.runOnIdle { removed.value += item.mediaId }
         rule.waitForIdle()
     }
 
     private fun show(actionsEnabled: Boolean = true) {
-        val imageKoin = koinApplication {
-            modules(module {
-                single { VideoPlayerFactory(com.syrok0010.nextgallery.core.network.NextcloudTransport(kotlinx.serialization.json.Json), AccountCredentials("http://127.0.0.1:1", "test", "unused", "test")) }
-                single<coil3.ImageLoader> { coil3.SingletonImageLoader.get(InstrumentationRegistry.getInstrumentation().targetContext) }
-                single {
-                    MediaImageRequestFactory(
-                        InstrumentationRegistry.getInstrumentation().targetContext,
-                        SessionStore(object : CredentialsStore {
-                            override fun load() = AccountCredentials("http://127.0.0.1:1", "test", "unused", "test")
-                            override fun save(credentials: AccountCredentials) = Unit
-                        }).requireCredentials(),
-                    )
-                }
-            })
-        }
         rule.setContent {
-            androidx.compose.runtime.DisposableEffect(imageKoin) { onDispose { imageKoin.close() } }
-            KoinIsolatedContext(imageKoin) {
-            NextGalleryTheme {
-                val actions = if (actionsEnabled) {
-                    listOf(
-                        SelectionAction(
-                            ColorPainter(Color.White),
-                            "Удалить",
-                        ) { selected, _ -> received = selected },
-                        SelectionAction(ColorPainter(Color.White), "В альбом") { selected, done ->
-                            received = selected
-                            done()
+            MediaTestContext {
+                NextGalleryTheme {
+                    val actions = if (actionsEnabled) {
+                        listOf(
+                            SelectionAction(
+                                ColorPainter(Color.White),
+                                "Удалить",
+                            ) { selected, _ -> received = selected },
+                            SelectionAction(
+                                ColorPainter(Color.White),
+                                "В альбом",
+                            ) { selected, done ->
+                                received = selected
+                                done()
+                            },
+                            SelectionAction(
+                                ColorPainter(Color.White),
+                                "В облако",
+                                done = SelectionActionDone(
+                                    ColorPainter(Color.White),
+                                    "В облаке",
+                                ) { it.hasRemoteCopy },
+                            ) { selected, _ -> received = selected },
+                        )
+                    } else {
+                        emptyList()
+                    }
+                    MediaCollectionScreen(
+                        slots = items.value.groupBy { it.dayId }.flatMap { (_, dayItems) ->
+                            dayItems.mapIndexed { index, item ->
+                                MediaSlot(MediaSlotKey(item.dayId, index), item.dayId, index, item)
+                            }
                         },
-                        SelectionAction(
-                            ColorPainter(Color.White),
-                            "В облако",
-                            done = SelectionActionDone(ColorPainter(Color.White), "В облаке") { it.hasRemoteCopy },
-                        ) { selected, _ -> received = selected },
+                        onViewerRange = {},
+                        emptyContent = {},
+                        onViewerVisibilityChanged = { visible.value = it },
+                        viewerActions = actions,
+                        scaffold = { _, content -> content() },
                     )
-                } else {
-                    emptyList()
                 }
-                MediaCollectionScreen(
-                    slots = items.value.groupBy { it.dayId }.flatMap { (_, dayItems) ->
-                        dayItems.mapIndexed { index, item ->
-                            MediaSlot(MediaSlotKey(item.dayId, index), item.dayId, index, item)
-                        }
-                    },
-                    onViewerRange = {},
-                    emptyContent = {},
-                    onViewerVisibilityChanged = { visible.value = it },
-                    viewerActions = actions,
-                    deletedMediaIds = removed.value,
-                    scaffold = { _, content -> content() },
-                )
-            }
             }
         }
     }
