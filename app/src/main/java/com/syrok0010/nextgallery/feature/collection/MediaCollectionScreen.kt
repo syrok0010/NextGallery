@@ -29,7 +29,7 @@ internal fun MediaCollectionScreen(
     /** Owned by the caller so its actions can clear it; null disables selection mode. */
     selection: MediaSelection? = null,
     selectionActions: List<SelectionAction> = emptyList(),
-    viewerActions: List<SelectionAction> = emptyList(),
+    viewerActions: ((MediaItem) -> List<ViewerAction>)? = null,
     viewerStatus: @Composable (visible: Boolean) -> Unit = {},
     /** Running operations on a tile's object; reads snapshot state, see [MediaSlotTile]. */
     tileActivity: (MediaItem) -> MediaTileActivity? = { null },
@@ -88,10 +88,8 @@ internal fun MediaCollectionScreen(
         if (viewerId != null) MediaDetailScreen(
             initialMediaId = viewerId,
             sequence = sequence,
-            actions = if (viewerActions.isEmpty()) {
-                null
-            } else {
-                { item -> ViewerSelectionActions(viewerActions, item) }
+            actions = viewerActions?.let { resolve ->
+                { item -> ViewerSelectionActions(resolve(item)) }
             },
             status = viewerStatus,
             tileBoundsForMediaId = transition::timelineTileBounds,

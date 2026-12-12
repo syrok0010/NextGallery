@@ -19,16 +19,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.syrok0010.nextgallery.core.media.MediaItem
 import com.syrok0010.nextgallery.feature.viewer.ViewerActionBarHeight
 
-/**
- * Labeled actions under the filmstrip. The same action consumes a single current object without
- * changing the grid selection; an action with nothing left to do shows its done state disabled.
- */
 @Composable
-internal fun ViewerSelectionActions(actions: List<SelectionAction>, item: MediaItem) {
-    val visibleActions = actions.filter { it.visibleFor(listOf(item)) }
+internal fun ViewerSelectionActions(actions: List<ViewerAction>) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -37,15 +31,14 @@ internal fun ViewerSelectionActions(actions: List<SelectionAction>, item: MediaI
         horizontalArrangement = Arrangement.spacedBy(4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        visibleActions.forEach { action ->
-            val done = action.done?.takeIf { it.appliesTo(item) }
+        actions.forEach { action ->
             ViewerActionButton(
-                icon = done?.icon ?: action.icon,
-                label = done?.label ?: action.label,
-                enabled = done == null,
+                icon = action.icon,
+                label = action.label,
+                enabled = action.onClick != null,
                 // The viewer chrome stays dark in either theme, so the colors are fixed.
                 tint = if (action.isDestructive) ViewerDestructive else Color.White,
-                onClick = { action.perform(listOf(item)) {} },
+                onClick = { action.onClick?.invoke() },
                 modifier = Modifier.weight(1f),
             )
         }

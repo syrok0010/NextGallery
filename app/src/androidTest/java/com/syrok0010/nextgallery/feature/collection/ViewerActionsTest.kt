@@ -128,30 +128,21 @@ class ViewerActionsTest {
         rule.setContent {
             MediaTestContext {
                 NextGalleryTheme {
-                    val actions = if (actionsEnabled) {
-                        listOf(
-                            SelectionAction(
-                                ColorPainter(Color.White),
-                                "Удалить",
-                            ) { selected, _ -> received = selected },
-                            SelectionAction(
-                                ColorPainter(Color.White),
-                                "В альбом",
-                            ) { selected, done ->
-                                received = selected
-                                done()
-                            },
-                            SelectionAction(
-                                ColorPainter(Color.White),
-                                "В облако",
-                                done = SelectionActionDone(
-                                    ColorPainter(Color.White),
-                                    "В облаке",
-                                ) { it.hasRemoteCopy },
-                            ) { selected, _ -> received = selected },
-                        )
+                    val icon = ColorPainter(Color.White)
+                    val actions: ((MediaItem) -> List<ViewerAction>)? = if (actionsEnabled) {
+                        { item ->
+                            listOf(
+                                ViewerAction(icon, "Удалить") { received = listOf(item) },
+                                ViewerAction(icon, "В альбом") { received = listOf(item) },
+                                if (item.hasRemoteCopy) {
+                                    ViewerAction(icon, "В облаке")
+                                } else {
+                                    ViewerAction(icon, "В облако") { received = listOf(item) }
+                                },
+                            )
+                        }
                     } else {
-                        emptyList()
+                        null
                     }
                     MediaCollectionScreen(
                         slots = items.value.groupBy { it.dayId }.flatMap { (_, dayItems) ->
