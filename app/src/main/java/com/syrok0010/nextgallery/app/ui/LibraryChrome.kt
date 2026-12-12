@@ -1,6 +1,8 @@
 package com.syrok0010.nextgallery.app.ui
 
+import com.syrok0010.nextgallery.router.AppNavigator
 import com.syrok0010.nextgallery.router.NextGalleryRoute
+import org.koin.compose.koinInject
 import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
@@ -31,8 +33,8 @@ internal fun LibraryHeader(
     destination: TopLevelDestination,
     onRefresh: () -> Unit,
     onLogout: () -> Unit,
-    onTransfers: () -> Unit = {},
-    onBack: (() -> Unit)? = null,
+    isSubscreen: Boolean = false,
+    navigator: AppNavigator = koinInject(),
     title: String? = null,
     /** While [statusActive], takes the place of the app name, between the logo and the menu. */
     statusActive: Boolean = false,
@@ -47,8 +49,8 @@ internal fun LibraryHeader(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            if (onBack != null) {
-                IconButton(onClick = onBack) {
+            if (isSubscreen) {
+                IconButton(onClick = navigator::back) {
                     Icon(
                         Icons.AutoMirrored.Filled.ArrowBack,
                         stringResource(R.string.action_back),
@@ -66,7 +68,7 @@ internal fun LibraryHeader(
             ) { active ->
                 when {
                     active -> status()
-                    onBack == null -> Text(
+                    !isSubscreen -> Text(
                         stringResource(R.string.app_name),
                         style = MaterialTheme.typography.labelLarge,
                     )
@@ -96,7 +98,10 @@ internal fun LibraryHeader(
                     DropdownMenuItem(
                         leadingIcon = { Icon(painterResource(R.drawable.ic_transfers), null) },
                         text = { Text(stringResource(R.string.transfers_title)) },
-                        onClick = { menu = false; onTransfers() },
+                        onClick = {
+                            menu = false
+                            navigator.open(NextGalleryRoute.Transfers)
+                        },
                     )
                     DropdownMenuItem(
                         leadingIcon = {

@@ -16,8 +16,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.syrok0010.nextgallery.R
 import com.syrok0010.nextgallery.feature.library.LocalLibraryStatus
 import com.syrok0010.nextgallery.feature.library.MediaLibraryIndex
-import com.syrok0010.nextgallery.router.AppNavigator
-import com.syrok0010.nextgallery.router.NextGalleryRoute
 import org.koin.compose.koinInject
 
 /** Shared presentation for the library chrome and page content. */
@@ -28,7 +26,6 @@ internal fun LibraryScreenScaffold(
     onRefresh: () -> Unit,
     isSubscreen: Boolean = false,
     title: String? = null,
-    navigator: AppNavigator = koinInject(),
     libraryIndex: MediaLibraryIndex = koinInject(),
     operations: OperationStatus = rememberOperationStatus(),
     content: @Composable BoxScope.() -> Unit,
@@ -46,8 +43,8 @@ internal fun LibraryScreenScaffold(
         Box(if (viewerVisible) Modifier.clearAndSetSemantics {} else Modifier) {
             LibraryHeader(
                 destination = destination,
+                isSubscreen = isSubscreen,
                 onRefresh = onRefresh,
-                onTransfers = { navigator.open(NextGalleryRoute.Transfers) },
                 onLogout = {
                     if (!operations.tryLogout(logout)) {
                         Toast
@@ -60,7 +57,6 @@ internal fun LibraryScreenScaffold(
                 },
                 logoutEnabled = !operations.running,
                 reindexing = showLocalStatus && !localStatus.initial,
-                onBack = if (isSubscreen) navigator::back else null,
                 title = title,
                 statusActive = operations.active,
                 status = {

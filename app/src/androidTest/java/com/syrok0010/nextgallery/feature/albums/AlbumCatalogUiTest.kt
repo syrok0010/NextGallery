@@ -12,6 +12,7 @@ import com.syrok0010.nextgallery.app.ui.*
 import com.syrok0010.nextgallery.core.ui.theme.NextGalleryTheme
 import com.syrok0010.nextgallery.feature.library.LocalLibraryStatus
 import com.syrok0010.nextgallery.feature.library.local.LocalMediaIndexProgress
+import com.syrok0010.nextgallery.router.AppNavigator
 import com.syrok0010.nextgallery.string
 import org.junit.Assert.*
 import org.junit.Rule
@@ -65,6 +66,7 @@ class AlbumCatalogUiTest {
             NextGalleryTheme {
                 Column {
                     LibraryHeader(
+                        navigator = AppNavigator(),
                         destination = TopLevelDestination.Photos,
                         onRefresh = {},
                         onLogout = {},
