@@ -121,7 +121,7 @@ internal fun TransfersContent(
     val rest = (entries - transferring.toSet() - waiting.toSet()).asReversed()
     // Unfinished work the user has to retry or cancel; «Clear» does not reach it, so it is not
     // mixed with the outcomes. A taken name is an outcome: nothing is left to do about it.
-    val attention = rest.filter { it.problem != null }
+    val attention = rest.filter { it.phase is TransferPhase.Error && it.phase != TransferPhase.Error.NameConflict }
     val done = rest - attention.toSet()
 
     Scaffold(
@@ -312,11 +312,8 @@ private fun TransferRow(
     val elevation by animateDpAsState(if (lifted) 6.dp else 0.dp)
     val phase = entry.phase
     val transferring = phase == TransferPhase.Active
-    val problem = when {
-        entry.problem != null -> stringResource(R.string.uploads_failed, entry.problem.asString())
-        phase == TransferPhase.NameConflict -> stringResource(R.string.uploads_conflict)
-        else -> null
-    }
+    val error = phase as? TransferPhase.Error
+    val problem = error?.description()
     val alpha by animateFloatAsState(if (phase == TransferPhase.Cancelled) 0.55f else 1f)
     Row(
         modifier
@@ -366,11 +363,11 @@ private fun TransferRow(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            if (entry.retryLabel != null) {
+            error?.retryLabel?.let { retryLabel ->
                 TextButton(
                     onClick = onRetry,
                     contentPadding = PaddingValues(horizontal = 0.dp),
-                ) { Text(stringResource(entry.retryLabel)) }
+                ) { Text(stringResource(retryLabel)) }
             }
         }
         // While the file is on the wire its size is part of the progress line.
@@ -422,9 +419,14 @@ private fun TransferProgress(entry: TransferEntry) {
 }
 
 @Composable
+private fun TransferPhase.Error.description(): String =
+    if (this == TransferPhase.Error.NameConflict) message.asString()
+    else stringResource(R.string.uploads_failed, message.asString())
+
+@Composable
 private fun StatusIcon(entry: TransferEntry) {
     val colors = MaterialTheme.colorScheme
-    val (painter: Painter, tint: Color, description: String) = when (entry.phase) {
+    val (painter: Painter, tint: Color, description: String) = when (val phase = entry.phase) {
         TransferPhase.Done ->
             Triple(
                 painterResource(R.drawable.ic_check),
@@ -439,17 +441,17 @@ private fun StatusIcon(entry: TransferEntry) {
                 stringResource(R.string.uploads_existing),
             )
 
-        TransferPhase.NameConflict ->
+        TransferPhase.Error.NameConflict ->
             Triple(
                 rememberVectorPainter(Icons.Filled.Warning),
                 colors.error,
                 stringResource(R.string.uploads_conflict),
             )
 
-        TransferPhase.NeedsAttention -> Triple(
+        is TransferPhase.Error -> Triple(
             painterResource(R.drawable.ic_error),
             colors.error,
-            stringResource(R.string.uploads_failed, entry.problem?.asString().orEmpty()),
+            phase.description(),
         )
 
         else -> Triple(
