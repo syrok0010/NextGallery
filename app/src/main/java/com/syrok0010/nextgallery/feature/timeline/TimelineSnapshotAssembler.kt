@@ -77,21 +77,37 @@ object TimelineSnapshotAssembler {
     private fun MediaItem.hasMaterializedRemoteMetadata(): Boolean =
         remoteFileId != null && takenAtEpochSeconds != null
 
+    /** A day count says nothing about which files survived. Keep known details for incomplete
+     * days without marking them loaded, so the viewport still requests authoritative details.
+     */
+    internal fun refresh(previous: TimelineSnapshot?, fresh: TimelineSnapshot): TimelineSnapshot {
+        if (previous == null || previous.config?.timelinePath != fresh.config?.timelinePath) return fresh
+        val pending = fresh.days.mapTo(HashSet()) { it.dayId } - fresh.loadedDayIds
+        if (pending.isEmpty()) return fresh
+        val known = previous.items.filter { it.dayId in pending }
+        if (known.isEmpty()) return fresh
+        return fresh.withDetails(fresh.items, known, fresh.loadedDayIds)
+    }
+
     fun mergeLoadedItems(
         snapshot: TimelineSnapshot,
         items: List<MediaItem>,
         loadedDayIds: Set<Int>,
-    ): TimelineSnapshot {
-        val currentItemsByDay = snapshot.slots
-            .mapNotNull { it.mediaItem }
-            .groupBy { it.dayId }
-        val incomingItemsByDay = items.groupBy { it.dayId }
-        val mergedItemsByDay = currentItemsByDay + incomingItemsByDay
+    ): TimelineSnapshot = snapshot.withDetails(
+        items,
+        snapshot.items.filterNot { it.dayId in loadedDayIds },
+        snapshot.loadedDayIds + loadedDayIds,
+    )
 
-        return snapshot.copy(
-            slots = buildTimelineSlots(snapshot.days, mergedItemsByDay),
-            loadedDayIds = snapshot.loadedDayIds + loadedDayIds,
-        )
+    /** Fresh metadata wins even when a file moved to a different day. */
+    private fun TimelineSnapshot.withDetails(
+        incoming: List<MediaItem>,
+        known: List<MediaItem>,
+        loaded: Set<Int>,
+    ): TimelineSnapshot {
+        val updated = incoming.mapTo(HashSet()) { it.remoteFileId }
+        val byDay = (incoming + known.filterNot { it.remoteFileId in updated }).groupBy { it.dayId }
+        return copy(slots = buildTimelineSlots(days, byDay), loadedDayIds = loaded)
     }
 
     fun addSourceItems(snapshot: TimelineSnapshot, items: List<MediaItem>): TimelineSnapshot {

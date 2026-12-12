@@ -26,6 +26,7 @@ import com.syrok0010.nextgallery.feature.deletion.DeletionScope
 import com.syrok0010.nextgallery.feature.deletion.MediaDeletionRepository
 import com.syrok0010.nextgallery.feature.collection.ViewerSequenceController
 import com.syrok0010.nextgallery.feature.collection.toMediaSlots
+import com.syrok0010.nextgallery.feature.collection.toViewerSequence
 import org.junit.Assert.assertFalse
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
@@ -276,6 +277,29 @@ class MediaLibraryCoordinatorTest {
         }
     }
 
+    @Test fun remoteRefreshKeepsTheOpenedPhotoUntilItsDayIsRevalidated() = running {
+        val day = 19_699
+        val photo = cloudItem("cloud:800").copy(dayId = day, takenAtEpochSeconds = day * 86_400L)
+        remote.pendingDayId = day
+        remote.dayItems = listOf(photo)
+        coordinator.refreshRemote()
+        coordinator.requestDays(listOf(day))
+        waitFor { photo.mediaId in index.state.value }
+        val start = publications.size
+        val release = CompletableDeferred<Unit>()
+        remote.dayLoadGate = release
+        remote.dayItems = listOf(photo.copy(displayName = "updated.jpg"))
+        coordinator.refreshRemote()
+        waitFor { day in publications.last().remote.loadingDayIds }
+        assertTrue(photo.mediaId in index.state.value)
+        release.complete(Unit)
+        waitFor { publications.last().library.items.any { it.displayName == "updated.jpg" } }
+        for (publication in publications.drop(start)) {
+            val timeline = requireNotNull(TimelineSnapshotProjection.project(publication.remote.snapshot, publication.library))
+            assertTrue(photo.mediaId in timeline.slots.toViewerSequence())
+        }
+    }
+
     @Test fun loadingDaysStatusChangeReusesProjectedLibraryWithoutRecomputing() =
         running {
             waitFor { shown() == setOf(PHONE_FILE, CLOUD_PHOTO) }
@@ -329,6 +353,7 @@ class MediaLibraryCoordinatorTest {
 
         @Volatile var photo = cloudItem(CLOUD_PHOTO)
 
+        @Volatile var dayItems = emptyList<MediaItem>()
         @Volatile var pendingDayId: Int? = null
 
         @Volatile var dayLoadGate: CompletableDeferred<Unit>? = null
@@ -357,7 +382,7 @@ class MediaLibraryCoordinatorTest {
             dayIds: List<Int>,
         ): List<MediaItem> {
             dayLoadGate?.await()
-            return emptyList()
+            return dayItems
         }
     }
 
