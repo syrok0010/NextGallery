@@ -12,19 +12,23 @@ internal class SelectionAction(
     val label: String,
     val isPrimary: Boolean = false,
     val isDestructive: Boolean = false,
-    /** When false for the current selection or viewer item, the action is hidden. */
+    /** When false for the current selection, the action is hidden. */
     val visibleFor: (List<MediaItem>) -> Boolean = { true },
-    /** The viewer shows this disabled instead when the action has nothing left to do. */
-    val done: SelectionActionDone? = null,
     val perform: (items: List<MediaItem>, onDone: () -> Unit) -> Unit,
 )
 
-/** For upload: an object that already has a cloud copy shows a disabled "in the cloud". */
-internal class SelectionActionDone(
+/** A null click handler represents a status in the viewer. */
+internal class ViewerAction(
     val icon: Painter,
     val label: String,
-    val appliesTo: (MediaItem) -> Boolean,
+    val isDestructive: Boolean = false,
+    val onClick: (() -> Unit)? = null,
 )
+
+internal fun SelectionAction.forViewer(item: MediaItem) =
+    ViewerAction(icon, label, isDestructive) {
+        perform(listOf(item)) {}
+    }
 
 internal data class SelectionActionPlacement(
     val buttons: List<SelectionAction>,

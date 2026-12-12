@@ -7,7 +7,7 @@ import com.syrok0010.nextgallery.core.media.MediaId
 import com.syrok0010.nextgallery.core.media.MediaItem
 import com.syrok0010.nextgallery.feature.albums.AlbumLocation
 import com.syrok0010.nextgallery.feature.collection.SelectionAction
-import com.syrok0010.nextgallery.feature.collection.SelectionActionDone
+import com.syrok0010.nextgallery.feature.collection.ViewerAction
 import com.syrok0010.nextgallery.feature.library.local.LocalMediaPermissionMode
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -31,12 +31,7 @@ class MediaSelectionActionsTest {
         isPrimary = true,
         visibleFor = { items -> items.any(::canUpload) },
     ) { _, _ -> }
-    private val everywhere = SelectionAction(
-        icon = ColorPainter(Color.White),
-        label = "Everywhere",
-        visibleFor = { items -> items.any(::hasBothCopies) },
-        done = SelectionActionDone(ColorPainter(Color.White), "Everywhere") { true },
-    ) { _, _ -> }
+    private val icon = ColorPainter(Color.White)
     private val addToAlbum = SelectionAction(ColorPainter(Color.White), "To album") { _, _ -> }
     private val removeFromAlbum = SelectionAction(ColorPainter(Color.White), "Remove") { _, _ -> }
     private val delete = SelectionAction(ColorPainter(Color.Red), "Delete") { _, _ -> }
@@ -64,17 +59,30 @@ class MediaSelectionActionsTest {
     @Test fun `timeline viewer shows exactly one copy-state action per item`() {
         val actions = actionsFor(MediaActionContext.Timeline).viewerActions
 
-        val forLocal = actions.filter { it.visibleFor(listOf(localOnly)) }
+        val forLocal = actions(localOnly)
         assertEquals(listOf("To album", "Upload", "Delete"), forLocal.map { it.label })
-        assertNull(forLocal[1].done)
+        assertNotNull(forLocal[1].onClick)
 
-        val forCloud = actions.filter { it.visibleFor(listOf(cloudOnly)) }
+        val forCloud = actions(cloudOnly)
         assertEquals(listOf("To album", "Download", "Delete"), forCloud.map { it.label })
-        assertNull(forCloud[1].done)
+        assertNotNull(forCloud[1].onClick)
 
-        val forBoth = actions.filter { it.visibleFor(listOf(both)) }
+        val forBoth = actions(both)
         assertEquals(listOf("To album", "Everywhere", "Delete"), forBoth.map { it.label })
-        assertNotNull(forBoth[1].done)
+        assertNull(forBoth[1].onClick)
+    }
+
+    @Test fun `active transfers are statuses and both copies take precedence over stale progress`() {
+        val viewer = actionsFor(
+            MediaActionContext.Timeline,
+            uploading = setOf(localOnly.mediaId, both.mediaId),
+            downloading = setOf(cloudOnly.mediaId),
+        ).viewerActions
+        for ((item, label) in listOf(localOnly to "Uploading", cloudOnly to "Downloading", both to "Everywhere")) {
+            val status = viewer(item)[1]
+            assertEquals(label, status.label)
+            assertNull(status.onClick)
+        }
     }
 
     @Test fun `remote album and phone folder expose only context-appropriate actions`() {
@@ -139,7 +147,7 @@ class MediaSelectionActionsTest {
             )) {
                 val actions = actionsFor(context, mode)
                 assertEquals(false, download in actions.selectionActions)
-                assertEquals(false, download in actions.viewerActions)
+                assertEquals(false, actions.viewerActions(cloudOnly).any { it.label == "Download" })
             }
             assertEquals(emptyList<SelectionAction>(), actionsFor(shared, mode).selectionActions)
         }
@@ -148,12 +156,17 @@ class MediaSelectionActionsTest {
     private fun actionsFor(
         context: MediaActionContext,
         mode: LocalMediaPermissionMode? = LocalMediaPermissionMode.Full,
+        uploading: Set<MediaId> = emptySet(),
+        downloading: Set<MediaId> = emptySet(),
     ) = buildMediaActions(
         context = context,
-        permissionMode = mode,
-        downloadAction = download,
-        upload = upload,
-        everywhere = everywhere,
+        transfers = TransferActions(
+            context, mode, upload, download,
+            ViewerAction(icon, "Uploading"),
+            ViewerAction(icon, "Downloading"),
+            ViewerAction(icon, "Everywhere"),
+            uploading, downloading,
+        ),
         addToAlbum = addToAlbum,
         removeFromAlbum = removeFromAlbum,
         delete = delete,
