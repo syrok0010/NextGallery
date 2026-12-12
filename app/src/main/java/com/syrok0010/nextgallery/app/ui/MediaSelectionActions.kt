@@ -32,6 +32,8 @@ import com.syrok0010.nextgallery.feature.deletion.NextcloudTrashBin
 import com.syrok0010.nextgallery.feature.deletion.rememberDeleteAction
 import com.syrok0010.nextgallery.feature.download.DownloadEnqueueResult
 import com.syrok0010.nextgallery.feature.download.MediaDownloadRepository
+import com.syrok0010.nextgallery.feature.library.local.LocalMediaPermissionCoordinator
+import com.syrok0010.nextgallery.feature.library.local.LocalMediaPermissionMode
 import com.syrok0010.nextgallery.feature.upload.EnqueueResult
 import com.syrok0010.nextgallery.feature.upload.UploadQueue
 import com.syrok0010.nextgallery.feature.upload.rememberUploadNotificationRequest
@@ -68,6 +70,7 @@ internal fun rememberMediaActions(
     selection: MediaSelection,
     albums: Albums = koinInject(),
     uploads: UploadQueue = koinInject(),
+    permissions: LocalMediaPermissionCoordinator = koinInject(),
     downloads: MediaDownloadRepository = koinInject(),
     deletions: MediaDeletionRepository = koinInject(),
     trashBin: NextcloudTrashBin = koinInject(),
@@ -84,6 +87,7 @@ internal fun rememberMediaActions(
         if (deleteRequest?.plan?.hasCloudCopies == true) value = trashBin.status()
     }
     val delete = rememberDeleteAction(deletions::delete, onStarted = selection::clear)
+    val permissionMode by permissions.mode.collectAsStateWithLifecycle()
     val downloadActivity by downloads.activity.collectAsStateWithLifecycle()
     val activeDownloadIds = remember(downloadActivity) {
         downloadActivity?.activeMediaIds?.toSet().orEmpty()
@@ -103,7 +107,8 @@ internal fun rememberMediaActions(
     val everywhereLabel = stringResource(R.string.viewer_everywhere)
     val actions = buildMediaActions(
         context = context,
-        download = SelectionAction(
+        permissionMode = permissionMode,
+        downloadAction = SelectionAction(
             icon = downloadIcon,
             label = stringResource(R.string.download_action),
             visibleFor = { items -> items.any(::canDownload) },
@@ -263,28 +268,36 @@ internal fun rememberMediaActions(
 
 internal fun buildMediaActions(
     context: MediaActionContext,
-    download: SelectionAction,
+    permissionMode: LocalMediaPermissionMode?,
+    downloadAction: SelectionAction,
     upload: SelectionAction,
     everywhere: SelectionAction,
     addToAlbum: SelectionAction,
     removeFromAlbum: SelectionAction,
     delete: SelectionAction,
-): MediaActions =
-    when (context) {
+): MediaActions {
+    val download = downloadAction.takeIf { permissionMode == LocalMediaPermissionMode.Full }
+    return when (context) {
         MediaActionContext.Timeline -> MediaActions(
-            selectionActions = listOf(delete, addToAlbum, download, upload),
-            viewerActions = listOf(addToAlbum, download, upload, everywhere, delete),
+            selectionActions = listOfNotNull(delete, addToAlbum, download, upload),
+            viewerActions = listOfNotNull(addToAlbum, download, upload, everywhere, delete),
         )
 
         is MediaActionContext.RemoteAlbum -> if (context.canModify) {
             MediaActions(
-                selectionActions = listOf(removeFromAlbum, addToAlbum, download, delete),
-                viewerActions = listOf(removeFromAlbum, addToAlbum, download, everywhere, delete),
+                selectionActions = listOfNotNull(removeFromAlbum, addToAlbum, download, delete),
+                viewerActions = listOfNotNull(
+                    removeFromAlbum,
+                    addToAlbum,
+                    download,
+                    everywhere,
+                    delete,
+                ),
             )
         } else {
             MediaActions(
-                selectionActions = listOf(download),
-                viewerActions = listOf(download, everywhere),
+                selectionActions = listOfNotNull(download),
+                viewerActions = listOfNotNull(download, everywhere),
             )
         }
 
@@ -293,6 +306,7 @@ internal fun buildMediaActions(
             viewerActions = listOf(addToAlbum, upload, everywhere, delete),
         )
     }
+}
 
 private val MediaActionContext.albumLocation: AlbumLocation?
     get() = when (this) {

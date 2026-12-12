@@ -8,6 +8,7 @@ import com.syrok0010.nextgallery.core.media.MediaItem
 import com.syrok0010.nextgallery.feature.albums.AlbumLocation
 import com.syrok0010.nextgallery.feature.collection.SelectionAction
 import com.syrok0010.nextgallery.feature.collection.SelectionActionDone
+import com.syrok0010.nextgallery.feature.library.local.LocalMediaPermissionMode
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -118,16 +119,45 @@ class MediaSelectionActionsTest {
         )
     }
 
-    private fun actionsFor(context: MediaActionContext) =
-        buildMediaActions(
-            context = context,
-            download = download,
-            upload = upload,
-            everywhere = everywhere,
-            addToAlbum = addToAlbum,
-            removeFromAlbum = removeFromAlbum,
-            delete = delete,
+    @Test fun `download requires full access in grid and viewer including shared albums`() {
+        val shared = MediaActionContext.RemoteAlbum(
+            AlbumLocation.Remote("2"),
+            "Shared",
+            false,
+            false,
+            { false },
         )
+        for (mode in listOf(
+            null,
+            LocalMediaPermissionMode.Denied,
+            LocalMediaPermissionMode.Partial,
+        )) {
+            for (context in listOf(
+                MediaActionContext.Timeline,
+                shared,
+                shared.copy(canModify = true),
+            )) {
+                val actions = actionsFor(context, mode)
+                assertEquals(false, download in actions.selectionActions)
+                assertEquals(false, download in actions.viewerActions)
+            }
+            assertEquals(emptyList<SelectionAction>(), actionsFor(shared, mode).selectionActions)
+        }
+    }
+
+    private fun actionsFor(
+        context: MediaActionContext,
+        mode: LocalMediaPermissionMode? = LocalMediaPermissionMode.Full,
+    ) = buildMediaActions(
+        context = context,
+        permissionMode = mode,
+        downloadAction = download,
+        upload = upload,
+        everywhere = everywhere,
+        addToAlbum = addToAlbum,
+        removeFromAlbum = removeFromAlbum,
+        delete = delete,
+    )
 
     private fun localRef() =
         MediaAssetRef.LocalContent(
