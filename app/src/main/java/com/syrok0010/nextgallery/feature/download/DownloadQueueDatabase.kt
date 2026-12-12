@@ -16,7 +16,10 @@ internal enum class DownloadJobState {
     Queued,
     Done,
     Failed,
+    Cancelled,
 }
+
+internal enum class DownloadProblem { Access, Network, Storage, Remote, Link, Other }
 
 @Entity(tableName = "download_jobs")
 internal data class DownloadJobEntity(
@@ -27,6 +30,7 @@ internal data class DownloadJobEntity(
     val takenAtEpochSeconds: Long?,
     val state: DownloadJobState = DownloadJobState.Queued,
     val failures: Int = 0,
+    val problem: DownloadProblem? = null,
     val seen: Boolean = false,
 ) {
     val active: Boolean
@@ -41,6 +45,9 @@ internal interface DownloadJobDao {
     @Query("SELECT * FROM download_jobs ORDER BY rowid")
     fun observe(): Flow<List<DownloadJobEntity>>
 
+    @Query("SELECT * FROM download_jobs WHERE id = :id")
+    suspend fun job(id: String): DownloadJobEntity?
+
     @Insert
     suspend fun insert(jobs: List<DownloadJobEntity>)
 
@@ -50,12 +57,12 @@ internal interface DownloadJobDao {
     @Update
     suspend fun update(jobs: List<DownloadJobEntity>)
 
-    @Query("DELETE FROM download_jobs WHERE seen = 1 AND state IN ('Done', 'Failed')")
-    suspend fun deleteSeenFinished()
+    @Query("DELETE FROM download_jobs WHERE state IN ('Done', 'Cancelled')")
+    suspend fun clearFinished()
 }
 
 /** Bump [version] on every schema change: the destructive fallback runs only when it changes. */
-@Database(entities = [DownloadJobEntity::class], version = 3, exportSchema = false)
+@Database(entities = [DownloadJobEntity::class], version = 4, exportSchema = false)
 internal abstract class DownloadQueueDatabase : RoomDatabase() {
     abstract fun jobs(): DownloadJobDao
 

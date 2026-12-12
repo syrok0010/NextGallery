@@ -78,13 +78,16 @@ internal class UploadJournal(private val db: UploadQueueDatabase) {
         it.copy(steps = it.steps + (step to state), seen = false)
     }
 
-    /** Retries only actions after a durable receipt; the transfer and its destination stay intact. */
+    /** A receipt retries only the remaining steps. Otherwise reuse the pinned destination. */
     suspend fun retry(ids: Set<String>? = null) = db.withTransaction {
         dao.update(
             dao.jobs().filter {
-                (ids == null || it.id in ids) && it.receipt != null && it.hasAttention && it.unfinished
+                (ids == null || it.id in ids) && it.hasAttention && it.unfinished
             }.map { job ->
                 job.copy(
+                    state = if (job.receipt == null) TransferState.Uncertain else job.state,
+                    problem = null,
+                    httpStatus = null,
                     steps = job.steps.mapValues { (_, state) -> if (state == StepState.Attention) StepState.Pending else state },
                     executor = null,
                     revision = job.revision + 1,

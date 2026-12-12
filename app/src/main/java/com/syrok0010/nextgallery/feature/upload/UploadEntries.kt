@@ -18,7 +18,7 @@ internal data class UploadEntry(
     val problem: UiText? = null,
     /** Unfinished work blocks logout, so the user can always cancel it. */
     val cancellable: Boolean = false,
-    /** A receipt exists and a follow-up can be retried without another upload. */
+    /** Retry the failed transfer or just the remaining steps if already uploaded. */
     val retryable: Boolean = false,
 )
 
@@ -43,6 +43,6 @@ internal fun uploadEntries(rows: List<UploadJob>, progress: Progress?): List<Upl
             saving = current?.saving == true,
             problem = row.takeIf { it.hasAttention }?.problemText(),
             cancellable = row.unfinished,
-            retryable = row.receipt != null && row.hasAttention && row.unfinished,
+            retryable = row.hasAttention && row.unfinished,
         )
     }

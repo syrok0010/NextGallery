@@ -186,6 +186,78 @@ class MediaDownloadTest {
         schedule = schedule,
     )
 
+    @Test fun `user cancellation stops the active stream and keeps a clearable outcome`() = runTest {
+        val started = CompletableDeferred<Unit>()
+        val store = InMemoryDownloadStore()
+        val repository = repository(backgroundScope, store = store, stream = remoteStream {
+            started.complete(Unit)
+            awaitCancellation()
+        })
+        repository.submit(listOf(id))
+        val worker = async { repository.drain() }
+        started.await()
+        repository.cancel(store.jobs().single().id).join()
+        assertFalse(worker.await())
+        assertEquals(DownloadJobState.Cancelled, store.jobs().single().state)
+        assertNull(repository.unseenResult())
+        repository.clearFinished().join()
+        assertTrue(store.jobs().isEmpty())
+    }
+
+    @Test fun `dismissing the summary preserves failures for retry and rechecks access`() = runTest {
+        val store = InMemoryDownloadStore()
+        var access = true
+        var schedules = 0
+        val repository = repository(
+            backgroundScope, store = store, hasAccess = { access }, schedule = { schedules++ },
+            stream = remoteStream { throw IOException("offline") },
+        )
+        repository.submit(listOf(id))
+        repeat(3) { repository.drain() }
+        repository.consumeAll()
+        repository.entries.first { it.singleOrNull()?.seen == true }
+        repository.clearFinished().join()
+        val failed = store.jobs().single()
+        assertEquals(DownloadProblem.Network, failed.problem)
+        access = false
+        repository.retry(failed.id).join()
+        assertEquals(DownloadProblem.Access, store.jobs().single().problem)
+        assertEquals(1, schedules)
+        access = true
+        repository.retry(failed.id).join()
+        assertEquals(2, schedules)
+        assertEquals(DownloadJobState.Queued, store.jobs().single().state)
+        assertEquals(0, store.jobs().single().failures)
+        repository.cancel().join()
+        assertFalse(repository.drain())
+        assertEquals(DownloadJobState.Cancelled, store.jobs().single().state)
+    }
+
+    @Test fun `cancelling queued items during a pass skips them without stopping the current file`() = runTest {
+        val store = InMemoryDownloadStore(
+            listOf("first", "second").mapIndexed { index, key ->
+                DownloadJobEntity(key, key, index.toLong(), "$key.jpg", null)
+            },
+        )
+        val opened = mutableListOf<Long>()
+        val started = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val repository = repository(backgroundScope, store = store, stream = remoteStream {
+            opened += it
+            started.complete(Unit)
+            release.await()
+            throw MemoriesStreamHttpException(404)
+        })
+        val worker = async { repository.drain() }
+        started.await()
+        repository.cancel("second").join()
+        release.complete(Unit)
+        assertFalse(worker.await())
+        assertEquals(listOf(0L), opened)
+        assertEquals(DownloadJobState.Failed, store.job("first")?.state)
+        assertEquals(DownloadJobState.Cancelled, store.job("second")?.state)
+    }
+
     @Test fun `cancelled worker leaves job available to the next pass in the same process`() = runTest {
         val started = CompletableDeferred<Unit>()
         var attempts = 0
@@ -557,6 +629,8 @@ private class InMemoryDownloadStore(initial: List<DownloadJobEntity> = emptyList
     DownloadJobDao {
     private val state = MutableStateFlow(initial)
 
+    override suspend fun job(id: String) = state.value.find { it.id == id }
+
     override suspend fun jobs(): List<DownloadJobEntity> = state.value
 
     override fun observe(): Flow<List<DownloadJobEntity>> = state
@@ -574,7 +648,7 @@ private class InMemoryDownloadStore(initial: List<DownloadJobEntity> = emptyList
         state.value = state.value.map { byId[it.id] ?: it }
     }
 
-    override suspend fun deleteSeenFinished() {
-        state.value = state.value.filterNot { !it.active && it.seen }
+    override suspend fun clearFinished() {
+        state.value = state.value.filterNot { it.state == DownloadJobState.Done || it.state == DownloadJobState.Cancelled }
     }
 }

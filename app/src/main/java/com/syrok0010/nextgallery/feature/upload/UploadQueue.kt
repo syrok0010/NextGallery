@@ -116,7 +116,7 @@ internal class UploadQueue(
             running[id]?.cancel()
         }
 
-    /** Re-runs link/album reconciliation without reading the source or issuing another PUT. */
+    /** A receipt prevents another PUT when retrying a failed follow-up. */
     fun retry(id: String) =
         command {
             journal.retry(setOf(id))
