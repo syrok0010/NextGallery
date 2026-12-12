@@ -125,9 +125,22 @@ internal fun rememberMediaActions(
             ),
         ) { items, onDone ->
             scope.launch {
-                val result = downloads.submit(items.map { it.mediaId })
-                onDone()
-                if (result is DownloadEnqueueResult.Accepted) askForNotifications()
+                when (downloads.submit(items.map { it.mediaId })) {
+                    is DownloadEnqueueResult.Accepted -> {
+                        onDone()
+                        askForNotifications()
+                    }
+
+                    DownloadEnqueueResult.NothingToDownload -> onDone()
+
+                    DownloadEnqueueResult.Rejected ->
+                        Toast
+                            .makeText(
+                                androidContext,
+                                R.string.download_enqueue_rejected,
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                }
             }
         },
         upload = SelectionAction(

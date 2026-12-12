@@ -18,6 +18,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -77,7 +80,7 @@ class MediaDownloadTest {
                             mimeType = null,
                         )
                     },
-                    saver = PhoneMediaSaver { request, write ->
+                    saver = PhoneMediaSaver { request, onSaved, write ->
                         val buffer = Buffer()
                         write(buffer)
                         val id = nextId.incrementAndGet()
@@ -88,7 +91,7 @@ class MediaDownloadTest {
                         val uri = "content://media/external/$collection/media/$id"
                         saved[request] = buffer.readByteArray()
                         savedUris[request.displayName] = uri
-                        uri
+                        onSaved(uri)
                     },
                     identities = identities,
                     scope = scope,
@@ -162,20 +165,93 @@ class MediaDownloadTest {
 
     private fun repository(
         scope: CoroutineScope,
-        hasAccess: () -> Boolean,
-        stream: suspend (Long, suspend (MediaStreamBody) -> String) -> String,
+        hasAccess: () -> Boolean = { true },
+        store: DownloadJobDao = InMemoryDownloadStore(),
+        schedule: suspend () -> Unit = {},
+        saver: PhoneMediaSaver = PhoneMediaSaver { _, _, _ -> error("Unexpected save") },
+        stream: suspend (Long, suspend (MediaStreamBody) -> Unit) -> Unit = remoteStream {
+            MediaStreamBody(Buffer().writeUtf8("ok"), 2, "image/jpeg")
+        },
     ) = MediaDownloadRepository(
         library = MediaLibraryIndex().apply {
             publish(listOf(cloudItem(id, 1L, "photo.jpg", "image/jpeg", false)))
         },
-        store = InMemoryDownloadStore(),
+        store = store,
         hasAccess = hasAccess,
         streamRemote = stream,
-        saver = PhoneMediaSaver { _, _ -> error("Unexpected save") },
+        saver = saver,
         identities = InMemoryMediaIdentityRegistry(),
         scope = scope,
         onDownloaded = {},
+        schedule = schedule,
     )
+
+    @Test fun `cancelled worker leaves job available to the next pass in the same process`() = runTest {
+        val started = CompletableDeferred<Unit>()
+        var attempts = 0
+        val repository = repository(backgroundScope, stream = remoteStream {
+            if (++attempts == 1) {
+                started.complete(Unit)
+                awaitCancellation()
+            }
+            throw MemoriesStreamHttpException(404)
+        })
+        repository.submit(listOf(id))
+        val worker = async { repository.drain() }
+        started.await()
+        worker.cancelAndJoin()
+        assertNull(repository.unseenResult())
+        assertFalse(repository.drain())
+        assertEquals(2, attempts)
+        assertEquals(DownloadResult(0, 1), repository.unseenResult())
+    }
+
+    @Test fun `failed scheduling or insert rejects submission without orphaned jobs`() = runTest {
+        val store = InMemoryDownloadStore()
+        val schedulingFailure = repository(backgroundScope, store = store, schedule = { error("Unavailable") })
+        assertEquals(DownloadEnqueueResult.Rejected, schedulingFailure.submit(listOf(id)))
+        val failingStore = object : DownloadJobDao by store {
+            override suspend fun insert(jobs: List<DownloadJobEntity>) = error("Full")
+        }
+        val insertionFailure = repository(backgroundScope, store = failingStore)
+        assertEquals(DownloadEnqueueResult.Rejected, insertionFailure.submit(listOf(id)))
+        assertTrue(store.jobs().isEmpty())
+    }
+
+    @Test fun `local write failure does not retry the download`() = runTest {
+        val repository = repository(backgroundScope, saver = PhoneMediaSaver { _, _, write ->
+            write(object : okio.ForwardingSink(Buffer()) {
+                override fun write(source: Buffer, byteCount: Long) = throw IOException("ENOSPC")
+            })
+        })
+        repository.submit(listOf(id))
+        assertFalse(repository.drain())
+        assertEquals(DownloadResult(0, 1), repository.unseenResult())
+    }
+
+    @Test fun `incomplete response stops after three attempts across worker passes`() = runTest {
+        val repository = repository(backgroundScope, saver = PhoneMediaSaver { _, _, write ->
+            write(Buffer())
+        }, stream = remoteStream { MediaStreamBody(Buffer().writeUtf8("x"), 2, "image/jpeg") })
+        repository.submit(listOf(id))
+        assertTrue(repository.drain())
+        assertTrue(repository.drain())
+        assertFalse(repository.drain())
+        assertEquals(DownloadResult(0, 1), repository.unseenResult())
+    }
+
+    @Test fun `missing remote identity aborts publication instead of claiming success`() = runTest {
+        var published = false
+        val repository = repository(backgroundScope, saver = PhoneMediaSaver { _, onSaved, write ->
+            write(Buffer())
+            onSaved("content://media/external/images/media/7")
+            published = true
+        })
+        repository.submit(listOf(id))
+        assertFalse(repository.drain())
+        assertFalse(published)
+        assertEquals(DownloadResult(0, 1), repository.unseenResult())
+    }
 
     @Test fun `skips items already on phone or without a cloud copy`() =
         runBlocking {
@@ -194,7 +270,7 @@ class MediaDownloadTest {
                     library = library,
                     store = InMemoryDownloadStore(),
                     streamRemote = remoteStream { error("Should not stream") },
-                    saver = PhoneMediaSaver { _, _ -> error("Should not save") },
+                    saver = PhoneMediaSaver { _, _, _ -> error("Should not save") },
                     identities = InMemoryMediaIdentityRegistry(),
                     scope = scope,
                     onDownloaded = { error("Should not refresh") },
@@ -234,11 +310,20 @@ class MediaDownloadTest {
                             mimeType = "image/jpeg",
                         )
                     },
-                    saver = PhoneMediaSaver { _, write ->
+                    saver = PhoneMediaSaver { _, onSaved, write ->
                         write(Buffer())
-                        "content://media/external/images/media/99"
+                        onSaved("content://media/external/images/media/99")
                     },
-                    identities = InMemoryMediaIdentityRegistry(),
+                    identities = InMemoryMediaIdentityRegistry().apply {
+                        resolve(
+                            listOf(
+                                MediaIdentityCandidate(
+                                    MediaSourceIdentity(MediaSourceKind.Memories, "77"),
+                                    aliases = emptySet(),
+                                ),
+                            ),
+                        )
+                    },
                     scope = scope,
                     onDownloaded = {},
                 )
@@ -298,9 +383,9 @@ class MediaDownloadTest {
                             else -> error("unexpected")
                         }
                     },
-                    saver = PhoneMediaSaver { _, write ->
+                    saver = PhoneMediaSaver { _, onSaved, write ->
                         write(Buffer())
-                        "content://media/external/images/media/50"
+                        onSaved("content://media/external/images/media/50")
                     },
                     identities = InMemoryMediaIdentityRegistry(),
                     scope = scope,
@@ -333,7 +418,7 @@ class MediaDownloadTest {
             }
         }
 
-    @Test fun `releases stale claims from a dead process and reschedules worker`() =
+    @Test fun `reschedules queued downloads after process death`() =
         runBlocking {
             val store = InMemoryDownloadStore(
                 listOf(
@@ -343,8 +428,6 @@ class MediaDownloadTest {
                         fileId = 55L,
                         displayName = "stale.jpg",
                         takenAtEpochSeconds = 1_700_000_000L,
-                        state = DownloadJobState.Downloading,
-                        claim = "old-process",
                     ),
                 ),
             )
@@ -356,17 +439,15 @@ class MediaDownloadTest {
                     library = MediaLibraryIndex(),
                     store = store,
                     streamRemote = remoteStream { error("unused") },
-                    saver = PhoneMediaSaver { _, _ -> error("unused") },
+                    saver = PhoneMediaSaver { _, _, _ -> error("unused") },
                     identities = InMemoryMediaIdentityRegistry(),
                     scope = scope,
                     onDownloaded = {},
-                    processId = "new-process",
                     schedule = { scheduled.complete(Unit) },
                 )
                 withTimeout(5_000) { scheduled.await() }
                 val recovered = store.jobs().single()
                 assertEquals(DownloadJobState.Queued, recovered.state)
-                assertNull(recovered.claim)
             } finally {
                 scope.cancel()
             }
@@ -402,7 +483,7 @@ class MediaDownloadTest {
 
     private fun remoteStream(
         open: suspend (fileId: Long) -> MediaStreamBody,
-    ): suspend (Long, suspend (MediaStreamBody) -> String) -> String =
+    ): suspend (Long, suspend (MediaStreamBody) -> Unit) -> Unit =
         { fileId, read ->
             val body = open(fileId)
             body.source.use { read(body) }

@@ -251,6 +251,7 @@
     <string name="album_remove_failed">Не удалось убрать: %1$d</string>
     <string name="album_remove_busy">Дождитесь завершения предыдущего удаления из альбома.</string>
     <string name="delete_album_note">Удаление облачной копии уберёт её из всех серверных альбомов, в которые она входит.</string>
+    <string name="download_enqueue_rejected">Не удалось поставить файлы в очередь скачивания. Попробуйте снова.</string>
     <string name="download_action">Скачать</string>
     <string name="download_channel">Скачивание на телефон</string>
     <string name="download_preparing">Подготовка скачивания</string>
