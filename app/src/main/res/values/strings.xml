@@ -235,6 +235,7 @@
     <string name="album_remove_failed">Couldn\'t remove: %1$d</string>
     <string name="album_remove_busy">Wait for the previous album removal to finish.</string>
     <string name="delete_album_note">Deleting the cloud copy will remove it from every server album it belongs to.</string>
+    <string name="download_enqueue_rejected">Could not queue files for download. Try again.</string>
     <string name="download_action">Download</string>
     <string name="download_channel">Download to phone</string>
     <string name="download_preparing">Preparing download</string>
