@@ -28,6 +28,7 @@ import com.syrok0010.nextgallery.feature.viewer.ViewerActionBarHeight
  */
 @Composable
 internal fun ViewerSelectionActions(actions: List<SelectionAction>, item: MediaItem) {
+    val visibleActions = actions.filter { it.visibleFor(listOf(item)) }
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -36,7 +37,7 @@ internal fun ViewerSelectionActions(actions: List<SelectionAction>, item: MediaI
         horizontalArrangement = Arrangement.spacedBy(4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        actions.forEach { action ->
+        visibleActions.forEach { action ->
             val done = action.done?.takeIf { it.appliesTo(item) }
             ViewerActionButton(
                 icon = done?.icon ?: action.icon,

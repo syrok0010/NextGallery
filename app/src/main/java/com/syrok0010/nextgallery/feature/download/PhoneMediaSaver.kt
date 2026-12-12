@@ -2,18 +2,40 @@ package com.syrok0010.nextgallery.feature.download
 
 import android.content.ContentResolver
 import android.content.ContentUris
-import android.content.ContentValues
 import android.os.Environment
 import android.provider.MediaStore
+import androidx.core.content.contentValuesOf
 import java.io.IOException
-import java.io.OutputStream
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okio.Sink
+import okio.sink
+
+internal enum class DownloadMediaKind {
+    Image,
+    Video,
+}
+
+/** Validated display name without path separators or traversal segments. */
+@JvmInline
+internal value class DownloadDisplayName private constructor(val value: String) {
+    companion object {
+        fun sanitize(raw: String, fallback: String = "media"): DownloadDisplayName =
+            DownloadDisplayName(
+                raw
+                    .substringAfterLast('/')
+                    .substringAfterLast('\\')
+                    .trim()
+                    .takeIf { it.isNotEmpty() && it != "." && it != ".." }
+                    ?: fallback,
+            )
+    }
+}
 
 internal data class DownloadMediaRequest(
-    val displayName: String,
+    val displayName: DownloadDisplayName,
     val mimeType: String?,
-    val isVideo: Boolean,
+    val kind: DownloadMediaKind,
     val takenAtEpochSeconds: Long?,
 )
 
@@ -22,7 +44,7 @@ internal data class DownloadMediaRequest(
  * content URI (`content://media/external/.../<id>`) matching the local media indexer.
  */
 internal fun interface PhoneMediaSaver {
-    suspend fun save(request: DownloadMediaRequest, write: suspend (OutputStream) -> Unit): String
+    suspend fun save(request: DownloadMediaRequest, write: suspend (Sink) -> Unit): String
 }
 
 /**
@@ -34,43 +56,54 @@ internal class AndroidPhoneMediaSaver(private val contentResolver: ContentResolv
     PhoneMediaSaver {
     override suspend fun save(
         request: DownloadMediaRequest,
-        write: suspend (OutputStream) -> Unit,
+        write: suspend (Sink) -> Unit,
     ): String =
         withContext(Dispatchers.IO) {
-            val collection = if (request.isVideo) {
-                MediaStore.Video.Media.EXTERNAL_CONTENT_URI
-            } else {
-                MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+            val insertCollection = when (request.kind) {
+                DownloadMediaKind.Image ->
+                    MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+
+                DownloadMediaKind.Video ->
+                    MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
             }
-            val relativePath = if (request.isVideo) {
-                "${Environment.DIRECTORY_MOVIES}/$DOWNLOAD_SUBDIR"
-            } else {
-                "${Environment.DIRECTORY_PICTURES}/$DOWNLOAD_SUBDIR"
+            val canonicalCollection = when (request.kind) {
+                DownloadMediaKind.Image -> MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+                DownloadMediaKind.Video -> MediaStore.Video.Media.EXTERNAL_CONTENT_URI
             }
-            val values = ContentValues().apply {
-                put(MediaStore.MediaColumns.DISPLAY_NAME, sanitizeDisplayName(request.displayName))
+            val relativePath = when (request.kind) {
+                DownloadMediaKind.Image -> "${Environment.DIRECTORY_PICTURES}/$DOWNLOAD_SUBDIR"
+                DownloadMediaKind.Video -> "${Environment.DIRECTORY_MOVIES}/$DOWNLOAD_SUBDIR"
+            }
+            val values = contentValuesOf(
+                MediaStore.MediaColumns.DISPLAY_NAME to request.displayName.value,
+                MediaStore.MediaColumns.RELATIVE_PATH to relativePath,
+                MediaStore.MediaColumns.IS_PENDING to 1,
+            ).apply {
                 request.mimeType?.takeIf(String::isNotBlank)?.let {
                     put(MediaStore.MediaColumns.MIME_TYPE, it)
                 }
-                put(MediaStore.MediaColumns.RELATIVE_PATH, relativePath)
-                put(MediaStore.MediaColumns.IS_PENDING, 1)
                 request.takenAtEpochSeconds?.takeIf { it > 0L }?.let { epochSeconds ->
-                    put(MediaStore.Images.ImageColumns.DATE_TAKEN, epochSeconds * 1_000L)
+                    put(MediaStore.MediaColumns.DATE_TAKEN, epochSeconds * 1_000L)
                 }
             }
-            val insertedUri = contentResolver.insert(collection, values)
+            val insertedUri = contentResolver.insert(insertCollection, values)
                 ?: throw IOException("Could not create MediaStore entry")
             try {
                 val output = contentResolver.openOutputStream(insertedUri)
                     ?: throw IOException("Could not open MediaStore output stream")
-                output.use { write(it) }
-                val publish = ContentValues().apply {
-                    put(MediaStore.MediaColumns.IS_PENDING, 0)
+                output.sink().use { sink ->
+                    write(sink)
+                    sink.flush()
                 }
-                contentResolver.update(insertedUri, publish, null, null)
+                contentResolver.update(
+                    insertedUri,
+                    contentValuesOf(MediaStore.MediaColumns.IS_PENDING to 0),
+                    null,
+                    null,
+                )
                 // Normalize to EXTERNAL_CONTENT_URI so the sourceKey matches AndroidMediaStoreReader.
                 val id = ContentUris.parseId(insertedUri)
-                ContentUris.withAppendedId(collection, id).toString()
+                ContentUris.withAppendedId(canonicalCollection, id).toString()
             } catch (error: Throwable) {
                 runCatching { contentResolver.delete(insertedUri, null, null) }
                 throw error
@@ -81,11 +114,3 @@ internal class AndroidPhoneMediaSaver(private val contentResolver: ContentResolv
         const val DOWNLOAD_SUBDIR = "NextGallery"
     }
 }
-
-internal fun sanitizeDisplayName(name: String, fallback: String = "media"): String =
-    name
-        .substringAfterLast('/')
-        .substringAfterLast('\\')
-        .trim()
-        .takeIf { it.isNotEmpty() && it != "." && it != ".." }
-        ?: fallback

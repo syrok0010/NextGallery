@@ -61,9 +61,10 @@ internal fun BoxScope.SelectionActionBar(
     selectedItems: List<MediaItem> = emptyList(),
 ) {
     var expanded by remember { mutableStateOf(false) }
-    val expandable = actions.size > MAX_COLLAPSED_SLOTS
+    val visibleActions = actions.filter { it.visibleFor(selectedItems) }
+    val expandable = visibleActions.size > MAX_COLLAPSED_SLOTS
     val isExpanded = expandable && expanded
-    val placement = placeSelectionActions(actions, expanded = isExpanded)
+    val placement = placeSelectionActions(visibleActions, expanded = isExpanded)
     val enabled = selectedCount > 0
     val cardColor = MaterialTheme.colorScheme.surfaceContainerHigh
 
@@ -114,7 +115,7 @@ internal fun BoxScope.SelectionActionBar(
                             text = if (isExpanded) {
                                 stringResource(R.string.selection_actions_less)
                             } else {
-                                stringResource(R.string.selection_actions_all, actions.size)
+                                stringResource(R.string.selection_actions_all, visibleActions.size)
                             },
                             style = MaterialTheme.typography.labelMedium,
                             maxLines = 1,

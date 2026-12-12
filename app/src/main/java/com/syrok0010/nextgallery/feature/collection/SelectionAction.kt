@@ -12,6 +12,8 @@ internal class SelectionAction(
     val label: String,
     val isPrimary: Boolean = false,
     val isDestructive: Boolean = false,
+    /** When false for the current selection or viewer item, the action is hidden. */
+    val visibleFor: (List<MediaItem>) -> Boolean = { true },
     /** The viewer shows this disabled instead when the action has nothing left to do. */
     val done: SelectionActionDone? = null,
     val perform: (items: List<MediaItem>, onDone: () -> Unit) -> Unit,
