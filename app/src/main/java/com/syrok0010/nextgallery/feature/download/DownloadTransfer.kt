@@ -11,21 +11,21 @@ internal class RemoteReadFailure(cause: IOException) : Exception(cause)
 
 internal suspend fun MediaStreamBody.copyToPhone(sink: Sink, onProgress: (Long, Long?) -> Unit) {
     val total = contentLengthBytes
-    var copied = 0L
+    val context = currentCoroutineContext()
     val buffer = Buffer()
     onProgress(0L, total)
-    while (true) {
-        currentCoroutineContext().ensureActive()
-        val count = try {
+    val copied = generateSequence {
+        context.ensureActive()
+        try {
             source.read(buffer, 64L * 1024)
         } catch (error: IOException) {
             throw RemoteReadFailure(error)
         }
-        if (count == -1L) break
-        sink.write(buffer, count)
-        copied += count
-        onProgress(copied, total)
-    }
+    }.takeWhile { it != -1L }
+        .fold(0L) { acc, count ->
+            sink.write(buffer, count)
+            (acc + count).also { onProgress(it, total) }
+        }
     if (total != null && copied != total) {
         throw RemoteReadFailure(
             IOException("Incomplete response"),
