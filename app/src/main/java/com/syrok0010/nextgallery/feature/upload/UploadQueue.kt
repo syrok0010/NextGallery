@@ -1,6 +1,7 @@
 package com.syrok0010.nextgallery.feature.upload
 
 import com.syrok0010.nextgallery.core.media.MediaId
+import com.syrok0010.nextgallery.core.media.TransferProgress
 import com.syrok0010.nextgallery.core.network.dav.DavFilePath
 import com.syrok0010.nextgallery.core.operation.OperationStatusSource
 import com.syrok0010.nextgallery.core.session.AccountCredentials
@@ -334,13 +335,8 @@ internal class UploadQueue(
         file.stamp != null && withContext(Dispatchers.IO) { stamp(file) } == file.stamp
 }
 
-/** Actual byte counts of the current attempt; a negative total means its size is unknown. */
-internal data class Progress(val id: String, val sentBytes: Long, val totalBytes: Long) {
-    val percent: Int? get() = sentPercent(sentBytes, totalBytes)
-
-    /** Every byte is sent; the server is storing the file, or joining its parts, before it answers. */
-    val saving: Boolean get() = totalBytes > 0L && sentBytes >= totalBytes
-}
+/** Actual byte counts of the current attempt. */
+internal typealias Progress = TransferProgress
 
 /** Done or Attention; null when the step failed temporarily and should run again later. */
 private suspend fun attempt(action: suspend () -> Boolean): StepState? =
@@ -354,9 +350,6 @@ private suspend fun attempt(action: suspend () -> Boolean): StepState? =
 
 /** Why [UploadQueue.logout] kept the session. */
 internal enum class LogoutRefusal {
-    /** Uploads or their follow-up actions are not finished or cancelled yet. */
     UnfinishedWork,
-
-    /** The journal or the stored credentials could not be cleared; signing out can be repeated. */
     Failed,
 }

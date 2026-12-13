@@ -171,7 +171,7 @@ internal class MediaDownloadRepository(
             }
             running = job.id to work
             transfer.value = ByteTransferProgress(
-                MediaId(job.mediaId), DownloadItemProgress.Indeterminate, 0, null,
+                job.mediaId, 0L, null,
             )
         }
         try {
@@ -283,13 +283,8 @@ internal class MediaDownloadRepository(
                         }
                         onDownloaded()
                     }) { sink ->
-                        body.copyToPhone(sink) { progress, copied ->
-                            transfer.value = ByteTransferProgress(
-                                mediaId,
-                                progress,
-                                copied,
-                                body.contentLengthBytes,
-                            )
+                        body.copyToPhone(sink) { copied, total ->
+                            transfer.value = ByteTransferProgress(mediaId.value, copied, total)
                         }
                         check(hasAccess()) { "Media access revoked" }
                     }

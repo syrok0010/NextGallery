@@ -11,23 +11,12 @@ internal class RemoteReadFailure(cause: IOException) : Exception(cause)
 
 private const val MIN_PROGRESS_STEP = 0.02f
 
-internal suspend fun MediaStreamBody.copyToPhone(
-    sink: Sink,
-    onProgress: (DownloadItemProgress, Long) -> Unit,
-) {
+internal suspend fun MediaStreamBody.copyToPhone(sink: Sink, onProgress: (Long, Long?) -> Unit) {
     val total = contentLengthBytes
     var copied = 0L
     var lastFraction = 0f
     val buffer = Buffer()
-    val initial = if (total == null) {
-        DownloadItemProgress.Indeterminate
-    } else {
-        DownloadItemProgress
-            .Fraction(
-                0f,
-            )
-    }
-    onProgress(initial, 0L)
+    onProgress(0L, total)
     while (true) {
         currentCoroutineContext().ensureActive()
         val count = try {
@@ -39,11 +28,11 @@ internal suspend fun MediaStreamBody.copyToPhone(
         sink.write(buffer, count)
         copied += count
         if (total == null) {
-            onProgress(DownloadItemProgress.Indeterminate, copied)
+            onProgress(copied, total)
         } else {
             val fraction = (copied.toFloat() / total).coerceIn(0f, 1f)
             if (fraction >= 1f || fraction - lastFraction >= MIN_PROGRESS_STEP) {
-                onProgress(DownloadItemProgress.Fraction(fraction), copied)
+                onProgress(copied, total)
                 lastFraction = fraction
             }
         }
