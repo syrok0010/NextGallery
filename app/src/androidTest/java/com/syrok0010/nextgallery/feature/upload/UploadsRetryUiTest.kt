@@ -86,7 +86,7 @@ class UploadsRetryUiTest {
             puts++
             UploadedFile(job.selection, DavFilePath.of(account.userId, "/Photos/retry.jpg"), true, 42)
         }
-        rule.setContent { MediaTestContext { MaterialTheme { TransfersScreen(queue, AppNavigator(), incomingOverride = emptyList(), cancelDownloadOverride = {}, retryDownloadOverride = {}, clearDownloadsOverride = {}) } } }
+        rule.setContent { MediaTestContext { MaterialTheme { TransfersScreen(queue, AppNavigator()) } } }
         rule.onNodeWithText(string(R.string.uploads_retry_actions)).assertIsDisplayed()
         linked = true
         rule.onNodeWithText(string(R.string.uploads_retry_actions)).performClick()

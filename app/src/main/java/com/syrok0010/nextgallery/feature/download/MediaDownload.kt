@@ -49,6 +49,14 @@ internal sealed interface DownloadEnqueueResult {
 
 
 
+internal interface MediaDownloadSource {
+    val entries: StateFlow<List<DownloadJobEntity>>
+    val activity: StateFlow<DownloadActivity?>
+    fun cancel(id: String? = null): Job
+    fun retry(id: String): Job
+    fun clearFinished(): Job
+}
+
 /**
  * Persistent queue of remote-to-phone downloads. Room keeps every job across process death;
  * [DownloadWorker] drains the queue in the background with a foreground notification, while the
@@ -64,12 +72,12 @@ internal class MediaDownloadRepository(
     private val scope: CoroutineScope,
     private val onDownloaded: () -> Unit,
     private val schedule: suspend () -> Unit = {},
-) : OperationStatusSource {
+) : MediaDownloadSource, OperationStatusSource {
     private val commands = Mutex()
     private val passes = Mutex()
     private var scheduledOnStartupOrSubmit = false
     private val rows = MutableStateFlow<List<DownloadJobEntity>>(emptyList())
-    val entries = rows.asStateFlow()
+    override val entries = rows.asStateFlow()
     private var running: Pair<String, Job>? = null
     private val transfer = MutableStateFlow<TransferProgress?>(null)
 
@@ -84,7 +92,7 @@ internal class MediaDownloadRepository(
             jobs to if (active.isEmpty()) emptySet() else ids + active
         }
 
-    val activity: StateFlow<DownloadActivity?> =
+    override val activity: StateFlow<DownloadActivity?> =
         combine(pass, displayedTransfer) { (jobs, passIds), progress ->
             downloadActivity(jobs, passIds, progress)
         }.stateIn(scope, SharingStarted.Eagerly, null)
@@ -201,7 +209,7 @@ internal class MediaDownloadRepository(
         }
     }
 
-    fun cancel(id: String? = null) = scope.launch {
+    override fun cancel(id: String?) = scope.launch {
         commands.withLock {
             val targets = store.jobs().filter {
                 (id == null || it.id == id) && (it.active || it.state == DownloadJobState.Failed)
@@ -214,7 +222,7 @@ internal class MediaDownloadRepository(
         }
     }
 
-    fun retry(id: String) = scope.launch {
+    override fun retry(id: String) = scope.launch {
         commands.withLock {
             val failed = store.job(id)?.takeIf { it.state == DownloadJobState.Failed } ?: return@withLock
             if (!hasAccess()) {
@@ -233,7 +241,7 @@ internal class MediaDownloadRepository(
         }
     }
 
-    fun clearFinished() = scope.launch { commands.withLock { store.clearFinished() } }
+    override fun clearFinished() = scope.launch { commands.withLock { store.clearFinished() } }
 
     suspend fun unseenResult(): DownloadResult? = downloadResult(store.jobs())
 

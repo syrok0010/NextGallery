@@ -1,5 +1,9 @@
 package com.syrok0010.nextgallery.feature.upload
 
+import com.syrok0010.nextgallery.di.FakeMediaDownloadSource
+import com.syrok0010.nextgallery.feature.download.DownloadJobEntity
+import com.syrok0010.nextgallery.feature.download.DownloadJobState
+import com.syrok0010.nextgallery.core.media.TransferProgress
 import android.text.format.Formatter
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.test.assertCountEquals
@@ -16,10 +20,7 @@ import androidx.compose.ui.test.performScrollToNode
 import androidx.test.platform.app.InstrumentationRegistry
 import com.syrok0010.nextgallery.R
 import com.syrok0010.nextgallery.di.MediaTestContext
-import com.syrok0010.nextgallery.app.ui.TransferEntry
 import com.syrok0010.nextgallery.app.ui.TransfersScreen
-import com.syrok0010.nextgallery.app.ui.TransferDirection
-import com.syrok0010.nextgallery.app.ui.TransferPhase
 import com.syrok0010.nextgallery.feature.download.DownloadProblem
 import androidx.compose.ui.test.onFirst
 import com.syrok0010.nextgallery.core.media.MediaAssetRef
@@ -95,17 +96,18 @@ class UploadsScreenSectionsTest {
 
     @Test fun simultaneousTransfersShowBothDirectionsAndDispatchDownloadActions() = runBlocking {
         queue.submit(files.map(::MediaId))
-        val incoming = listOf(
-            TransferEntry("a", TransferDirection.ToPhone, "Lake.jpg", TransferPhase.Active,
-                bytes = 400000, totalBytes = 1000000, cancellable = true),
-            TransferEntry("b", TransferDirection.ToPhone, "Beach.jpg", TransferPhase.Waiting, cancellable = true),
-            TransferEntry("c", TransferDirection.ToPhone, "Mountains.jpg", TransferPhase.Error.Download(DownloadProblem.Network, true), cancellable = true),
+        val downloads = FakeMediaDownloadSource(
+            jobs = listOf(
+                DownloadJobEntity("a", "lake", 1, "Lake.jpg", null),
+                DownloadJobEntity("b", "beach", 2, "Beach.jpg", null),
+                DownloadJobEntity("c", "mountains", 3, "Mountains.jpg", null,
+                    state = DownloadJobState.Failed, problem = DownloadProblem.Network),
+            ),
+            progress = TransferProgress("lake", 400000, 1000000),
         )
-        var cancelled: String? = "none"
-        var retried = ""
         rule.setContent {
             MaterialTheme {
-                MediaTestContext { TransfersScreen(queue, AppNavigator(), incomingOverride = incoming, cancelDownloadOverride = { cancelled = it }, retryDownloadOverride = { retried = it }, clearDownloadsOverride = {}) }
+                MediaTestContext(downloads) { TransfersScreen(queue, AppNavigator()) }
             }
         }
         queue.drain { _, job, report ->
@@ -115,21 +117,21 @@ class UploadsScreenSectionsTest {
             rule.onNodeWithText(string(R.string.transfer_to_cloud)).assertIsDisplayed()
             rule.onNodeWithText(string(R.string.transfer_retry)).performClick()
             rule.onAllNodesWithContentDescription(string(R.string.uploads_cancel_file)).onFirst().performClick()
-            assertEquals("c", retried)
-            assertEquals("c", cancelled)
+            assertEquals(listOf("c"), downloads.retries)
+            assertEquals(listOf("c"), downloads.cancellations)
             list().performScrollToNode(hasText(string(R.string.uploads_cancel_all)))
             rule.onNodeWithText(string(R.string.uploads_cancel_all)).performClick()
             rule.waitUntil(5000) { queue.entries.value.all { it.phase == UploadPhase.Cancelled } }
             throw IOException("cancelled")
         }
-        assertEquals(null, cancelled)
+        assertEquals(listOf("c", null), downloads.cancellations)
     }
 
     @Test fun byteCounterChangesBeforeTheFirstPercent() =
         runBlocking {
             queue.submit(listOf(MediaId(UPLOADED)))
             rule.setContent {
-                MediaTestContext { MaterialTheme { TransfersScreen(queue, AppNavigator(), incomingOverride = emptyList(), cancelDownloadOverride = {}, retryDownloadOverride = {}, clearDownloadsOverride = {}) } }
+                MediaTestContext { MaterialTheme { TransfersScreen(queue, AppNavigator()) } }
             }
             queue.drain { account, job, report ->
                 val total = 4_294_967_296L
@@ -159,7 +161,7 @@ class UploadsScreenSectionsTest {
         runBlocking {
             queue.submit(files.map(::MediaId))
             rule.setContent {
-                MediaTestContext { MaterialTheme { TransfersScreen(queue, AppNavigator(), incomingOverride = emptyList(), cancelDownloadOverride = {}, retryDownloadOverride = {}, clearDownloadsOverride = {}) } }
+                MediaTestContext { MaterialTheme { TransfersScreen(queue, AppNavigator()) } }
             }
 
             // Queued files simply wait for the worker: nothing to hurry.

@@ -67,7 +67,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.syrok0010.nextgallery.R
 import com.syrok0010.nextgallery.core.ui.asString
 import com.syrok0010.nextgallery.feature.images.LocalThumbnail
-import com.syrok0010.nextgallery.feature.download.MediaDownloadRepository
+import com.syrok0010.nextgallery.feature.download.MediaDownloadSource
 import com.syrok0010.nextgallery.feature.library.MediaLibraryIndex
 import com.syrok0010.nextgallery.feature.library.local.LocalMediaPermissionCoordinator
 import com.syrok0010.nextgallery.feature.library.local.LocalMediaPermissionMode
@@ -83,25 +83,17 @@ import org.koin.compose.koinInject
 internal fun TransfersScreen(
     uploads: UploadQueue = koinInject(),
     navigator: AppNavigator = koinInject(),
-    incomingOverride: List<TransferEntry>? = null,
-    cancelDownloadOverride: ((String?) -> Unit)? = null,
-    retryDownloadOverride: ((String) -> Unit)? = null,
-    clearDownloadsOverride: (() -> Unit)? = null,
-    downloads: MediaDownloadRepository? = null,
+    downloads: MediaDownloadSource = koinInject(),
     library: MediaLibraryIndex = koinInject(),
     permissions: LocalMediaPermissionCoordinator = koinInject(),
 ) {
-    val downloadQueue = downloads ?: incomingOverride?.let { null } ?: koinInject<MediaDownloadRepository>()
-    val jobs = downloadQueue?.entries?.collectAsStateWithLifecycle()?.value
-    val activity = downloadQueue?.activity?.collectAsStateWithLifecycle()?.value
+    val jobs by downloads.entries.collectAsStateWithLifecycle()
+    val activity by downloads.activity.collectAsStateWithLifecycle()
     val catalog by library.state.collectAsStateWithLifecycle()
     val mode by permissions.mode.collectAsStateWithLifecycle()
-    val incoming = incomingOverride ?: remember(jobs, activity, catalog, mode) {
-        jobs.orEmpty().map { it.asTransfer(activity, catalog, mode == LocalMediaPermissionMode.Full) }
+    val incoming = remember(jobs, activity, catalog, mode) {
+        jobs.map { it.asTransfer(activity, catalog, mode == LocalMediaPermissionMode.Full) }
     }
-    val cancelDownload = cancelDownloadOverride ?: { id: String? -> downloadQueue!!.cancel(id) }
-    val retryDownload = retryDownloadOverride ?: { id: String -> downloadQueue!!.retry(id) }
-    val clearDownloads = clearDownloadsOverride ?: { downloadQueue!!.clearFinished() }
     val outgoing by uploads.entries.collectAsStateWithLifecycle()
     val paused by uploads.paused.collectAsStateWithLifecycle()
     val entries = remember(outgoing, incoming) { outgoing.map { it.asTransfer() } + incoming }
@@ -148,8 +140,8 @@ internal fun TransfersScreen(
         val row: @Composable LazyItemScope.(TransferEntry) -> Unit = { entry ->
             TransferRow(
                 entry,
-                { if (entry.direction == TransferDirection.ToCloud) uploads.cancel(entry.id) else cancelDownload(entry.id) },
-                { if (entry.direction == TransferDirection.ToCloud) uploads.retry(entry.id) else retryDownload(entry.id) },
+                { if (entry.direction == TransferDirection.ToCloud) uploads.cancel(entry.id) else downloads.cancel(entry.id) },
+                { if (entry.direction == TransferDirection.ToCloud) uploads.retry(entry.id) else downloads.retry(entry.id) },
                 entry.key in moves.moving,
                 Modifier.animateItem(placementSpec = moveSpec),
             )
@@ -182,7 +174,7 @@ internal fun TransfersScreen(
                         sectionTitle(R.string.uploads_section_waiting, waiting),
                         Modifier.animateItem(placementSpec = moveSpec),
                         stringResource(R.string.uploads_cancel_all),
-                        { uploads.cancelAll(); cancelDownload(null) },
+                        { uploads.cancelAll(); downloads.cancel() },
                         retry = uploads::retryNow.takeIf { paused },
                     )
                 }
@@ -194,7 +186,7 @@ internal fun TransfersScreen(
                         sectionTitle(R.string.uploads_section_done, done),
                         Modifier.animateItem(placementSpec = moveSpec),
                         stringResource(R.string.uploads_clear),
-                        { uploads.clearFinished(); clearDownloads() },
+                        { uploads.clearFinished(); downloads.clearFinished() },
                     )
                 }
                 items(done, key = { it.key }) { row(it) }
