@@ -34,6 +34,7 @@ import com.syrok0010.nextgallery.feature.download.DownloadJobDao
 import com.syrok0010.nextgallery.feature.download.DownloadQueueDatabase
 import com.syrok0010.nextgallery.feature.download.DownloadWorker
 import com.syrok0010.nextgallery.feature.download.MediaDownloadRepository
+import com.syrok0010.nextgallery.feature.download.MediaDownloadSource
 import com.syrok0010.nextgallery.feature.download.PhoneMediaSaver
 import com.syrok0010.nextgallery.feature.images.DEFAULT_THUMBNAIL_SIZE
 import com.syrok0010.nextgallery.feature.images.LocalThumbnailPrewarmer
@@ -130,7 +131,7 @@ internal fun authenticatedModule() =
             scoped<NextcloudTrashBin>()
             scoped { create(::mediaDeletion) }
             scoped<PhoneMediaSaver> { AndroidPhoneMediaSaver(get<Context>().contentResolver) }
-            scoped { create(::mediaDownload) }
+            scoped { create(::mediaDownload) } bind MediaDownloadSource::class
             scoped<OperationStatusSource>(named<UploadQueue>()) { get<UploadQueue>() }
             scoped<OperationStatusSource>(named<MediaDownloadRepository>()) {
                 get<MediaDownloadRepository>()
