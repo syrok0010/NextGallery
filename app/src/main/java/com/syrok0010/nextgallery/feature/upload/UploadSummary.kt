@@ -2,6 +2,7 @@ package com.syrok0010.nextgallery.feature.upload
 
 import com.syrok0010.nextgallery.R
 import com.syrok0010.nextgallery.core.media.MediaId
+import com.syrok0010.nextgallery.core.media.TransferProgress
 import com.syrok0010.nextgallery.core.operation.OperationKind
 import com.syrok0010.nextgallery.core.operation.OperationMediaActivity
 import com.syrok0010.nextgallery.core.operation.OperationStatusSnapshot
@@ -38,7 +39,7 @@ internal data class UploadResult(
     val failed: Boolean get() = problems.isNotEmpty() || conflicts > 0
 }
 
-internal fun uploadActivity(rows: List<UploadJob>, pass: Set<String>, progress: Progress?): UploadActivity? {
+internal fun uploadActivity(rows: List<UploadJob>, pass: Set<String>, progress: TransferProgress?): UploadActivity? {
     val active = rows.filter { it.active }
     if (active.isEmpty()) return null
     val current = progress?.let { p -> active.firstOrNull { it.id == p.id && it.state == TransferState.Running } }

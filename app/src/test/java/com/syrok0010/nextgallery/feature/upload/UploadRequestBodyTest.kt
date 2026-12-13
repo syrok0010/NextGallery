@@ -9,9 +9,9 @@ import org.junit.Test
 class UploadRequestBodyTest {
     @Test fun `large upload publishes progress within the first percent`() {
         val total = 4L * 1024 * 1024 * 1024
-        val visible = kotlinx.coroutines.flow.MutableStateFlow<Progress?>(null)
+        val visible = kotlinx.coroutines.flow.MutableStateFlow<TransferProgress?>(null)
         UploadRequestBody(total, null, { ByteArray(1024 * 1024).inputStream() }) {
-            visible.value = Progress("large", it, total)
+            visible.value = TransferProgress("large", it, total)
         }.writeTo(Buffer())
         assertTrue(
             "One MiB must be visible before the first 40 MiB percent",
@@ -92,6 +92,9 @@ class UploadRequestBodyTest {
         assertEquals(99, TransferProgress("test", 9_999L, 10_000L).percent)
         assertEquals(0, TransferProgress("test", 0L, 0L).percent)
         assertNull(TransferProgress("test", 5L, -1L).percent)
-        assertEquals(50, TransferProgress("test", Long.MAX_VALUE / 2, Long.MAX_VALUE).percent)
+        assertEquals(
+            50,
+            TransferProgress("test", Long.MAX_VALUE / 2, Long.MAX_VALUE).percent,
+        )
     }
 }

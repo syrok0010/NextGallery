@@ -5,6 +5,7 @@ import android.text.format.Formatter
 import androidx.test.platform.app.InstrumentationRegistry
 import com.syrok0010.nextgallery.R
 import com.syrok0010.nextgallery.core.media.MediaAssetRef
+import com.syrok0010.nextgallery.core.media.TransferProgress
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -49,7 +50,7 @@ class UploadNotificationsTest {
         assertFalse(next.extras.getBoolean(Notification.EXTRA_PROGRESS_INDETERMINATE))
     }
 
-    @Test fun savingShowsServerWaitInsteadOfCompletedProgress() {
+    @Test fun savingShowsServerWaitInsteadOfCompletedTransferProgress() {
         val notification = notification(100L, 100L)
         assertEquals(
             context.getString(R.string.uploads_saving),
@@ -73,7 +74,7 @@ class UploadNotificationsTest {
                 uploadActivity(
                     listOf(job),
                     setOf("previous", "job"),
-                    Progress("previous", 50L, 100L),
+                    TransferProgress("previous", 50L, 100L),
                 ),
             )
         val notification = notifications.progress(activity)
@@ -87,7 +88,9 @@ class UploadNotificationsTest {
 
     private fun notification(sent: Long, total: Long): Notification {
         val activity =
-            checkNotNull(uploadActivity(listOf(job), setOf("job"), Progress("job", sent, total)))
+            checkNotNull(
+                uploadActivity(listOf(job), setOf("job"), TransferProgress("job", sent, total)),
+            )
         return notifications.progress(activity)
     }
 }

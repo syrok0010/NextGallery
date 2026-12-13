@@ -1,5 +1,7 @@
 package com.syrok0010.nextgallery.feature.upload
 
+import com.syrok0010.nextgallery.core.media.TransferProgress
+
 import androidx.test.platform.app.InstrumentationRegistry
 import com.syrok0010.nextgallery.core.media.*
 import com.syrok0010.nextgallery.core.network.dav.DavFilePath
@@ -387,7 +389,7 @@ class UploadQueueRuntimeTest {
         assertNull(queue.entries.value.single().percent)
     }
 
-    @Test fun finishedAndCancelledFilesDoNotKeepProgress() = runBlocking {
+    @Test fun finishedAndCancelledFilesDoNotKeepTransferProgress() = runBlocking {
         val (first, second) = enqueue()
         val (third) = enqueue(listOf(ids.first()))
         queue.drain { account, job, progress ->
