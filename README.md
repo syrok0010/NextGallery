@@ -52,3 +52,11 @@ Enter your Nextcloud server URL, approve the login in your browser, and grant me
 ## For Developers
 
 Architecture decision records (ADRs), API research, and the domain glossary live in [docs/README.md](docs/README.md) and [CONTEXT.md](CONTEXT.md) (currently written in Russian). Tasks and discussions are tracked in [GitHub Issues](https://github.com/syrok0010/NextGallery/issues).
+
+## Contributing
+
+Contributions are welcome through [GitHub Issues](https://github.com/syrok0010/NextGallery/issues) and pull requests. NextGallery is in pre-release development, so breaking changes and data incompatibilities may be introduced while the architecture evolves. Before submitting a change, run the relevant checks from the project documentation and keep the scope focused. Project architecture, API research, and domain terminology are documented in [docs/README.md](docs/README.md) and [CONTEXT.md](CONTEXT.md).
+
+## License
+
+NextGallery is free software licensed under the [GNU General Public License, version 3 or later](LICENSE) (GPL-3.0-or-later).
