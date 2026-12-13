@@ -4,9 +4,9 @@ import com.syrok0010.nextgallery.R
 import com.syrok0010.nextgallery.core.media.MediaAssetRef
 import com.syrok0010.nextgallery.core.media.MediaId
 import com.syrok0010.nextgallery.core.media.MediaItem
+import com.syrok0010.nextgallery.core.transfer.TransferActivity
 import com.syrok0010.nextgallery.core.ui.UiText
 import com.syrok0010.nextgallery.core.ui.uiText
-import com.syrok0010.nextgallery.feature.download.DownloadActivity
 import com.syrok0010.nextgallery.feature.download.DownloadJobEntity
 import com.syrok0010.nextgallery.feature.download.DownloadJobState
 import com.syrok0010.nextgallery.feature.download.DownloadProblem
@@ -89,12 +89,12 @@ internal fun UploadEntry.asTransfer() = TransferEntry(
 )
 
 internal fun DownloadJobEntity.asTransfer(
-    activity: DownloadActivity?,
+    activity: TransferActivity?,
     catalog: Map<MediaId, MediaItem>,
     hasAccess: Boolean,
 ): TransferEntry {
     val media = MediaId(mediaId)
-    val current = activity?.current?.takeIf { active && it.id == mediaId }
+    val current = activity?.currentProgress?.takeIf { active && activity.currentMediaId == media }
     val failed = state == DownloadJobState.Failed
     return TransferEntry(
         id = id,

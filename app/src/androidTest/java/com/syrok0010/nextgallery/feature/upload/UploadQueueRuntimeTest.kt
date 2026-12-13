@@ -399,15 +399,15 @@ class UploadQueueRuntimeTest {
                 first -> progress(100L, 100L)
                 second -> withContext(NonCancellable) {
                     // A finished file must not stay current.
-                    waitFor { queue.activity.value!!.let { it.processed == 1 && it.current == null } }
+                    waitFor { queue.activity.value!!.let { it.processed == 1 && it.currentMediaId == null } }
                     progress(25L, 100L)
                     queue.consumeResult()
                     waitFor { queue.result.value == null }
                     waitFor { queue.activity.value!!.percent == 25 }
-                    assertEquals(MediaId(job.selection.mediaId), queue.activity.value!!.current)
+                    assertEquals(MediaId(job.selection.mediaId), queue.activity.value!!.currentMediaId)
                     queue.cancel(job.id)
                     waitFor { phases()[1] == UploadPhase.Cancelled }
-                    assertNull("A cancelled file must not stay current", queue.activity.value!!.current)
+                    assertNull("A cancelled file must not stay current", queue.activity.value!!.currentMediaId)
                     assertNull(queue.activity.value!!.percent)
                 }
                 third -> waitFor { queue.activity.value!!.processed == 2 }
