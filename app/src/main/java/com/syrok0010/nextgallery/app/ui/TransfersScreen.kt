@@ -82,8 +82,12 @@ import org.koin.compose.koinInject
 @Composable
 internal fun TransfersScreen(
     uploads: UploadQueue = koinInject(),
-    downloads: MediaDownloadRepository = koinInject(),
     navigator: AppNavigator = koinInject(),
+    incomingOverride: List<TransferEntry>? = null,
+    cancelDownloadOverride: ((String?) -> Unit)? = null,
+    retryDownloadOverride: ((String) -> Unit)? = null,
+    clearDownloadsOverride: (() -> Unit)? = null,
+    downloads: MediaDownloadRepository = koinInject(),
     library: MediaLibraryIndex = koinInject(),
     permissions: LocalMediaPermissionCoordinator = koinInject(),
 ) {
@@ -91,29 +95,14 @@ internal fun TransfersScreen(
     val activity by downloads.activity.collectAsStateWithLifecycle()
     val catalog by library.state.collectAsStateWithLifecycle()
     val mode by permissions.mode.collectAsStateWithLifecycle()
-    val incoming = remember(jobs, activity, catalog, mode) {
+    val incoming = incomingOverride ?: remember(jobs, activity, catalog, mode) {
         jobs.map { it.asTransfer(activity, catalog, mode == LocalMediaPermissionMode.Full) }
     }
-    TransfersContent(
-        uploads, navigator, incoming,
-        cancelDownload = { downloads.cancel(it) },
-        retryDownload = { downloads.retry(it) },
-        clearDownloads = { downloads.clearFinished() },
-    )
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-internal fun TransfersContent(
-    queue: UploadQueue,
-    navigator: AppNavigator,
-    incoming: List<TransferEntry>,
-    cancelDownload: (String?) -> Unit,
-    retryDownload: (String) -> Unit,
-    clearDownloads: () -> Unit,
-) {
-    val outgoing by queue.entries.collectAsStateWithLifecycle()
-    val paused by queue.paused.collectAsStateWithLifecycle()
+    val cancelDownload = cancelDownloadOverride ?: { id: String? -> downloads.cancel(id) }
+    val retryDownload = retryDownloadOverride ?: { id: String -> downloads.retry(id) }
+    val clearDownloads = clearDownloadsOverride ?: { downloads.clearFinished() }
+    val outgoing by uploads.entries.collectAsStateWithLifecycle()
+    val paused by uploads.paused.collectAsStateWithLifecycle()
     val entries = remember(outgoing, incoming) { outgoing.map { it.asTransfer() } + incoming }
     val moves = rememberRowMoves(entries)
     val transferring = entries.filter { it.phase == TransferPhase.Active || (it.phase != TransferPhase.Waiting && it.key in moves.finishing) }
@@ -158,8 +147,8 @@ internal fun TransfersContent(
         val row: @Composable LazyItemScope.(TransferEntry) -> Unit = { entry ->
             TransferRow(
                 entry,
-                { if (entry.direction == TransferDirection.ToCloud) queue.cancel(entry.id) else cancelDownload(entry.id) },
-                { if (entry.direction == TransferDirection.ToCloud) queue.retry(entry.id) else retryDownload(entry.id) },
+                { if (entry.direction == TransferDirection.ToCloud) uploads.cancel(entry.id) else cancelDownload(entry.id) },
+                { if (entry.direction == TransferDirection.ToCloud) uploads.retry(entry.id) else retryDownload(entry.id) },
                 entry.key in moves.moving,
                 Modifier.animateItem(placementSpec = moveSpec),
             )
@@ -192,8 +181,8 @@ internal fun TransfersContent(
                         sectionTitle(R.string.uploads_section_waiting, waiting),
                         Modifier.animateItem(placementSpec = moveSpec),
                         stringResource(R.string.uploads_cancel_all),
-                        { queue.cancelAll(); cancelDownload(null) },
-                        retry = queue::retryNow.takeIf { paused },
+                        { uploads.cancelAll(); cancelDownload(null) },
+                        retry = uploads::retryNow.takeIf { paused },
                     )
                 }
                 items(waiting, key = { it.key }) { row(it) }
@@ -204,7 +193,7 @@ internal fun TransfersContent(
                         sectionTitle(R.string.uploads_section_done, done),
                         Modifier.animateItem(placementSpec = moveSpec),
                         stringResource(R.string.uploads_clear),
-                        { queue.clearFinished(); clearDownloads() },
+                        { uploads.clearFinished(); clearDownloads() },
                     )
                 }
                 items(done, key = { it.key }) { row(it) }
