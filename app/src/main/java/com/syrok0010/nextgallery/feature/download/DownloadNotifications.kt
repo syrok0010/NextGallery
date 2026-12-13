@@ -79,9 +79,9 @@ internal class DownloadNotifications(private val context: Context) {
     }
 
     private fun transferText(activity: DownloadActivity): String? {
-        val copied = activity.copiedBytes ?: return null
-        val copiedSize = Formatter.formatShortFileSize(context, copied)
-        val total = activity.totalBytes ?: return copiedSize
+        val progress = activity.current ?: return null
+        val copiedSize = Formatter.formatShortFileSize(context, progress.sentBytes)
+        val total = progress.totalBytes ?: return copiedSize
         return context.getString(
             R.string.uploads_sent,
             copiedSize,

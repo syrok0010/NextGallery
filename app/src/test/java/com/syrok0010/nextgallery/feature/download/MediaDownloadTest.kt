@@ -228,7 +228,7 @@ class MediaDownloadTest {
         assertEquals(2, schedules)
         assertEquals(DownloadJobState.Queued, store.jobs().single().state)
         assertEquals(0, store.jobs().single().failures)
-        repository.cancel().join()
+        repository.cancelAll().join()
         assertFalse(repository.drain())
         assertEquals(DownloadJobState.Cancelled, store.jobs().single().state)
     }

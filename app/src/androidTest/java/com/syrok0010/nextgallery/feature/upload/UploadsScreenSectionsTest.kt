@@ -124,7 +124,8 @@ class UploadsScreenSectionsTest {
             rule.waitUntil(5000) { queue.entries.value.all { it.phase == UploadPhase.Cancelled } }
             throw IOException("cancelled")
         }
-        assertEquals(listOf("c", null), downloads.cancellations)
+        assertEquals(listOf("c"), downloads.cancellations)
+        assertEquals(1, downloads.cancelledAll)
     }
 
     @Test fun byteCounterChangesBeforeTheFirstPercent() =

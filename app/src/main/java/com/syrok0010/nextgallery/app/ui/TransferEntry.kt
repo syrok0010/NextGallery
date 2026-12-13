@@ -94,7 +94,7 @@ internal fun DownloadJobEntity.asTransfer(
     hasAccess: Boolean,
 ): TransferEntry {
     val media = MediaId(mediaId)
-    val current = activity?.takeIf { active && it.currentMediaId == media }
+    val current = activity?.current?.takeIf { active && it.id == mediaId }
     val failed = state == DownloadJobState.Failed
     return TransferEntry(
         id = id,
@@ -107,7 +107,7 @@ internal fun DownloadJobEntity.asTransfer(
             DownloadJobState.Failed -> TransferPhase.Error.Download(problem ?: DownloadProblem.Other, hasAccess)
             DownloadJobState.Cancelled -> TransferPhase.Cancelled
         },
-        bytes = current?.copiedBytes,
+        bytes = current?.sentBytes,
         totalBytes = current?.totalBytes,
         cancellable = active || failed,
     )
