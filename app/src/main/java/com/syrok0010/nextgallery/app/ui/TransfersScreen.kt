@@ -87,20 +87,21 @@ internal fun TransfersScreen(
     cancelDownloadOverride: ((String?) -> Unit)? = null,
     retryDownloadOverride: ((String) -> Unit)? = null,
     clearDownloadsOverride: (() -> Unit)? = null,
-    downloads: MediaDownloadRepository = koinInject(),
+    downloads: MediaDownloadRepository? = null,
     library: MediaLibraryIndex = koinInject(),
     permissions: LocalMediaPermissionCoordinator = koinInject(),
 ) {
-    val jobs by downloads.entries.collectAsStateWithLifecycle()
-    val activity by downloads.activity.collectAsStateWithLifecycle()
+    val downloadQueue = downloads ?: incomingOverride?.let { null } ?: koinInject<MediaDownloadRepository>()
+    val jobs = downloadQueue?.entries?.collectAsStateWithLifecycle()?.value
+    val activity = downloadQueue?.activity?.collectAsStateWithLifecycle()?.value
     val catalog by library.state.collectAsStateWithLifecycle()
     val mode by permissions.mode.collectAsStateWithLifecycle()
     val incoming = incomingOverride ?: remember(jobs, activity, catalog, mode) {
-        jobs.map { it.asTransfer(activity, catalog, mode == LocalMediaPermissionMode.Full) }
+        jobs.orEmpty().map { it.asTransfer(activity, catalog, mode == LocalMediaPermissionMode.Full) }
     }
-    val cancelDownload = cancelDownloadOverride ?: { id: String? -> downloads.cancel(id) }
-    val retryDownload = retryDownloadOverride ?: { id: String -> downloads.retry(id) }
-    val clearDownloads = clearDownloadsOverride ?: { downloads.clearFinished() }
+    val cancelDownload = cancelDownloadOverride ?: { id: String? -> downloadQueue!!.cancel(id) }
+    val retryDownload = retryDownloadOverride ?: { id: String -> downloadQueue!!.retry(id) }
+    val clearDownloads = clearDownloadsOverride ?: { downloadQueue!!.clearFinished() }
     val outgoing by uploads.entries.collectAsStateWithLifecycle()
     val paused by uploads.paused.collectAsStateWithLifecycle()
     val entries = remember(outgoing, incoming) { outgoing.map { it.asTransfer() } + incoming }
