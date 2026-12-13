@@ -1,7 +1,9 @@
 package com.syrok0010.nextgallery.app.ui
 
+import android.content.Context
 import android.widget.Toast
 import androidx.compose.runtime.*
+import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -11,15 +13,15 @@ import com.syrok0010.nextgallery.core.media.MediaId
 import com.syrok0010.nextgallery.core.media.MediaItem
 import com.syrok0010.nextgallery.core.media.hasLocalCopy
 import com.syrok0010.nextgallery.core.media.hasRemoteCopy
+import com.syrok0010.nextgallery.core.transfer.EnqueueResult
 import com.syrok0010.nextgallery.feature.collection.SelectionAction
 import com.syrok0010.nextgallery.feature.collection.ViewerAction
 import com.syrok0010.nextgallery.feature.collection.forViewer
-import com.syrok0010.nextgallery.feature.download.DownloadEnqueueResult
 import com.syrok0010.nextgallery.feature.download.MediaDownloadRepository
 import com.syrok0010.nextgallery.feature.library.local.LocalMediaPermissionCoordinator
 import com.syrok0010.nextgallery.feature.library.local.LocalMediaPermissionMode
-import com.syrok0010.nextgallery.feature.upload.EnqueueResult
 import com.syrok0010.nextgallery.feature.upload.UploadQueue
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import org.koin.compose.koinInject
 
@@ -77,56 +79,27 @@ internal fun rememberTransferActions(
     val uploadingLabel = stringResource(R.string.media_activity_upload)
     val everywhereIcon = painterResource(R.drawable.ic_cloud_done)
     val everywhereLabel = stringResource(R.string.viewer_everywhere)
-    val download = SelectionAction(
+    val download = transferSelectionAction(
         icon = downloadIcon,
         label = stringResource(R.string.download_action),
-        visibleFor = { items -> items.any(::canDownload) },
-    ) { items, onDone ->
-        scope.launch {
-            when (downloads.submit(items.map { it.mediaId })) {
-                is DownloadEnqueueResult.Accepted -> {
-                    onDone()
-                    askForNotifications()
-                }
-
-                DownloadEnqueueResult.NothingToDownload -> onDone()
-
-                DownloadEnqueueResult.Rejected ->
-                    Toast
-                        .makeText(
-                            androidContext,
-                            R.string.download_enqueue_rejected,
-                            Toast.LENGTH_SHORT,
-                        ).show()
-            }
-        }
-    }
-    val upload = SelectionAction(
+        canTransfer = ::canDownload,
+        rejectedMessage = R.string.download_enqueue_rejected,
+        scope = scope,
+        androidContext = androidContext,
+        askForNotifications = askForNotifications,
+        submit = downloads::submit,
+    )
+    val upload = transferSelectionAction(
         icon = uploadIcon,
         label = stringResource(R.string.upload_action),
         isPrimary = true,
-        visibleFor = { items -> items.any(::canUpload) },
-    ) { items, onDone ->
-        // A queue that could not be saved keeps the selection, so the user can try again.
-        scope.launch {
-            when (uploads.submit(items.map { it.mediaId })) {
-                is EnqueueResult.Accepted -> {
-                    onDone()
-                    askForNotifications()
-                }
-
-                EnqueueResult.NothingToUpload -> onDone()
-
-                EnqueueResult.Rejected ->
-                    Toast
-                        .makeText(
-                            androidContext,
-                            R.string.upload_enqueue_rejected,
-                            Toast.LENGTH_SHORT,
-                        ).show()
-            }
-        }
-    }
+        canTransfer = ::canUpload,
+        rejectedMessage = R.string.upload_enqueue_rejected,
+        scope = scope,
+        androidContext = androidContext,
+        askForNotifications = askForNotifications,
+        submit = uploads::submit,
+    )
 
     return TransferActions(
         context, permissionMode, upload, download,
@@ -137,6 +110,39 @@ internal fun rememberTransferActions(
         activeDownloadIds = activeDownloadIds,
     )
 }
+
+private fun transferSelectionAction(
+    icon: Painter,
+    label: String,
+    isPrimary: Boolean = false,
+    canTransfer: (MediaItem) -> Boolean,
+    rejectedMessage: Int,
+    scope: CoroutineScope,
+    androidContext: Context,
+    askForNotifications: suspend () -> Unit,
+    submit: suspend (Collection<MediaId>) -> EnqueueResult,
+): SelectionAction =
+    SelectionAction(
+        icon = icon,
+        label = label,
+        isPrimary = isPrimary,
+        visibleFor = { items -> items.any(canTransfer) },
+    ) { items, onDone ->
+        // A queue that could not be saved keeps the selection, so the user can try again.
+        scope.launch {
+            when (submit(items.map { it.mediaId })) {
+                is EnqueueResult.Accepted -> {
+                    onDone()
+                    askForNotifications()
+                }
+
+                EnqueueResult.NothingToTransfer -> onDone()
+
+                EnqueueResult.Rejected ->
+                    Toast.makeText(androidContext, rejectedMessage, Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
 
 internal fun canDownload(item: MediaItem): Boolean = item.hasRemoteCopy && !item.hasLocalCopy
 

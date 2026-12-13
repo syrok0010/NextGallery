@@ -1,5 +1,7 @@
 package com.syrok0010.nextgallery.feature.upload
 
+import com.syrok0010.nextgallery.core.transfer.EnqueueResult
+
 import com.syrok0010.nextgallery.core.media.TransferProgress
 
 import androidx.test.platform.app.InstrumentationRegistry
@@ -466,7 +468,7 @@ class UploadQueueRuntimeTest {
     }
 
     @Test fun emptySelectionIsNotAStorageFailureAndARejectedJournalPublishesNothing() = runBlocking {
-        assertEquals(EnqueueResult.NothingToUpload, queue.submit(emptyList()))
+        assertEquals(EnqueueResult.NothingToTransfer, queue.submit(emptyList()))
         enqueue(listOf(ids.first()))
         // The queue has started observing the journal, so closing it fails only the next write.
         waitFor { queue.entries.value.isNotEmpty() }

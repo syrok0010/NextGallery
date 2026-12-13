@@ -1,5 +1,7 @@
 package com.syrok0010.nextgallery.feature.upload
 
+import com.syrok0010.nextgallery.core.transfer.EnqueueResult
+
 import androidx.test.platform.app.InstrumentationRegistry
 import com.syrok0010.nextgallery.core.media.MediaAssetRef
 import kotlinx.coroutines.runBlocking

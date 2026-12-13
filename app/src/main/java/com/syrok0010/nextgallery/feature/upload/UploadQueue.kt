@@ -5,6 +5,7 @@ import com.syrok0010.nextgallery.core.media.TransferProgress
 import com.syrok0010.nextgallery.core.network.dav.DavFilePath
 import com.syrok0010.nextgallery.core.operation.OperationStatusSource
 import com.syrok0010.nextgallery.core.session.AccountCredentials
+import com.syrok0010.nextgallery.core.transfer.EnqueueResult
 import com.syrok0010.nextgallery.feature.library.MediaLibraryIndex
 import java.io.IOException
 import java.util.UUID
@@ -96,7 +97,7 @@ internal class UploadQueue(
         commands.withLock {
             val index = library.state.value
             val files = mediaIds.distinct().mapNotNull { id -> index[id]?.let(::uploadSelection) }
-            if (files.isEmpty()) return@withLock EnqueueResult.NothingToUpload
+            if (files.isEmpty()) return@withLock EnqueueResult.NothingToTransfer
             // A file that cannot be read now is still queued and then needs attention.
             val stamped = withContext(Dispatchers.IO) { files.map { it.copy(stamp = stamp(it)) } }
             journal.enqueue(stamped, album).also {
