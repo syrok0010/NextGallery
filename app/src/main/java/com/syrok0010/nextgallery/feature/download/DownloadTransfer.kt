@@ -9,12 +9,9 @@ import okio.Sink
 
 internal class RemoteReadFailure(cause: IOException) : Exception(cause)
 
-private const val MIN_PROGRESS_STEP = 0.02f
-
 internal suspend fun MediaStreamBody.copyToPhone(sink: Sink, onProgress: (Long, Long?) -> Unit) {
     val total = contentLengthBytes
     var copied = 0L
-    var lastFraction = 0f
     val buffer = Buffer()
     onProgress(0L, total)
     while (true) {
@@ -27,15 +24,7 @@ internal suspend fun MediaStreamBody.copyToPhone(sink: Sink, onProgress: (Long, 
         if (count == -1L) break
         sink.write(buffer, count)
         copied += count
-        if (total == null) {
-            onProgress(copied, total)
-        } else {
-            val fraction = (copied.toFloat() / total).coerceIn(0f, 1f)
-            if (fraction >= 1f || fraction - lastFraction >= MIN_PROGRESS_STEP) {
-                onProgress(copied, total)
-                lastFraction = fraction
-            }
-        }
+        onProgress(copied, total)
     }
     if (total != null && copied != total) {
         throw RemoteReadFailure(
