@@ -1,23 +1,14 @@
 package com.syrok0010.nextgallery.feature.download
 
 import android.content.Context
-import android.content.pm.ServiceInfo
-import android.util.Log
-import androidx.work.Constraints
 import androidx.work.CoroutineWorker
-import androidx.work.ExistingWorkPolicy
 import androidx.work.ForegroundInfo
-import androidx.work.NetworkType
-import androidx.work.OneTimeWorkRequestBuilder
-import androidx.work.OutOfQuotaPolicy
-import androidx.work.WorkManager
 import androidx.work.WorkerParameters
-import androidx.work.await
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.filterNotNull
-import kotlinx.coroutines.launch
+import com.syrok0010.nextgallery.R
+import com.syrok0010.nextgallery.core.transfer.TransferNotificationConfig
+import com.syrok0010.nextgallery.core.transfer.TransferNotifications
+import com.syrok0010.nextgallery.core.transfer.runTransferPass
+import com.syrok0010.nextgallery.core.transfer.scheduleTransferWork
 
 /**
  * Runs queued downloads of [MediaDownloadRepository] as one unique WorkManager job with a dataSync
@@ -28,67 +19,40 @@ internal class DownloadWorker(
     params: WorkerParameters,
     private val repository: MediaDownloadRepository?,
 ) : CoroutineWorker(context, params) {
-    private val notifications = DownloadNotifications(context)
+    private val notifications = downloadNotifications(context)
 
-    override suspend fun doWork(): Result =
-        try {
-            if (run()) Result.retry() else Result.success()
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (error: Exception) {
-            Log.w("DownloadWorker", "Download pass failed, retrying", error)
-            Result.retry()
-        }
-
-    private suspend fun run(): Boolean {
-        val repository = repository ?: return false
-        notifications.createChannel()
-        val foreground = try {
-            setForeground(getForegroundInfo())
-            true
-        } catch (_: IllegalStateException) {
-            // Android refuses a foreground service from the background; WorkManager still runs
-            // the pass within its background execution window.
-            false
-        }
-        val retry = coroutineScope {
-            val progress = launch { if (foreground) publishProgress(repository) }
-            repository.drain().also { progress.cancel() }
-        }
-        repository.unseenResult()?.let(notifications::showResult)
-        return retry
-    }
-
-    override suspend fun getForegroundInfo(): ForegroundInfo =
-        ForegroundInfo(
-            DownloadNotifications.PROGRESS_ID,
-            notifications.progress(),
-            ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
+    override suspend fun doWork(): Result {
+        val repository = repository ?: return Result.success()
+        return runTransferPass(
+            tag = "DownloadWorker",
+            notifications = notifications,
+            activity = repository.activity,
+            drain = repository::drain,
+            result = { repository.unseenResult()?.let { it.title() to it.details() } },
         )
-
-    private suspend fun publishProgress(repository: MediaDownloadRepository) {
-        repository.activity.filterNotNull().collect { activity ->
-            notifications.showProgress(activity)
-            delay(500L)
-        }
     }
+
+    override suspend fun getForegroundInfo(): ForegroundInfo = notifications.foregroundInfo()
 
     companion object {
         private const val WORK_NAME = "downloads"
 
-        suspend fun schedule(context: Context) {
-            val request = OneTimeWorkRequestBuilder<DownloadWorker>()
-                .setConstraints(
-                    Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build(),
-                ).setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
-                .build()
-            WorkManager
-                .getInstance(context)
-                .enqueueUniqueWork(
-                    WORK_NAME,
-                    ExistingWorkPolicy.APPEND_OR_REPLACE,
-                    request,
-                ).await()
-        }
+        suspend fun schedule(context: Context) =
+            scheduleTransferWork<DownloadWorker>(context, WORK_NAME)
     }
 }
+
+internal fun downloadNotifications(context: Context): TransferNotifications =
+    TransferNotifications(
+        context,
+        TransferNotificationConfig(
+            channelId = "cloud-download",
+            channelNameRes = R.string.download_channel,
+            smallIconRes = R.drawable.ic_download,
+            progressId = 44,
+            resultId = 45,
+            intentRequestCode = 129,
+            preparingRes = R.string.download_preparing,
+            progressTitleRes = R.string.download_progress,
+        ),
+    )

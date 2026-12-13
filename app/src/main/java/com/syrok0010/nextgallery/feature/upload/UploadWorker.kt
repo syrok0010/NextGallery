@@ -1,25 +1,16 @@
 package com.syrok0010.nextgallery.feature.upload
 
 import android.content.Context
-import android.content.pm.ServiceInfo
-import android.util.Log
-import androidx.work.Constraints
 import androidx.work.CoroutineWorker
-import androidx.work.ExistingWorkPolicy
 import androidx.work.ForegroundInfo
-import androidx.work.NetworkType
-import androidx.work.OneTimeWorkRequestBuilder
-import androidx.work.OutOfQuotaPolicy
-import androidx.work.WorkManager
 import androidx.work.WorkerParameters
-import androidx.work.await
+import com.syrok0010.nextgallery.R
 import com.syrok0010.nextgallery.core.network.NextcloudTransport
 import com.syrok0010.nextgallery.core.network.memories.MemoriesApiClient
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.filterNotNull
-import kotlinx.coroutines.launch
+import com.syrok0010.nextgallery.core.transfer.TransferNotificationConfig
+import com.syrok0010.nextgallery.core.transfer.TransferNotifications
+import com.syrok0010.nextgallery.core.transfer.runTransferPass
+import com.syrok0010.nextgallery.core.transfer.scheduleTransferWork
 
 /**
  * Runs the jobs of [UploadQueue] as one unique work. It knows nothing about why a file is uploaded:
@@ -33,58 +24,24 @@ internal class UploadWorker(
     private val transport: NextcloudTransport?,
     private val memories: MemoriesApiClient?,
 ) : CoroutineWorker(context, params) {
-    private val notifications = UploadNotifications(context)
+    private val notifications = uploadNotifications(context)
 
-    override suspend fun doWork(): Result =
-        try {
-            if (run()) Result.retry() else Result.success()
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (error: Exception) {
-            // A failed work fails the runs appended after it too, and their jobs would wait for
-            // the next start of the app. The journal still holds them, so try again later.
-            Log.w("UploadWorker", "Upload pass failed, retrying", error)
-            Result.retry()
-        }
-
-    /** Returns true when a job waits for another attempt. */
-    private suspend fun run(): Boolean {
-        val queue = queue ?: return false
-        val transport = transport ?: return false
-        val memories = memories ?: return false
-        notifications.createChannel()
-        val foreground = try {
-            setForeground(getForegroundInfo())
-            true
-        } catch (_: IllegalStateException) {
-            // Android refuses a foreground service to an app in the background; the work still
-            // runs, only without the notification and with the system's time limit.
-            false
-        }
+    override suspend fun doWork(): Result {
+        val queue = queue ?: return Result.success()
+        val transport = transport ?: return Result.success()
+        val memories = memories ?: return Result.success()
         val transfer =
             UploadTransfer(applicationContext.contentResolver, transport, memories, queue)
-        val retry = coroutineScope {
-            val progress = launch { if (foreground) publishProgress(queue) }
-            queue.drain(transfer::upload).also { progress.cancel() }
-        }
-        queue.unseenResult()?.let(notifications::showResult)
-        return retry
-    }
-
-    override suspend fun getForegroundInfo(): ForegroundInfo =
-        ForegroundInfo(
-            UploadNotifications.PROGRESS_ID,
-            notifications.progress(),
-            ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
+        return runTransferPass(
+            tag = "UploadWorker",
+            notifications = notifications,
+            activity = queue.activity,
+            drain = { queue.drain(transfer::upload) },
+            result = { queue.unseenResult()?.let { it.title() to it.details() } },
         )
-
-    /** Android drops bursts of notification updates; the delay leaves room for the result. */
-    private suspend fun publishProgress(queue: UploadQueue) {
-        queue.activity.filterNotNull().collect { activity ->
-            notifications.showProgress(activity)
-            delay(500L)
-        }
     }
+
+    override suspend fun getForegroundInfo(): ForegroundInfo = notifications.foregroundInfo()
 
     companion object {
         private const val WORK_NAME = "uploads"
@@ -97,19 +54,22 @@ internal class UploadWorker(
          * [now] replaces the work instead, for exactly that early retry: the user asks for it
          * while a worker waits out its backoff and none is transferring.
          */
-        suspend fun schedule(context: Context, now: Boolean = false) {
-            val request = OneTimeWorkRequestBuilder<UploadWorker>()
-                .setConstraints(
-                    Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build(),
-                ).setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
-                .build()
-            WorkManager
-                .getInstance(context)
-                .enqueueUniqueWork(
-                    WORK_NAME,
-                    if (now) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.APPEND_OR_REPLACE,
-                    request,
-                ).await()
-        }
+        suspend fun schedule(context: Context, now: Boolean = false) =
+            scheduleTransferWork<UploadWorker>(context, WORK_NAME, replace = now)
     }
 }
+
+internal fun uploadNotifications(context: Context): TransferNotifications =
+    TransferNotifications(
+        context,
+        TransferNotificationConfig(
+            channelId = "cloud-upload",
+            channelNameRes = R.string.upload_channel,
+            smallIconRes = R.drawable.ic_cloud,
+            progressId = 42,
+            resultId = 43,
+            intentRequestCode = 128,
+            preparingRes = R.string.upload_preparing,
+            progressTitleRes = R.string.upload_progress,
+        ),
+    )

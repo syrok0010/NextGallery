@@ -11,7 +11,7 @@ import org.junit.Test
 
 class UploadNotificationsTest {
     private val context get() = InstrumentationRegistry.getInstrumentation().targetContext
-    private val notifications get() = UploadNotifications(context)
+    private val notifications get() = uploadNotifications(context)
     private val job = UploadJob(
         id = "job",
         selection = UploadSelection(
