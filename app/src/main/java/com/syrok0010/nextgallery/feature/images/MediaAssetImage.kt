@@ -309,7 +309,16 @@ private fun remoteRequestPlan(
 
         MediaImagePurpose.DetailPreview -> if (item.isVideo) {
             MediaImageRequestPlan(
-                primary = authenticatedImageRequest(context, urls.videoPosterUrl, credentials),
+                primary = authenticatedImageRequest(
+                    context = context,
+                    url = urls.videoPosterUrl,
+                    credentials = credentials,
+                    cachePolicy = remoteMediaCachePolicy(
+                        fileId = assetRef.photoFileId,
+                        purpose = purpose,
+                        etag = item.etag,
+                    ),
+                ),
                 preview = cachedThumbnailRequest(
                     target = MediaImagePurpose.TimelineThumbnail,
                     sizePx = thumbnailSizes.canonicalPx,
@@ -321,7 +330,16 @@ private fun remoteRequestPlan(
         }
 
         MediaImagePurpose.Original -> MediaImageRequestPlan(
-            primary = authenticatedImageRequest(context, urls.originalUrl, credentials) {
+            primary = authenticatedImageRequest(
+                context = context,
+                url = urls.originalUrl,
+                credentials = credentials,
+                cachePolicy = remoteMediaCachePolicy(
+                    fileId = assetRef.photoFileId,
+                    purpose = purpose,
+                    etag = item.etag,
+                ),
+            ) {
                 placeholderMemoryCacheKey(
                     remotePlaceholderKey(purpose, extraPrefix = MediaImagePurpose.DetailPreview),
                 )
