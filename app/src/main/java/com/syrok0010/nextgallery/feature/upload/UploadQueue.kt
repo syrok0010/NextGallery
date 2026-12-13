@@ -6,6 +6,9 @@ import com.syrok0010.nextgallery.core.network.dav.DavFilePath
 import com.syrok0010.nextgallery.core.operation.OperationStatusSource
 import com.syrok0010.nextgallery.core.session.AccountCredentials
 import com.syrok0010.nextgallery.core.transfer.EnqueueResult
+import com.syrok0010.nextgallery.core.transfer.TransferActivity
+import com.syrok0010.nextgallery.core.transfer.sampleTransferProgress
+import com.syrok0010.nextgallery.core.transfer.trackTransferPass
 import com.syrok0010.nextgallery.feature.library.MediaLibraryIndex
 import java.io.IOException
 import java.util.UUID
@@ -51,24 +54,15 @@ internal class UploadQueue(
     /** Set when a pass left a job for another attempt, until the next pass starts. */
     private val backoff = MutableStateFlow(false)
 
-    // Sample bytes before projecting the UI. Journal outcomes are not sampled: even a
-    // transfer shorter than the interval still publishes its completed/cancelled row.
-    @OptIn(FlowPreview::class)
-    private val displayedProgress =
-        progress.sample(100L).stateIn(scope, SharingStarted.Eagerly, null)
+    private val displayedProgress = progress.sampleTransferProgress(scope)
 
     val entries: StateFlow<List<UploadEntry>> =
         combine(rows, displayedProgress, ::uploadEntries)
             .stateIn(scope, SharingStarted.Eagerly, emptyList())
 
-    /** Ids of the current pass: a file queued while others run joins it until none is active. */
-    private val pass =
-        rows.runningFold(emptyList<UploadJob>() to emptySet<String>()) { (_, ids), jobs ->
-            val active = jobs.filter { it.active }.mapTo(HashSet()) { it.id }
-            jobs to if (active.isEmpty()) emptySet() else ids + active
-        }
+    private val pass = rows.trackTransferPass(id = { it.id }, active = { it.active })
 
-    val activity: StateFlow<UploadActivity?> =
+    val activity: StateFlow<TransferActivity?> =
         combine(pass, displayedProgress) { (jobs, ids), progress ->
             uploadActivity(jobs, ids, progress)
         }.stateIn(scope, SharingStarted.Eagerly, null)

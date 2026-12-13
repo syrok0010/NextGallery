@@ -4,30 +4,10 @@ import com.syrok0010.nextgallery.R
 import com.syrok0010.nextgallery.core.media.MediaId
 import com.syrok0010.nextgallery.core.media.TransferProgress
 import com.syrok0010.nextgallery.core.operation.OperationKind
-import com.syrok0010.nextgallery.core.operation.OperationMediaActivity
 import com.syrok0010.nextgallery.core.operation.OperationStatusSnapshot
+import com.syrok0010.nextgallery.core.transfer.TransferActivity
 import com.syrok0010.nextgallery.core.ui.UiText
 import com.syrok0010.nextgallery.core.ui.uiText
-
-internal data class DownloadActivity(
-    val processed: Int,
-    val total: Int,
-    val activeMediaIds: List<MediaId>,
-    val current: TransferProgress?,
-) {
-    init {
-        require(total > 0) { "DownloadActivity requires at least one item" }
-    }
-
-    val currentMediaId: MediaId?
-        get() = current?.id?.let(::MediaId)
-
-    val overallProgress: Float
-        get() = ((processed + (current?.fraction ?: 0f)) / total).coerceIn(0f, 1f)
-
-    val percent: Int
-        get() = (overallProgress * 100f).toInt().coerceIn(0, 100)
-}
 
 internal data class DownloadResult(val downloaded: Int, val failed: Int) {
     val hasErrors: Boolean get() = failed > 0
@@ -37,7 +17,7 @@ internal fun downloadActivity(
     jobs: List<DownloadJobEntity>,
     passIds: Set<String>,
     transfer: TransferProgress?,
-): DownloadActivity? {
+): TransferActivity? {
     val active = jobs.filter { it.active }
     if (active.isEmpty()) return null
     val inPass = jobs.filter { it.id in passIds || it.active }
@@ -45,11 +25,12 @@ internal fun downloadActivity(
     val matchingTransfer = transfer?.takeIf { progress ->
         active.any { it.mediaId == progress.id }
     }
-    return DownloadActivity(
+    return TransferActivity(
         processed = processed,
         total = inPass.size,
         activeMediaIds = active.map { MediaId(it.mediaId) },
-        current = matchingTransfer,
+        currentMediaId = matchingTransfer?.id?.let(::MediaId),
+        currentProgress = matchingTransfer,
     )
 }
 
@@ -61,26 +42,22 @@ internal fun downloadResult(jobs: List<DownloadJobEntity>): DownloadResult? {
     return DownloadResult(downloaded, failed).takeIf { it.downloaded > 0 || it.failed > 0 }
 }
 
+internal fun DownloadResult.title(): UiText =
+    if (hasErrors) uiText(R.string.download_done_with_errors) else uiText(R.string.download_done, downloaded)
+
+internal fun DownloadResult.details(): List<UiText> =
+    if (hasErrors) mediaDownloadDetails(this) else emptyList()
+
 internal fun downloadOperationSnapshots(
-    activity: DownloadActivity?,
+    activity: TransferActivity?,
     result: DownloadResult?,
 ): List<OperationStatusSnapshot> =
     buildList {
         activity?.let { running ->
             add(
-                OperationStatusSnapshot(
+                running.toOperationSnapshot(
                     kind = OperationKind.Download,
-                    title = uiText(R.string.download_progress, running.processed, running.total),
-                    running = true,
-                    progress = running.overallProgress,
-                    media = running.activeMediaIds.map { id ->
-                        val itemProgress = if (id == running.currentMediaId) {
-                            running.current?.fraction
-                        } else {
-                            null
-                        }
-                        OperationMediaActivity(id, itemProgress)
-                    },
+                    title = uiText(R.string.download_progress, running.currentItem, running.total),
                 ),
             )
         }
@@ -88,12 +65,8 @@ internal fun downloadOperationSnapshots(
             add(
                 OperationStatusSnapshot(
                     kind = OperationKind.Download,
-                    title = if (done.hasErrors) {
-                        uiText(R.string.download_done_with_errors)
-                    } else {
-                        uiText(R.string.download_done, done.downloaded)
-                    },
-                    details = if (done.hasErrors) mediaDownloadDetails(done) else emptyList(),
+                    title = done.title(),
+                    details = done.details(),
                     failed = done.hasErrors,
                 ),
             )

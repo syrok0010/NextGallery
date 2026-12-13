@@ -11,6 +11,7 @@ import androidx.core.content.getSystemService
 import com.syrok0010.nextgallery.AppLinks
 import com.syrok0010.nextgallery.MainActivity
 import com.syrok0010.nextgallery.R
+import com.syrok0010.nextgallery.core.transfer.TransferActivity
 import com.syrok0010.nextgallery.core.ui.asString
 
 /** Progress and result notifications of [DownloadWorker]. */
@@ -27,15 +28,11 @@ internal class DownloadNotifications(private val context: Context) {
         )
     }
 
-    fun progress(activity: DownloadActivity? = null): Notification {
+    fun progress(activity: TransferActivity? = null): Notification {
         val message = if (activity == null) {
             context.getString(R.string.download_preparing)
         } else {
-            context.getString(
-                R.string.download_progress,
-                (activity.processed + 1).coerceAtMost(activity.total),
-                activity.total,
-            )
+            context.getString(R.string.download_progress, activity.currentItem, activity.total)
         }
         val percent = activity?.percent
         return Notification
@@ -50,7 +47,7 @@ internal class DownloadNotifications(private val context: Context) {
             .build()
     }
 
-    fun showProgress(activity: DownloadActivity) = manager.notify(PROGRESS_ID, progress(activity))
+    fun showProgress(activity: TransferActivity) = manager.notify(PROGRESS_ID, progress(activity))
 
     fun showResult(result: DownloadResult) {
         val title = if (result.hasErrors) {
@@ -78,10 +75,10 @@ internal class DownloadNotifications(private val context: Context) {
         manager.notify(RESULT_ID, notification)
     }
 
-    private fun transferText(activity: DownloadActivity): String? {
-        val progress = activity.current ?: return null
-        val copiedSize = Formatter.formatShortFileSize(context, progress.sentBytes)
-        val total = progress.totalBytes ?: return copiedSize
+    private fun transferText(activity: TransferActivity): String? {
+        val copied = activity.sentBytes ?: return null
+        val copiedSize = Formatter.formatShortFileSize(context, copied)
+        val total = activity.totalBytes ?: return copiedSize
         return context.getString(
             R.string.uploads_sent,
             copiedSize,

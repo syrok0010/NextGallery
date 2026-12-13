@@ -12,6 +12,9 @@ import com.syrok0010.nextgallery.core.network.memories.MemoriesStreamHttpExcepti
 import com.syrok0010.nextgallery.core.operation.OperationStatusSnapshot
 import com.syrok0010.nextgallery.core.operation.OperationStatusSource
 import com.syrok0010.nextgallery.core.transfer.EnqueueResult
+import com.syrok0010.nextgallery.core.transfer.TransferActivity
+import com.syrok0010.nextgallery.core.transfer.sampleTransferProgress
+import com.syrok0010.nextgallery.core.transfer.trackTransferPass
 import com.syrok0010.nextgallery.feature.library.MediaLibraryIndex
 import java.io.IOException
 import java.net.URLConnection
@@ -42,7 +45,7 @@ import kotlinx.coroutines.withContext
 
 internal interface MediaDownloadSource {
     val entries: StateFlow<List<DownloadJobEntity>>
-    val activity: StateFlow<DownloadActivity?>
+    val activity: StateFlow<TransferActivity?>
     fun cancel(id: String): Job
     fun cancelAll(): Job
     fun retry(id: String): Job
@@ -73,18 +76,11 @@ internal class MediaDownloadRepository(
     private var running: Pair<String, Job>? = null
     private val transfer = MutableStateFlow<TransferProgress?>(null)
 
-    @OptIn(FlowPreview::class)
-    private val displayedTransfer =
-        transfer.sample(100L).stateIn(scope, SharingStarted.Eagerly, null)
+    private val displayedTransfer = transfer.sampleTransferProgress(scope)
 
-    /** Ids belonging to the current pass: stays intact until no active job remains. */
-    private val pass =
-        rows.runningFold(emptyList<DownloadJobEntity>() to emptySet<String>()) { (_, ids), jobs ->
-            val active = jobs.filter { it.active }.mapTo(HashSet()) { it.id }
-            jobs to if (active.isEmpty()) emptySet() else ids + active
-        }
+    private val pass = rows.trackTransferPass(id = { it.id }, active = { it.active })
 
-    override val activity: StateFlow<DownloadActivity?> =
+    override val activity: StateFlow<TransferActivity?> =
         combine(pass, displayedTransfer) { (jobs, passIds), progress ->
             downloadActivity(jobs, passIds, progress)
         }.stateIn(scope, SharingStarted.Eagerly, null)

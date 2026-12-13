@@ -11,6 +11,7 @@ import androidx.core.content.getSystemService
 import com.syrok0010.nextgallery.AppLinks
 import com.syrok0010.nextgallery.MainActivity
 import com.syrok0010.nextgallery.R
+import com.syrok0010.nextgallery.core.transfer.TransferActivity
 import com.syrok0010.nextgallery.core.ui.asString
 
 /** Progress and result notifications of [UploadWorker]; both open the uploads screen. */
@@ -28,17 +29,13 @@ internal class UploadNotifications(private val context: Context) {
     }
 
     /** No activity means preparation; unknown size or server assembly shows a spinning bar. */
-    fun progress(activity: UploadActivity? = null): Notification {
+    fun progress(activity: TransferActivity? = null): Notification {
         val message = if (activity == null) {
             context.getString(R.string.upload_preparing)
         } else {
-            context.getString(
-                R.string.upload_progress,
-                (activity.processed + 1).coerceAtMost(activity.total),
-                activity.total,
-            )
+            context.getString(R.string.upload_progress, activity.currentItem, activity.total)
         }
-        val percent = activity?.takeUnless { it.saving }?.percent
+        val percent = activity?.percent
         return Notification
             .Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_cloud)
@@ -51,7 +48,7 @@ internal class UploadNotifications(private val context: Context) {
             .build()
     }
 
-    private fun transferText(activity: UploadActivity): String? {
+    private fun transferText(activity: TransferActivity): String? {
         if (activity.saving) return context.getString(R.string.uploads_saving)
         val sent = activity.sentBytes ?: return null
         val sentSize = Formatter.formatShortFileSize(context, sent)
@@ -63,7 +60,7 @@ internal class UploadNotifications(private val context: Context) {
         )
     }
 
-    fun showProgress(activity: UploadActivity) = manager.notify(PROGRESS_ID, progress(activity))
+    fun showProgress(activity: TransferActivity) = manager.notify(PROGRESS_ID, progress(activity))
 
     fun showResult(result: UploadResult) {
         val lines = result.details().map { it.asString(context) }

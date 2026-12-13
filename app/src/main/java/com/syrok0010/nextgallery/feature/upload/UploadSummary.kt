@@ -4,28 +4,11 @@ import com.syrok0010.nextgallery.R
 import com.syrok0010.nextgallery.core.media.MediaId
 import com.syrok0010.nextgallery.core.media.TransferProgress
 import com.syrok0010.nextgallery.core.operation.OperationKind
-import com.syrok0010.nextgallery.core.operation.OperationMediaActivity
 import com.syrok0010.nextgallery.core.operation.OperationStatusSnapshot
+import com.syrok0010.nextgallery.core.transfer.TransferActivity
 import com.syrok0010.nextgallery.core.ui.UiText
 import com.syrok0010.nextgallery.core.ui.pluralText
 import com.syrok0010.nextgallery.core.ui.uiText
-
-/**
- * Upload work shown next to the system notification. [pending] holds [MediaId]s of objects not
- * done yet; [current] is on the wire. [total] and [processed] count files of the current pass, so
- * a file queued meanwhile extends the same progress.
- */
-internal data class UploadActivity(
-    val pending: Set<MediaId>,
-    val total: Int,
-    val processed: Int,
-    val current: MediaId? = null,
-    val percent: Int? = null,
-    val sentBytes: Long? = null,
-    val totalBytes: Long? = null,
-    /** [current] is sent and the server is storing it: no progress to show until it answers. */
-    val saving: Boolean = false,
-)
 
 /** Results the user has not looked at yet. */
 internal data class UploadResult(
@@ -39,19 +22,23 @@ internal data class UploadResult(
     val failed: Boolean get() = problems.isNotEmpty() || conflicts > 0
 }
 
-internal fun uploadActivity(rows: List<UploadJob>, pass: Set<String>, progress: TransferProgress?): UploadActivity? {
+internal fun uploadActivity(
+    rows: List<UploadJob>,
+    pass: Set<String>,
+    progress: TransferProgress?,
+): TransferActivity? {
     val active = rows.filter { it.active }
     if (active.isEmpty()) return null
+    val total = maxOf(pass.size, active.size)
     val current = progress?.let { p -> active.firstOrNull { it.id == p.id && it.state == TransferState.Running } }
-    return UploadActivity(
-        pending = active.mapTo(HashSet()) { MediaId(it.selection.mediaId) },
-        total = pass.size,
-        processed = pass.size - active.size,
-        current = current?.selection?.mediaId?.let(::MediaId),
-        percent = progress?.percent?.takeIf { current != null },
-        sentBytes = progress?.sentBytes?.takeIf { current != null },
-        totalBytes = progress?.totalBytes?.takeIf { current != null && it >= 0L },
-        saving = current != null && progress.saving,
+    val matchingProgress = progress?.takeIf { current != null }
+    return TransferActivity(
+        processed = (total - active.size).coerceAtLeast(0),
+        total = total,
+        activeMediaIds = active.map { MediaId(it.selection.mediaId) }.distinct(),
+        currentMediaId = current?.selection?.mediaId?.let(::MediaId),
+        currentProgress = matchingProgress,
+        saving = matchingProgress?.saving == true,
     )
 }
 
@@ -80,36 +67,26 @@ internal fun UploadResult.details(): List<UiText> =
         if (conflicts > 0) add(pluralText(R.plurals.upload_name_taken, conflicts, conflicts))
     }
 
-internal fun uploadOperationSnapshots(activity: UploadActivity?, result: UploadResult?): List<OperationStatusSnapshot> =
+internal fun uploadOperationSnapshots(
+    activity: TransferActivity?,
+    result: UploadResult?,
+): List<OperationStatusSnapshot> =
     buildList {
-        if (activity != null) {
-            val progress = if (activity.total == 0) null else (activity.processed + (activity.percent ?: 0) / 100f) / activity.total
-            val media = buildList {
-                activity.current?.let {
-                    val fileProgress = activity.percent?.takeUnless { activity.saving }?.div(100f)
-                    add(OperationMediaActivity(it, fileProgress))
-                }
-                activity.pending.asSequence().filterNot { it == activity.current }.mapTo(this) {
-                    OperationMediaActivity(it, 0f)
-                }
-            }
+        activity?.let { running ->
             add(
-                OperationStatusSnapshot(
+                running.toOperationSnapshot(
                     kind = OperationKind.Upload,
-                    title = uiText(R.string.upload_progress, (activity.processed + 1).coerceAtMost(activity.total), activity.total),
-                    running = true,
-                    progress = progress,
-                    media = media,
+                    title = uiText(R.string.upload_progress, running.currentItem, running.total),
                 ),
             )
         }
-        if (result != null) {
+        result?.let { done ->
             add(
                 OperationStatusSnapshot(
                     kind = OperationKind.Upload,
-                    title = result.title(),
-                    details = result.details(),
-                    failed = result.failed,
+                    title = done.title(),
+                    details = done.details(),
+                    failed = done.failed,
                 ),
             )
         }
