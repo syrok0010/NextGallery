@@ -16,8 +16,8 @@ import androidx.compose.ui.test.performScrollToNode
 import androidx.test.platform.app.InstrumentationRegistry
 import com.syrok0010.nextgallery.R
 import com.syrok0010.nextgallery.di.MediaTestContext
+import com.syrok0010.nextgallery.app.ui.TransfersContent
 import com.syrok0010.nextgallery.app.ui.TransferEntry
-import com.syrok0010.nextgallery.app.ui.TransfersScreen
 import com.syrok0010.nextgallery.app.ui.TransferDirection
 import com.syrok0010.nextgallery.app.ui.TransferPhase
 import com.syrok0010.nextgallery.feature.download.DownloadProblem
@@ -105,7 +105,7 @@ class UploadsScreenSectionsTest {
         var retried = ""
         rule.setContent {
             MaterialTheme {
-                MediaTestContext { TransfersScreen(queue, AppNavigator(), incomingOverride = incoming, cancelDownloadOverride = { cancelled = it }, retryDownloadOverride = { retried = it }, clearDownloadsOverride = {}) }
+                MediaTestContext { TransfersContent(queue, AppNavigator(), incoming, { cancelled = it }, { retried = it }, {}) }
             }
         }
         queue.drain { _, job, report ->
@@ -129,7 +129,7 @@ class UploadsScreenSectionsTest {
         runBlocking {
             queue.submit(listOf(MediaId(UPLOADED)))
             rule.setContent {
-                MediaTestContext { MaterialTheme { TransfersScreen(queue, AppNavigator(), incomingOverride = emptyList(), cancelDownloadOverride = {}, retryDownloadOverride = {}, clearDownloadsOverride = {}) } }
+                MediaTestContext { MaterialTheme { TransfersContent(queue, AppNavigator(), emptyList(), {}, {}, {}) } }
             }
             queue.drain { account, job, report ->
                 val total = 4_294_967_296L
@@ -159,7 +159,7 @@ class UploadsScreenSectionsTest {
         runBlocking {
             queue.submit(files.map(::MediaId))
             rule.setContent {
-                MediaTestContext { MaterialTheme { TransfersScreen(queue, AppNavigator(), incomingOverride = emptyList(), cancelDownloadOverride = {}, retryDownloadOverride = {}, clearDownloadsOverride = {}) } }
+                MediaTestContext { MaterialTheme { TransfersContent(queue, AppNavigator(), emptyList(), {}, {}, {}) } }
             }
 
             // Queued files simply wait for the worker: nothing to hurry.
