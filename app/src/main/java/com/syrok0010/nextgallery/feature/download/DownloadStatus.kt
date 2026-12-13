@@ -43,7 +43,13 @@ internal fun downloadResult(jobs: List<DownloadJobEntity>): DownloadResult? {
 }
 
 internal fun DownloadResult.title(): UiText =
-    if (hasErrors) uiText(R.string.download_done_with_errors) else uiText(R.string.download_done, downloaded)
+    if (hasErrors) {
+        uiText(
+            R.string.download_done_with_errors,
+        )
+    } else {
+        uiText(R.string.download_done, downloaded)
+    }
 
 internal fun DownloadResult.details(): List<UiText> =
     if (hasErrors) mediaDownloadDetails(this) else emptyList()

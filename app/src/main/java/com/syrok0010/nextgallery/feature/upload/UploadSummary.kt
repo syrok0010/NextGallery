@@ -30,7 +30,11 @@ internal fun uploadActivity(
     val active = rows.filter { it.active }
     if (active.isEmpty()) return null
     val total = maxOf(pass.size, active.size)
-    val current = progress?.let { p -> active.firstOrNull { it.id == p.id && it.state == TransferState.Running } }
+    val current = progress?.let { p ->
+        active.firstOrNull {
+            it.id == p.id && it.state == TransferState.Running
+        }
+    }
     val matchingProgress = progress?.takeIf { current != null }
     return TransferActivity(
         processed = (total - active.size).coerceAtLeast(0),
@@ -57,7 +61,15 @@ internal fun uploadResult(rows: List<UploadJob>): UploadResult? {
 
 /** Title and lines shared by the status pill and the result notification. */
 internal fun UploadResult.title(): UiText =
-    if (failed) uiText(R.string.upload_count, uploaded, files) else uiText(R.string.upload_done, uploaded, files)
+    if (failed) {
+        uiText(
+            R.string.upload_count,
+            uploaded,
+            files,
+        )
+    } else {
+        uiText(R.string.upload_done, uploaded, files)
+    }
 
 internal fun UploadResult.details(): List<UiText> =
     buildList {

@@ -59,7 +59,7 @@ internal data class TransferActivity(
                 val itemProgress = if (id == currentMediaId) {
                     currentProgress?.takeUnless { saving }?.fraction
                 } else {
-                    null
+                    0f
                 }
                 OperationMediaActivity(id, itemProgress)
             },
@@ -86,5 +86,4 @@ internal fun <T> Flow<List<T>>.trackTransferPass(
 @OptIn(FlowPreview::class)
 internal fun Flow<TransferProgress?>.sampleTransferProgress(
     scope: CoroutineScope,
-): StateFlow<TransferProgress?> =
-    sample(100L).stateIn(scope, SharingStarted.Eagerly, null)
+): StateFlow<TransferProgress?> = sample(100L).stateIn(scope, SharingStarted.Eagerly, null)
