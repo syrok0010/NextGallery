@@ -1,5 +1,5 @@
 package com.syrok0010.nextgallery.feature.upload
-
+import com.syrok0010.nextgallery.core.media.TransferProgress
 import java.io.IOException
 import java.io.InputStream
 import okio.Buffer
@@ -86,12 +86,12 @@ class UploadRequestBodyTest {
     }
 
     @Test fun `percent reaches 100 once every byte is sent and needs a known size`() {
-        assertEquals(0, sentPercent(0L, 10L))
-        assertEquals(40, sentPercent(4L, 10L))
-        assertEquals(100, sentPercent(10L, 10L))
-        assertEquals(99, sentPercent(9_999L, 10_000L))
-        assertEquals(0, sentPercent(0L, 0L))
-        assertNull(sentPercent(5L, -1L))
-        assertEquals(50, sentPercent(Long.MAX_VALUE / 2, Long.MAX_VALUE))
+        assertEquals(0, TransferProgress("test", 0L, 10L).percent)
+        assertEquals(40, TransferProgress("test", 4L, 10L).percent)
+        assertEquals(100, TransferProgress("test", 10L, 10L).percent)
+        assertEquals(99, TransferProgress("test", 9_999L, 10_000L).percent)
+        assertEquals(0, TransferProgress("test", 0L, 0L).percent)
+        assertNull(TransferProgress("test", 5L, -1L).percent)
+        assertEquals(50, TransferProgress("test", Long.MAX_VALUE / 2, Long.MAX_VALUE).percent)
     }
 }

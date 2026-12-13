@@ -2,35 +2,25 @@ package com.syrok0010.nextgallery.feature.download
 
 import com.syrok0010.nextgallery.R
 import com.syrok0010.nextgallery.core.media.MediaId
+import com.syrok0010.nextgallery.core.media.TransferProgress
 import com.syrok0010.nextgallery.core.operation.OperationKind
 import com.syrok0010.nextgallery.core.operation.OperationMediaActivity
 import com.syrok0010.nextgallery.core.operation.OperationStatusSnapshot
 import com.syrok0010.nextgallery.core.ui.UiText
 import com.syrok0010.nextgallery.core.ui.uiText
 
-internal sealed interface DownloadItemProgress {
-    data object Indeterminate : DownloadItemProgress
-
-    @JvmInline
-    value class Fraction(val value: Float) : DownloadItemProgress {
-        init {
-            require(value in 0f..1f) { "Progress must be in 0..1, got $value" }
-        }
-    }
-}
-
 internal data class DownloadActivity(
     val processed: Int,
     val total: Int,
     val activeMediaIds: List<MediaId>,
     val currentMediaId: MediaId?,
-    val currentProgress: DownloadItemProgress?,
+    val currentProgress: TransferProgress?,
     val copiedBytes: Long?,
     val totalBytes: Long?,
 ) {
     val overallProgress: Float?
         get() = if (total > 0) {
-            val activeFraction = (currentProgress as? DownloadItemProgress.Fraction)?.value ?: 0f
+            val activeFraction = currentProgress?.fraction ?: 0f
             ((processed + activeFraction) / total).coerceIn(0f, 1f)
         } else {
             null
@@ -44,12 +34,7 @@ internal data class DownloadResult(val downloaded: Int, val failed: Int) {
     val hasErrors: Boolean get() = failed > 0
 }
 
-internal data class ByteTransferProgress(
-    val mediaId: MediaId,
-    val progress: DownloadItemProgress,
-    val copiedBytes: Long,
-    val totalBytes: Long?,
-)
+internal typealias ByteTransferProgress = TransferProgress
 
 internal fun downloadActivity(
     jobs: List<DownloadJobEntity>,
@@ -61,15 +46,15 @@ internal fun downloadActivity(
     val inPass = jobs.filter { it.id in passIds || it.active }
     val processed = inPass.count { !it.active }
     val matchingTransfer = transfer?.takeIf { progress ->
-        active.any { it.mediaId == progress.mediaId.value }
+        active.any { it.mediaId == progress.id }
     }
     return DownloadActivity(
         processed = processed,
         total = inPass.size,
         activeMediaIds = active.map { MediaId(it.mediaId) },
-        currentMediaId = matchingTransfer?.mediaId,
-        currentProgress = matchingTransfer?.progress,
-        copiedBytes = matchingTransfer?.copiedBytes,
+        currentMediaId = matchingTransfer?.id?.let(::MediaId),
+        currentProgress = matchingTransfer,
+        copiedBytes = matchingTransfer?.sentBytes,
         totalBytes = matchingTransfer?.totalBytes,
     )
 }
@@ -96,7 +81,7 @@ internal fun downloadOperationSnapshots(
                     progress = running.overallProgress,
                     media = running.activeMediaIds.map { id ->
                         val itemProgress = if (id == running.currentMediaId) {
-                            (running.currentProgress as? DownloadItemProgress.Fraction)?.value
+                            running.currentProgress?.fraction
                         } else {
                             null
                         }
