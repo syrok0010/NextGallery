@@ -4,7 +4,7 @@ import com.syrok0010.nextgallery.core.media.MediaId
 import com.syrok0010.nextgallery.core.network.NextcloudFixture
 import com.syrok0010.nextgallery.feature.library.LocalLibraryStatus
 import com.syrok0010.nextgallery.feature.library.MediaLibraryIndex
-import com.syrok0010.nextgallery.feature.upload.EnqueueResult
+import com.syrok0010.nextgallery.core.transfer.EnqueueResult
 import com.syrok0010.nextgallery.feature.upload.UploadAlbum
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow

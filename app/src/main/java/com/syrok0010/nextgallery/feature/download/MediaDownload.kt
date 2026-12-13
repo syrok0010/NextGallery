@@ -11,6 +11,7 @@ import com.syrok0010.nextgallery.core.network.memories.MediaStreamBody
 import com.syrok0010.nextgallery.core.network.memories.MemoriesStreamHttpException
 import com.syrok0010.nextgallery.core.operation.OperationStatusSnapshot
 import com.syrok0010.nextgallery.core.operation.OperationStatusSource
+import com.syrok0010.nextgallery.core.transfer.EnqueueResult
 import com.syrok0010.nextgallery.feature.library.MediaLibraryIndex
 import java.io.IOException
 import java.net.URLConnection
@@ -38,16 +39,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-
-internal sealed interface DownloadEnqueueResult {
-    data class Accepted(val count: Int) : DownloadEnqueueResult
-
-    data object Rejected : DownloadEnqueueResult
-
-    data object NothingToDownload : DownloadEnqueueResult
-}
-
-
 
 internal interface MediaDownloadSource {
     val entries: StateFlow<List<DownloadJobEntity>>
@@ -129,10 +120,10 @@ internal class MediaDownloadRepository(
      * Queues cloud-only items from [mediaIds] that are not already queued or downloading, and
      * schedules [DownloadWorker].
      */
-    suspend fun submit(mediaIds: Collection<MediaId>): DownloadEnqueueResult =
+    suspend fun submit(mediaIds: Collection<MediaId>): EnqueueResult =
         try {
             commands.withLock {
-                if (!hasAccess()) return@withLock DownloadEnqueueResult.NothingToDownload
+                if (!hasAccess()) return@withLock EnqueueResult.NothingToTransfer
                 val catalog = library.state.value
                 val existingActive = store
                     .jobs()
@@ -143,18 +134,18 @@ internal class MediaDownloadRepository(
                     .filterNot { it.value in existingActive }
                     .mapNotNull { catalog[it] }
                     .mapNotNull(::toDownloadJob)
-                if (jobs.isEmpty()) return@withLock DownloadEnqueueResult.NothingToDownload
+                if (jobs.isEmpty()) return@withLock EnqueueResult.NothingToTransfer
                 // The worker takes the same lock before reading. Scheduling first leaves no
                 // stranded rows on enqueue failure, and an empty pass is harmless if insert fails.
                 schedule()
                 store.insert(jobs)
                 scheduledOnStartupOrSubmit = true
-                DownloadEnqueueResult.Accepted(jobs.size)
+                EnqueueResult.Accepted(jobs.size)
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
-            DownloadEnqueueResult.Rejected
+            EnqueueResult.Rejected
         }
 
     /**

@@ -1,13 +1,8 @@
 package com.syrok0010.nextgallery.feature.upload
 
 import androidx.room.withTransaction
+import com.syrok0010.nextgallery.core.transfer.EnqueueResult
 import java.util.UUID
-
-internal sealed interface EnqueueResult {
-    data class Accepted(val count: Int) : EnqueueResult
-    data object Rejected : EnqueueResult
-    data object NothingToUpload : EnqueueResult
-}
 
 /** Every change and its fencing check share one Room transaction. */
 internal class UploadJournal(private val db: UploadQueueDatabase) {

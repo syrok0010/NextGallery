@@ -1,5 +1,7 @@
 package com.syrok0010.nextgallery.feature.download
 
+import com.syrok0010.nextgallery.core.transfer.EnqueueResult
+
 import com.syrok0010.nextgallery.core.media.MediaAssetRef
 import com.syrok0010.nextgallery.core.media.MediaId
 import com.syrok0010.nextgallery.core.media.MediaIdentityCandidate
@@ -100,7 +102,7 @@ class MediaDownloadTest {
                 )
 
                 assertEquals(
-                    DownloadEnqueueResult.Accepted(2),
+                    EnqueueResult.Accepted(2),
                     repository.submit(listOf(photoId, videoId)),
                 )
                 assertEquals(1, scheduled.get())
@@ -149,9 +151,9 @@ class MediaDownloadTest {
                         error("Unexpected stream")
                     },
                 )
-                assertEquals(DownloadEnqueueResult.NothingToDownload, repository.submit(listOf(id)))
+                assertEquals(EnqueueResult.NothingToTransfer, repository.submit(listOf(id)))
                 access = true
-                assertEquals(DownloadEnqueueResult.Accepted(1), repository.submit(listOf(id)))
+                assertEquals(EnqueueResult.Accepted(1), repository.submit(listOf(id)))
                 access = false
                 assertFalse(repository.drain())
                 assertFalse(opened)
@@ -281,12 +283,12 @@ class MediaDownloadTest {
     @Test fun `failed scheduling or insert rejects submission without orphaned jobs`() = runTest {
         val store = InMemoryDownloadStore()
         val schedulingFailure = repository(backgroundScope, store = store, schedule = { error("Unavailable") })
-        assertEquals(DownloadEnqueueResult.Rejected, schedulingFailure.submit(listOf(id)))
+        assertEquals(EnqueueResult.Rejected, schedulingFailure.submit(listOf(id)))
         val failingStore = object : DownloadJobDao by store {
             override suspend fun insert(jobs: List<DownloadJobEntity>) = error("Full")
         }
         val insertionFailure = repository(backgroundScope, store = failingStore)
-        assertEquals(DownloadEnqueueResult.Rejected, insertionFailure.submit(listOf(id)))
+        assertEquals(EnqueueResult.Rejected, insertionFailure.submit(listOf(id)))
         assertTrue(store.jobs().isEmpty())
     }
 
@@ -349,7 +351,7 @@ class MediaDownloadTest {
                     schedule = { error("Should not schedule") },
                 )
                 assertEquals(
-                    DownloadEnqueueResult.NothingToDownload,
+                    EnqueueResult.NothingToTransfer,
                     repository.submit(listOf(MediaId("local-only"), MediaId("merged"))),
                 )
                 assertNull(repository.unseenResult())
@@ -400,9 +402,9 @@ class MediaDownloadTest {
                     onDownloaded = {},
                 )
 
-                assertEquals(DownloadEnqueueResult.Accepted(1), repository.submit(listOf(mediaId)))
+                assertEquals(EnqueueResult.Accepted(1), repository.submit(listOf(mediaId)))
                 assertEquals(
-                    DownloadEnqueueResult.NothingToDownload,
+                    EnqueueResult.NothingToTransfer,
                     repository.submit(listOf(mediaId)),
                 )
                 val drainJob = async(Dispatchers.Default) { repository.drain() }

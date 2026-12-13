@@ -12,7 +12,7 @@ import com.syrok0010.nextgallery.core.session.SessionStore
 import com.syrok0010.nextgallery.core.ui.pluralText
 import com.syrok0010.nextgallery.core.ui.uiText
 import com.syrok0010.nextgallery.feature.library.local.LocalMediaPermissionMode
-import com.syrok0010.nextgallery.feature.upload.EnqueueResult
+import com.syrok0010.nextgallery.core.transfer.EnqueueResult
 import com.syrok0010.nextgallery.feature.upload.UploadAlbum
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
