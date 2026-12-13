@@ -174,7 +174,7 @@ internal fun TransfersScreen(
                         sectionTitle(R.string.uploads_section_waiting, waiting),
                         Modifier.animateItem(placementSpec = moveSpec),
                         stringResource(R.string.uploads_cancel_all),
-                        { uploads.cancelAll(); downloads.cancel() },
+                        { uploads.cancelAll(); downloads.cancelAll() },
                         retry = uploads::retryNow.takeIf { paused },
                     )
                 }

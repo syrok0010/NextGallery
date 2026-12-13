@@ -32,11 +32,18 @@ internal class FakeMediaDownloadSource(
 ) : MediaDownloadSource {
     override val entries = MutableStateFlow(jobs)
     override val activity = MutableStateFlow(downloadActivity(jobs, emptySet(), progress))
-    val cancellations = mutableListOf<String?>()
+    val cancellations = mutableListOf<String>()
+    var cancelledAll = 0
+        private set
     val retries = mutableListOf<String>()
 
-    override fun cancel(id: String?) = Job().apply {
+    override fun cancel(id: String) = Job().apply {
         cancellations.add(id)
+        complete()
+    }
+
+    override fun cancelAll() = Job().apply {
+        cancelledAll++
         complete()
     }
 

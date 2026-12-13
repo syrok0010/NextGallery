@@ -52,7 +52,8 @@ internal sealed interface DownloadEnqueueResult {
 internal interface MediaDownloadSource {
     val entries: StateFlow<List<DownloadJobEntity>>
     val activity: StateFlow<DownloadActivity?>
-    fun cancel(id: String? = null): Job
+    fun cancel(id: String): Job
+    fun cancelAll(): Job
     fun retry(id: String): Job
     fun clearFinished(): Job
 }
@@ -209,10 +210,14 @@ internal class MediaDownloadRepository(
         }
     }
 
-    override fun cancel(id: String?) = scope.launch {
+    override fun cancel(id: String) = cancelMatching { it.id == id }
+
+    override fun cancelAll() = cancelMatching { true }
+
+    private fun cancelMatching(matches: (DownloadJobEntity) -> Boolean) = scope.launch {
         commands.withLock {
             val targets = store.jobs().filter {
-                (id == null || it.id == id) && (it.active || it.state == DownloadJobState.Failed)
+                matches(it) && (it.active || it.state == DownloadJobState.Failed)
             }
             if (targets.isEmpty()) return@withLock
             store.update(targets.map {

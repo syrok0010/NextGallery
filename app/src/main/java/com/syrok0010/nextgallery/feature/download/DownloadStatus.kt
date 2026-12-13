@@ -13,21 +13,20 @@ internal data class DownloadActivity(
     val processed: Int,
     val total: Int,
     val activeMediaIds: List<MediaId>,
-    val currentMediaId: MediaId?,
-    val currentProgress: TransferProgress?,
-    val copiedBytes: Long?,
-    val totalBytes: Long?,
+    val current: TransferProgress?,
 ) {
-    val overallProgress: Float?
-        get() = if (total > 0) {
-            val activeFraction = currentProgress?.fraction ?: 0f
-            ((processed + activeFraction) / total).coerceIn(0f, 1f)
-        } else {
-            null
-        }
+    init {
+        require(total > 0) { "DownloadActivity requires at least one item" }
+    }
 
-    val percent: Int?
-        get() = overallProgress?.let { (it * 100f).toInt().coerceIn(0, 100) }
+    val currentMediaId: MediaId?
+        get() = current?.id?.let(::MediaId)
+
+    val overallProgress: Float
+        get() = ((processed + (current?.fraction ?: 0f)) / total).coerceIn(0f, 1f)
+
+    val percent: Int
+        get() = (overallProgress * 100f).toInt().coerceIn(0, 100)
 }
 
 internal data class DownloadResult(val downloaded: Int, val failed: Int) {
@@ -50,10 +49,7 @@ internal fun downloadActivity(
         processed = processed,
         total = inPass.size,
         activeMediaIds = active.map { MediaId(it.mediaId) },
-        currentMediaId = matchingTransfer?.id?.let(::MediaId),
-        currentProgress = matchingTransfer,
-        copiedBytes = matchingTransfer?.sentBytes,
-        totalBytes = matchingTransfer?.totalBytes,
+        current = matchingTransfer,
     )
 }
 
@@ -79,7 +75,7 @@ internal fun downloadOperationSnapshots(
                     progress = running.overallProgress,
                     media = running.activeMediaIds.map { id ->
                         val itemProgress = if (id == running.currentMediaId) {
-                            running.currentProgress?.fraction
+                            running.current?.fraction
                         } else {
                             null
                         }
