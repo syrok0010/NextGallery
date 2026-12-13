@@ -1,6 +1,7 @@
 package com.syrok0010.nextgallery.feature.download
 
 import com.syrok0010.nextgallery.core.media.MediaId
+import com.syrok0010.nextgallery.core.media.TransferProgress
 import com.syrok0010.nextgallery.core.media.MediaIdentityRegistry
 import com.syrok0010.nextgallery.core.media.MediaItem
 import com.syrok0010.nextgallery.core.media.MediaSourceIdentity
@@ -70,7 +71,7 @@ internal class MediaDownloadRepository(
     private val rows = MutableStateFlow<List<DownloadJobEntity>>(emptyList())
     val entries = rows.asStateFlow()
     private var running: Pair<String, Job>? = null
-    private val transfer = MutableStateFlow<ByteTransferProgress?>(null)
+    private val transfer = MutableStateFlow<TransferProgress?>(null)
 
     @OptIn(FlowPreview::class)
     private val displayedTransfer =
@@ -170,7 +171,7 @@ internal class MediaDownloadRepository(
                 return@coroutineScope false
             }
             running = job.id to work
-            transfer.value = ByteTransferProgress(
+            transfer.value = TransferProgress(
                 job.mediaId, 0L, null,
             )
         }
@@ -284,7 +285,7 @@ internal class MediaDownloadRepository(
                         onDownloaded()
                     }) { sink ->
                         body.copyToPhone(sink) { copied, total ->
-                            transfer.value = ByteTransferProgress(mediaId.value, copied, total)
+                            transfer.value = TransferProgress(mediaId.value, copied, total)
                         }
                         check(hasAccess()) { "Media access revoked" }
                     }

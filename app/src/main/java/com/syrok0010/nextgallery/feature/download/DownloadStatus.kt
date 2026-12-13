@@ -34,12 +34,10 @@ internal data class DownloadResult(val downloaded: Int, val failed: Int) {
     val hasErrors: Boolean get() = failed > 0
 }
 
-internal typealias ByteTransferProgress = TransferProgress
-
 internal fun downloadActivity(
     jobs: List<DownloadJobEntity>,
     passIds: Set<String>,
-    transfer: ByteTransferProgress?,
+    transfer: TransferProgress?,
 ): DownloadActivity? {
     val active = jobs.filter { it.active }
     if (active.isEmpty()) return null

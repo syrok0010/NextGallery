@@ -44,7 +44,7 @@ internal class UploadQueue(
      * journal still shows the file running, and the journal reports the outcome a moment after
      * the transfer ends. Cleared then, it would leave the running file without progress meanwhile.
      */
-    private val progress = MutableStateFlow<Progress?>(null)
+    private val progress = MutableStateFlow<TransferProgress?>(null)
     private val running = ConcurrentHashMap<String, Job>()
 
     /** Set when a pass left a job for another attempt, until the next pass starts. */
@@ -213,7 +213,7 @@ internal class UploadQueue(
     ): Boolean =
         coroutineScope {
             // A file that runs again starts without the percent of its earlier attempt.
-            progress.value = Progress(claim.id, 0L, -1L)
+            progress.value = TransferProgress(claim.id, 0L, -1L)
             val work = async { execute(account, claim, put) { deferred += claim.id } }
             running[claim.id] = work
             try {
@@ -270,7 +270,10 @@ internal class UploadQueue(
     ): UploadJob? {
         if (!sourceUnchanged(claim.selection)) return problem(claim, UploadProblem.Source)
         val uploaded = try {
-            put(account, claim) { sent, total -> progress.value = Progress(claim.id, sent, total) }
+            put(
+                account,
+                claim,
+            ) { sent, total -> progress.value = TransferProgress(claim.id, sent, total) }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
@@ -334,9 +337,6 @@ internal class UploadQueue(
     private suspend fun sourceUnchanged(file: UploadSelection): Boolean =
         file.stamp != null && withContext(Dispatchers.IO) { stamp(file) } == file.stamp
 }
-
-/** Actual byte counts of the current attempt. */
-internal typealias Progress = TransferProgress
 
 /** Done or Attention; null when the step failed temporarily and should run again later. */
 private suspend fun attempt(action: suspend () -> Boolean): StepState? =

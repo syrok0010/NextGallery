@@ -1,5 +1,7 @@
 package com.syrok0010.nextgallery.feature.upload
 
+import com.syrok0010.nextgallery.core.media.TransferProgress
+
 import com.syrok0010.nextgallery.core.ui.UiText
 
 internal enum class UploadPhase { Waiting, Uploading, Uploaded, Existing, NameConflict, NeedsAttention, Cancelled }
@@ -22,7 +24,7 @@ internal data class UploadEntry(
     val retryable: Boolean = false,
 )
 
-internal fun uploadEntries(rows: List<UploadJob>, progress: Progress?): List<UploadEntry> =
+internal fun uploadEntries(rows: List<UploadJob>, progress: TransferProgress?): List<UploadEntry> =
     rows.map { row ->
         val phase = when (row.state) {
             TransferState.Pending, TransferState.Uncertain -> UploadPhase.Waiting
