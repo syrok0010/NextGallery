@@ -76,16 +76,28 @@ internal class TimelineWorkflow(
 
     fun requestDays(dayIds: List<Int>, debounced: Boolean = false) {
         rangeJob?.cancel()
+        val requested = dayIds.distinct()
         if (debounced) {
+            cancelHydration()
             requestedDays = null
             rangeJob = scope.launch {
                 kotlinx.coroutines.delay(debounceMillis)
-                requestedDays = dayIds.distinct()
+                requestedDays = requested
                 hydrateRange()
             }
         } else {
-            requestedDays = dayIds.distinct()
+            if (requestedDays != requested) {
+                cancelHydration()
+            }
+            requestedDays = requested
             hydrateRange()
+        }
+    }
+
+    private fun cancelHydration() {
+        hydrationJob?.cancel()
+        mutableState.update { current ->
+            current.copy(loadingDayIds = emptySet())
         }
     }
 

@@ -1,17 +1,19 @@
 package com.syrok0010.nextgallery.feature.images
 
 import com.syrok0010.nextgallery.core.session.AccountCredentials
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
 
 internal class ThumbnailBatchLoader(
     /** Emits each key as soon as its thumbnail is available; absent keys are unavailable. */
@@ -50,6 +52,9 @@ internal class ThumbnailBatchLoader(
             mailbox.send(Command.Ensure(request, result))
             return result.await()
         } finally {
+            withContext(NonCancellable) {
+                runCatching { mailbox.send(Command.Cancel(request, result)) }
+            }
             result.cancel()
         }
     }
@@ -57,6 +62,7 @@ internal class ThumbnailBatchLoader(
     private suspend fun processCommands() {
         val pending = mutableMapOf<BatchIdentity, PendingBatch>()
         val inFlight = mutableMapOf<ThumbnailKey, InFlightRequest>()
+        val executions = mutableMapOf<Long, BatchExecution>()
         var nextBatchId = 0L
 
         try {
@@ -84,7 +90,7 @@ internal class ThumbnailBatchLoader(
                         batch.keys += command.request.key
 
                         if (batch.keys.size >= batchSize) {
-                            startBatch(identity, batch, pending, inFlight)
+                            startBatch(identity, batch, pending, inFlight, executions)
                         } else if (batch.flushJob == null) {
                             batch.flushJob = scope.launch {
                                 delay(batchWindowMillis.milliseconds)
@@ -93,10 +99,18 @@ internal class ThumbnailBatchLoader(
                         }
                     }
 
+                    is Command.Cancel -> cancelWaiter(
+                        request = command.request,
+                        result = command.result,
+                        pending = pending,
+                        executions = executions,
+                        inFlight = inFlight,
+                    )
+
                     is Command.Flush -> {
                         val batch = pending[command.identity]
                         if (batch?.id == command.batchId) {
-                            startBatch(command.identity, batch, pending, inFlight)
+                            startBatch(command.identity, batch, pending, inFlight, executions)
                         }
                     }
 
@@ -104,8 +118,11 @@ internal class ThumbnailBatchLoader(
                         complete(inFlight, command.batchId, command.key, available = true)
 
                     // Keys not reported ready by the end of their batch are unavailable.
-                    is Command.BatchCompleted -> command.keys.forEach { key ->
-                        complete(inFlight, command.batchId, key, available = false)
+                    is Command.BatchCompleted -> {
+                        command.keys.forEach { key ->
+                            complete(inFlight, command.batchId, key, available = false)
+                        }
+                        executions.remove(command.batchId)
                     }
                 }
             }
@@ -123,6 +140,7 @@ internal class ThumbnailBatchLoader(
         batch: PendingBatch,
         pending: MutableMap<BatchIdentity, PendingBatch>,
         inFlight: MutableMap<ThumbnailKey, InFlightRequest>,
+        executions: MutableMap<Long, BatchExecution>,
     ) {
         if (!pending.remove(identity, batch)) {
             return
@@ -142,19 +160,66 @@ internal class ThumbnailBatchLoader(
         }
         if (keys.isEmpty()) return
 
-        scope.launch {
+        val execution = BatchExecution(
+            id = batch.id,
+            credentials = batch.credentials,
+            keys = keys.toMutableList(),
+        )
+        executions[execution.id] = execution
+        execution.job = scope.launch {
+            var acquired = false
+            var cancelled = false
             try {
-                batchSemaphore.withPermit {
-                    loadBatch(batch.credentials, keys).collect { key ->
-                        mailbox.send(Command.KeyReady(batch.id, key))
-                    }
+                batchSemaphore.acquire()
+                acquired = true
+                execution.started.set(true)
+                val activeKeys = execution.keys.toList()
+                loadBatch(execution.credentials, activeKeys).collect { key ->
+                    mailbox.send(Command.KeyReady(execution.id, key))
                 }
             } catch (cancellation: CancellationException) {
+                cancelled = true
                 throw cancellation
             } catch (_: Exception) {
                 // Keys delivered before the failure stay available; the rest complete as false.
+            } finally {
+                if (acquired) batchSemaphore.release()
+                if (!cancelled) {
+                    mailbox.send(Command.BatchCompleted(execution.id, execution.keys.toList()))
+                }
             }
-            mailbox.send(Command.BatchCompleted(batch.id, keys))
+        }
+    }
+
+    private fun cancelWaiter(
+        request: ThumbnailRequest,
+        result: CompletableDeferred<Boolean>,
+        pending: MutableMap<BatchIdentity, PendingBatch>,
+        executions: MutableMap<Long, BatchExecution>,
+        inFlight: MutableMap<ThumbnailKey, InFlightRequest>,
+    ) {
+        val inFlightRequest = inFlight[request.key] ?: return
+        if (!inFlightRequest.waiters.remove(result)) return
+        val execution = executions[inFlightRequest.batchId]
+        if (execution != null && !execution.started.get()) {
+            if (inFlightRequest.waiters.isNotEmpty()) return
+            execution.keys.remove(request.key)
+            inFlight.remove(request.key)
+            if (execution.keys.isEmpty()) {
+                executions.remove(execution.id)
+                execution.job?.cancel()
+            }
+            return
+        }
+        if (inFlightRequest.waiters.isNotEmpty()) return
+
+        val pendingBatch = pending.values.firstOrNull { it.id == inFlightRequest.batchId }
+        if (pendingBatch != null) {
+            // Keep the abandoned key until dispatch. A later request can fill this
+            // batch and start it without waiting for the original time window.
+            return
+        } else if (execution == null) {
+            inFlight.remove(request.key)
         }
     }
 
@@ -175,6 +240,11 @@ internal class ThumbnailBatchLoader(
 
     private sealed interface Command {
         data class Ensure(
+            val request: ThumbnailRequest,
+            val result: CompletableDeferred<Boolean>,
+        ) : Command
+
+        data class Cancel(
             val request: ThumbnailRequest,
             val result: CompletableDeferred<Boolean>,
         ) : Command
@@ -203,6 +273,14 @@ internal class ThumbnailBatchLoader(
     private class InFlightRequest(
         val batchId: Long,
         val waiters: MutableList<CompletableDeferred<Boolean>>,
+    )
+
+    private class BatchExecution(
+        val id: Long,
+        val credentials: AccountCredentials,
+        val keys: MutableList<ThumbnailKey>,
+        val started: AtomicBoolean = AtomicBoolean(false),
+        var job: Job? = null,
     )
 
     private companion object {
