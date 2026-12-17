@@ -1,6 +1,5 @@
 package com.syrok0010.nextgallery.feature.timeline
 
-import com.syrok0010.nextgallery.core.media.MediaItem
 import com.syrok0010.nextgallery.core.session.AccountCredentials
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -10,7 +9,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.receiveAsFlow
@@ -38,7 +36,6 @@ internal class TimelineWorkflow(
     private var requestedDays: List<Int>? = null
     private var hydrationVersion = 0L
     private var generation = 0L
-    private val hydrator = TimelineHydrator(credentials, source)
     private val hydrationRequests = Channel<HydrationRequest?>(Channel.UNLIMITED)
 
     init {
@@ -123,44 +120,69 @@ internal class TimelineWorkflow(
     }
 
     private suspend fun hydrate(request: HydrationRequest, version: Long) {
-        val input = state.value.snapshot?.let { snapshot ->
-            TimelineHydrationInput(
-                snapshot = snapshot,
+        var currentSnapshot = state.value.snapshot ?: return
+        var failedDayIds = state.value.failedDayIds
+
+        while (version == hydrationVersion) {
+            val dayIds = nextDayBatch(
                 requestedDays = request.dayIds,
-                failedDayIds = state.value.failedDayIds,
+                snapshot = currentSnapshot,
+                failedDayIds = failedDayIds,
             )
-        } ?: return
-        hydrator.hydrate(input).collect { event ->
-            if (version != hydrationVersion) return@collect
-            when (event) {
-                is TimelineHydrationEvent.Loading ->
-                    mutableState.update { it.copy(loadingDayIds = event.dayIds) }
+            if (dayIds.isEmpty()) return
 
-                is TimelineHydrationEvent.Loaded ->
-                    mutableState.update { current ->
-                        current.copy(
-                            snapshot = current.snapshot?.let {
-                                TimelineSnapshotAssembler.mergeLoadedItems(
-                                    snapshot = it,
-                                    items = event.items,
-                                    loadedDayIds = event.dayIds,
-                                )
-                            },
-                            loadingDayIds = emptySet(),
-                        )
-                    }
-
-                is TimelineHydrationEvent.Failed ->
-                    mutableState.update {
-                        it.copy(
-                            loadingDayIds = emptySet(),
-                            failedDayIds = it.failedDayIds + event.dayIds,
-                        )
-                    }
+            val requestedDayIds = dayIds.toSet()
+            mutableState.update { it.copy(loadingDayIds = requestedDayIds) }
+            try {
+                val items = source.loadTimelineDays(credentials, dayIds)
+                if (version != hydrationVersion) return
+                currentSnapshot = TimelineSnapshotAssembler.mergeLoadedItems(
+                    snapshot = currentSnapshot,
+                    items = items,
+                    loadedDayIds = requestedDayIds,
+                )
+                mutableState.update { current ->
+                    current.copy(
+                        snapshot = current.snapshot?.let {
+                            TimelineSnapshotAssembler.mergeLoadedItems(
+                                snapshot = it,
+                                items = items,
+                                loadedDayIds = requestedDayIds,
+                            )
+                        },
+                        loadingDayIds = emptySet(),
+                    )
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                if (version != hydrationVersion) return
+                failedDayIds += requestedDayIds
+                mutableState.update {
+                    it.copy(
+                        loadingDayIds = emptySet(),
+                        failedDayIds = it.failedDayIds + requestedDayIds,
+                    )
+                }
             }
         }
-        if (version == hydrationVersion) hydrationJob = null
+    }
+
+    private fun nextDayBatch(
+        requestedDays: List<Int>,
+        snapshot: TimelineSnapshot,
+        failedDayIds: Set<Int>,
+    ): List<Int> {
+        val remoteDays = snapshot.days.mapTo(mutableSetOf(), TimelineDay::dayId)
+        return requestedDays
+            .filter { it in remoteDays }
+            .filterNot { it in snapshot.loadedDayIds || it in failedDayIds }
+            .take(MAX_DAYS_PER_REQUEST)
     }
 
     private data class HydrationRequest(val dayIds: List<Int>, val debounced: Boolean)
+
+    private companion object {
+        const val MAX_DAYS_PER_REQUEST = 4
+    }
 }
