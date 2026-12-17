@@ -34,6 +34,19 @@ internal data class MediaScrollPosition(val dayId: Int?, val fraction: Float)
 /** The slot anchored under the user's fingers and its top offset in viewport pixels. */
 internal data class MediaGridZoomAnchor(val slotIndex: Int, val viewportTopPx: Int)
 
+/** Immutable list structure shared by layout queries and Compose's measured geometry. */
+internal class MediaGridStructure(
+    val slots: List<MediaSlot>,
+    val grouping: MediaGridGrouping = MediaGridGrouping.Days,
+) {
+    /** What the lazy grid draws, in order: a header before every day or month, then its slots. */
+    val items: List<MediaGridItem> = slots.toMediaGridItems(grouping)
+    val gridIndexes: Map<String, Int> =
+        items.withIndex().associate { (index, item) -> item.key to index }
+    val slotGridIndexes: List<Int> =
+        items.indices.filter { items[it] is MediaGridItem.Slot }
+}
+
 /**
  * The media grid as it is shown: the list of [slots] and what the lazy grid has [measured] of it.
  *
@@ -43,16 +56,20 @@ internal data class MediaGridZoomAnchor(val slotIndex: Int, val viewportTopPx: I
  * what is still drawn.
  */
 internal class MediaGridLayout(
-    private val slots: List<MediaSlot>,
-    val grouping: MediaGridGrouping = MediaGridGrouping.Days,
+    private val structure: MediaGridStructure,
     private val measured: () -> List<MeasuredGridItem>,
 ) {
-    /** What the lazy grid draws, in order: a header before every day or month, then its slots. */
-    val items: List<MediaGridItem> = slots.toMediaGridItems(grouping)
-    private val gridIndexes: Map<String, Int> =
-        items.withIndex().associate { (index, item) -> item.key to index }
-    private val slotGridIndexes: List<Int> =
-        items.indices.filter { items[it] is MediaGridItem.Slot }
+    private val slots = structure.slots
+    val grouping: MediaGridGrouping = structure.grouping
+    val items: List<MediaGridItem> = structure.items
+    private val gridIndexes: Map<String, Int> = structure.gridIndexes
+    private val slotGridIndexes: List<Int> = structure.slotGridIndexes
+
+    internal constructor(
+        slots: List<MediaSlot>,
+        grouping: MediaGridGrouping = MediaGridGrouping.Days,
+        measured: () -> List<MeasuredGridItem>,
+    ) : this(MediaGridStructure(slots, grouping), measured)
 
     /** Slots from the first visible to the last; null while nothing measured is in the list. */
     fun visibleSlots(): IntRange? {
@@ -66,16 +83,37 @@ internal class MediaGridLayout(
         slotIndex: Int,
         limit: Int,
         predicate: (MediaItem) -> Boolean = { true },
+        scanLimit: Int = Int.MAX_VALUE,
     ): List<MediaItem> =
-        mediaIn((slotIndex + 1).coerceAtLeast(0)..slots.lastIndex, limit, predicate)
+        if (slots.isEmpty()) {
+            emptyList()
+        } else {
+            val start = (slotIndex + 1).coerceAtLeast(0)
+            mediaIn(
+                start..(start.toLong() + scanLimit).coerceAtMost(slots.lastIndex.toLong()).toInt(),
+                limit,
+                predicate,
+            )
+        }
 
     /** Up to [limit] media items before [slotIndex] in reverse timeline order matching [predicate]. */
     fun mediaBefore(
         slotIndex: Int,
         limit: Int,
         predicate: (MediaItem) -> Boolean = { true },
+        scanLimit: Int = Int.MAX_VALUE,
     ): List<MediaItem> =
-        mediaIn((slotIndex - 1).coerceAtMost(slots.lastIndex) downTo 0, limit, predicate)
+        if (slots.isEmpty()) {
+            emptyList()
+        } else {
+            val start = (slotIndex - 1).coerceAtMost(slots.lastIndex)
+            val end = (start.toLong() - scanLimit + 1).coerceAtLeast(0).toInt()
+            mediaIn(
+                start downTo end,
+                limit,
+                predicate,
+            )
+        }
 
     private fun mediaIn(
         range: IntProgression,

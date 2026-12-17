@@ -77,6 +77,25 @@ class MediaGridPrefetchTest {
     }
 
     @Test
+    fun `prefetch only scans neighboring rows when local media is far away`() {
+        val layout = layoutOf(
+            *(0 until 120)
+                .map { index ->
+                    if (index == 80) localSlot("far", index) else placeholderSlot(index)
+                }.toTypedArray(),
+        )
+
+        val candidates = selectLocalPrefetchCandidates(
+            layout = layout,
+            visibleSlots = 0..11,
+            columns = 12,
+            scrollingDown = true,
+        )
+
+        assertTrue(candidates.toString(), candidates.isEmpty())
+    }
+
+    @Test
     fun `stale visible slots past shrunk layout size are safely handled`() {
         val layout = layoutOf(*(0 until 20).map { localSlot("l$it", it) }.toTypedArray())
 
@@ -87,8 +106,8 @@ class MediaGridPrefetchTest {
             scrollingDown = true,
         )
 
-        assertEquals(18, candidates.size)
-        assertEquals(MediaId("l19"), candidates.first().mediaId)
+        assertEquals(candidates.toString(), 18, candidates.size)
+        assertEquals(candidates.toString(), MediaId("l19"), candidates.first().mediaId)
     }
 
     @Test

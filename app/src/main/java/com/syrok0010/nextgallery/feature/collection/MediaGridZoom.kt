@@ -134,14 +134,20 @@ internal class MediaGridZoomState(
 
     private val settledGrouping by derivedStateOf { settledLevel.grouping }
 
+    private val structure by derivedStateOf {
+        MediaGridStructure(
+            slots = slotsProvider(),
+            grouping = settledGrouping,
+        )
+    }
+
     /**
      * Current grid layout derived from the latest slots and [settledLevel]'s grouping.
      * Recomputes automatically when slots or grouping change (not when only columns change).
      */
     val layout: MediaGridLayout by derivedStateOf {
         MediaGridLayout(
-            slots = slotsProvider(),
-            grouping = settledGrouping,
+            structure = structure,
             measured = measured,
         )
     }

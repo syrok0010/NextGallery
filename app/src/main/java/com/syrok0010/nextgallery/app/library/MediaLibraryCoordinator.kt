@@ -13,17 +13,23 @@ import com.syrok0010.nextgallery.feature.timeline.RemoteTimelineSource
 import com.syrok0010.nextgallery.feature.timeline.TimelineSnapshot
 import com.syrok0010.nextgallery.feature.timeline.TimelineWorkflow
 import com.syrok0010.nextgallery.feature.timeline.TimelineWorkflowState
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.sync.Mutex
 
 /** Owns a session's indexers and publishes their reconciled canonical media identities. */
+@OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
 internal class MediaLibraryCoordinator(
     private val index: MediaLibraryIndex,
     private val credentials: AccountCredentials,
@@ -51,13 +57,16 @@ internal class MediaLibraryCoordinator(
                     .map { it.items }
                     .distinctUntilChanged { a, b -> a === b }
                 val projected = combine(remoteSnapshots, localItems) { snapshot, items ->
+                    snapshot to items
+                }.mapLatest { (snapshot, items) ->
                     val library = projectMediaLibrary(items, snapshot?.items.orEmpty())
                     if (remote.state.value.snapshot === snapshot) index.publish(library.items)
                     ProjectedLibrary(snapshot, library)
-                }
-                val visible = combine(projected, index.state) { projection, _ ->
-                    projection.copy(library = index.applyIndexedCopies(projection.library))
-                }
+                }.flowOn(Dispatchers.Default)
+                val visible = combine(projected, index.state) { projection, _ -> projection }
+                    .mapLatest { projection ->
+                        projection.copy(library = index.applyIndexedCopies(projection.library))
+                    }.flowOn(Dispatchers.Default)
                 combine(remote.state, visible) { remoteState, projected ->
                     if (remoteState.snapshot !== projected.snapshot) return@combine null
                     LibraryPublication(remoteState, projected.library)
