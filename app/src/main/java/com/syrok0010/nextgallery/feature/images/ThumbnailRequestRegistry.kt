@@ -38,6 +38,10 @@ internal class ThumbnailRequestRegistry {
         result?.first?.complete(result.second)
     }
 
+    suspend fun isActive(batch: ThumbnailBatch, key: ThumbnailKey): Boolean = mutex.withLock {
+        requests[key]?.let { it.batch === batch && it.consumers > 0 } == true
+    }
+
     suspend fun completeRemaining(batch: ThumbnailBatch, active: List<ThumbnailRequestLease>) {
         val results = mutex.withLock {
             active.mapNotNull { lease ->

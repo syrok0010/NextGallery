@@ -7,12 +7,30 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withContext
 
 internal class ThumbnailBatchLoader(
-    loadBatch: (AccountCredentials, List<ThumbnailKey>) -> Flow<ThumbnailKey>,
+    loadBatch: (
+        AccountCredentials,
+        List<ThumbnailKey>,
+        suspend (ThumbnailKey) -> Boolean,
+    ) -> Flow<ThumbnailKey>,
     scope: CoroutineScope,
     batchWindowMillis: Long = DEFAULT_BATCH_WINDOW_MILLIS,
     batchSize: Int = DEFAULT_BATCH_SIZE,
     maxConcurrentBatches: Int = DEFAULT_MAX_CONCURRENT_BATCHES,
 ) {
+    constructor(
+        loadBatch: (AccountCredentials, List<ThumbnailKey>) -> Flow<ThumbnailKey>,
+        scope: CoroutineScope,
+        batchWindowMillis: Long = DEFAULT_BATCH_WINDOW_MILLIS,
+        batchSize: Int = DEFAULT_BATCH_SIZE,
+        maxConcurrentBatches: Int = DEFAULT_MAX_CONCURRENT_BATCHES,
+    ) : this(
+        loadBatch = { credentials, keys, _ -> loadBatch(credentials, keys) },
+        scope = scope,
+        batchWindowMillis = batchWindowMillis,
+        batchSize = batchSize,
+        maxConcurrentBatches = maxConcurrentBatches,
+    )
+
     init {
         require(batchWindowMillis >= 0) { "Batch window must not be negative" }
         require(batchSize > 0) { "Batch size must be positive" }

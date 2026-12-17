@@ -163,7 +163,7 @@ internal fun authenticatedModule() =
             } onClose { it?.cancel() }
             scoped {
                 ThumbnailBatchLoader(
-                    get<RemoteImageRepository>()::ensureThumbnails,
+                    loadBatch = get<RemoteImageRepository>()::ensureThumbnails,
                     get(named<ThumbnailBatchLoader>()),
                 )
             }
