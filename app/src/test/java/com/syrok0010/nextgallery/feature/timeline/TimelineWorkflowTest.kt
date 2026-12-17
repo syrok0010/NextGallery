@@ -120,6 +120,23 @@ class TimelineWorkflowTest {
         assertEquals(initial + (76..100).toSet(), workflow.state.value.snapshot!!.loadedDayIds)
     }
 
+    @Test fun `new immediate viewport cancels obsolete hydration`() = runTest {
+        val source = Source(days = (10..40).map { TimelineDay(it, 1) })
+        val obsolete = CompletableDeferred<Unit>()
+        source.blocked = obsolete
+        val workflow = workflow(source)
+        runCurrent()
+        assertEquals(listOf((10..13).toList()), source.requests)
+
+        source.blocked = null
+        workflow.requestDays(listOf(20))
+        runCurrent()
+
+        assertEquals(listOf((10..13).toList(), listOf(20)), source.requests)
+        assertEquals(setOf(20), workflow.state.value.snapshot!!.loadedDayIds)
+        obsolete.complete(Unit)
+    }
+
     @Test fun `initial hydration expands viewport and excludes failed days on subsequent observations`() = runTest {
         val source = Source(days = (10..100).map { TimelineDay(it, 1) })
         source.fail = true

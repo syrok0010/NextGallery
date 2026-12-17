@@ -18,6 +18,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
 import org.junit.After
@@ -198,6 +199,39 @@ class ThumbnailBatchLoaderTest {
         releaseBatches.complete(Unit)
         assertTrue(results.awaitAll().all { it })
         assertEquals(4, maximumActiveBatches.get())
+    }
+
+    @Test
+    fun `cancelled batch waiting for a concurrency slot is not loaded`() = runTest {
+        val firstStarted = CompletableDeferred<Unit>()
+        val releaseFirst = CompletableDeferred<Unit>()
+        val loadedIds = mutableListOf<Long>()
+        val loader = loader(
+            batchSize = 1,
+            batchWindowMillis = 0,
+            maxConcurrentBatches = 1,
+        ) { _, keys ->
+            loadedIds += keys.map(ThumbnailKey::fileId)
+            if (keys.single().fileId == 60L) {
+                firstStarted.complete(Unit)
+                releaseFirst.await()
+            }
+            keys.toSet()
+        }
+
+        val first = async {
+            loader.ensureAvailable(thumbnailRequest(credentials(), 60, "v1"))
+        }
+        firstStarted.await()
+        val cancelled = async {
+            loader.ensureAvailable(thumbnailRequest(credentials(), 61, "v1"))
+        }
+        runCurrent()
+        cancelled.cancelAndJoin()
+
+        releaseFirst.complete(Unit)
+        assertTrue(first.await())
+        assertEquals(listOf(60L), loadedIds)
     }
 
     @Test
