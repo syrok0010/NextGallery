@@ -5,12 +5,14 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.material3.MaterialTheme
@@ -152,72 +154,79 @@ internal fun MediaScrollIndicator(
             )
         }
 
-        TimelineScrollTooltip(
-            dayId = { state.dayId },
-            isVisible = { state.isTooltipVisible },
-            modifier = Modifier
-                .align(Alignment.TopEnd)
-                .then(handleOffset),
-        )
-
-        Box(
+        Row(
             modifier = Modifier
                 .align(Alignment.TopEnd)
                 .then(handleOffset)
-                .width(TimelineScrollHandleWidth)
                 .height(TimelineScrollHandleHeight)
-                .systemGestureExclusion()
-                .testTag("media_scroll_thumb")
-                .onGloballyPositioned { coordinates.handle = it }
-                .pointerInput(state, handleHeightPx) {
-                    awaitEachGesture {
-                        val down = awaitFirstDown(requireUnconsumed = false)
-                        down.consume()
-                        val grabOffsetY = down.position.y
-                        state.startDrag()
-                        try {
-                            while (true) {
-                                val event = awaitPointerEvent()
-                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                                if (!change.pressed) {
-                                    change.consume()
-                                    break
-                                }
-                                val track = coordinates.track
-                                val handle = coordinates.handle
-                                if (track != null &&
-                                    handle != null &&
-                                    track.isAttached &&
-                                    handle.isAttached
-                                ) {
-                                    val availableHeight =
-                                        (track.size.height - handleHeightPx).coerceAtLeast(1f)
-                                    val fingerYInTrack =
-                                        track.localPositionOf(handle, change.position).y
-                                    val nextFraction =
-                                        ((fingerYInTrack - grabOffsetY) / availableHeight)
-                                            .coerceIn(0f, 1f)
-                                    state.dragTo(nextFraction)
-                                }
-                                change.consume()
-                            }
-                        } finally {
-                            state.endDrag()
-                        }
-                    }
-                },
-            contentAlignment = Alignment.CenterEnd,
+                .wrapContentWidth(Alignment.End),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
+            TimelineScrollTooltip(
+                dayId = { state.dayId },
+                isVisible = { state.isTooltipVisible },
+                modifier = Modifier.testTag("media_scroll_tooltip"),
+            )
+
             Box(
                 modifier = Modifier
-                    .padding(end = TimelineScrollThumbEndPadding)
-                    .width(TimelineScrollThumbWidth)
-                    .height(TimelineScrollThumbHeight)
-                    .background(
-                        color = MaterialTheme.colorScheme.primary,
-                        shape = MaterialTheme.shapes.extraSmall,
-                    ),
-            )
+                    .width(TimelineScrollHandleWidth)
+                    .height(TimelineScrollHandleHeight)
+                    .systemGestureExclusion()
+                    .testTag("media_scroll_thumb")
+                    .onGloballyPositioned { coordinates.handle = it }
+                    .pointerInput(state, handleHeightPx) {
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            down.consume()
+                            val grabOffsetY = down.position.y
+                            state.startDrag()
+                            try {
+                                while (true) {
+                                    val event = awaitPointerEvent()
+                                    val change = event.changes.firstOrNull {
+                                        it.id == down.id
+                                    } ?: break
+                                    if (!change.pressed) {
+                                        change.consume()
+                                        break
+                                    }
+                                    val track = coordinates.track
+                                    val handle = coordinates.handle
+                                    if (track != null &&
+                                        handle != null &&
+                                        track.isAttached &&
+                                        handle.isAttached
+                                    ) {
+                                        val availableHeight =
+                                            (track.size.height - handleHeightPx).coerceAtLeast(1f)
+                                        val fingerYInTrack =
+                                            track.localPositionOf(handle, change.position).y
+                                        val nextFraction =
+                                            ((fingerYInTrack - grabOffsetY) / availableHeight)
+                                                .coerceIn(0f, 1f)
+                                        state.dragTo(nextFraction)
+                                    }
+                                    change.consume()
+                                }
+                            } finally {
+                                state.endDrag()
+                            }
+                        }
+                    },
+                contentAlignment = Alignment.CenterEnd,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .padding(end = TimelineScrollThumbEndPadding)
+                        .width(TimelineScrollThumbWidth)
+                        .height(TimelineScrollThumbHeight)
+                        .background(
+                            color = MaterialTheme.colorScheme.primary,
+                            shape = MaterialTheme.shapes.extraSmall,
+                        ),
+                )
+            }
         }
     }
 }
