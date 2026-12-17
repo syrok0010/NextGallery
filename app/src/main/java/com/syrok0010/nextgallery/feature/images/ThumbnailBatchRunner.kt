@@ -11,7 +11,11 @@ import kotlinx.coroutines.sync.withPermit
 
 internal class ThumbnailBatchRunner(
     private val registry: ThumbnailRequestRegistry,
-    private val loadBatch: (AccountCredentials, List<ThumbnailKey>) -> Flow<ThumbnailKey>,
+    private val loadBatch: (
+        AccountCredentials,
+        List<ThumbnailKey>,
+        suspend (ThumbnailKey) -> Boolean,
+    ) -> Flow<ThumbnailKey>,
     private val scope: CoroutineScope,
     maxConcurrentBatches: Int,
 ) {
@@ -29,7 +33,9 @@ internal class ThumbnailBatchRunner(
         val active = registry.start(batch)
         if (active.isEmpty()) return
         try {
-            loadBatch(batch.credentials, active.map { it.request.key }).collect { key ->
+            loadBatch(batch.credentials, active.map { it.request.key }) { key ->
+                registry.isActive(batch, key)
+            }.collect { key ->
                 registry.complete(batch, key, available = true)
             }
         } catch (cancellation: CancellationException) {

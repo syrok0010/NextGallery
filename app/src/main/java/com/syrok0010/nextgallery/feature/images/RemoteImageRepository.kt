@@ -21,6 +21,7 @@ internal class RemoteImageRepository(
     fun ensureThumbnails(
         credentials: AccountCredentials,
         requestedKeys: List<ThumbnailKey>,
+        isActive: suspend (ThumbnailKey) -> Boolean = { true },
     ): Flow<ThumbnailKey> =
         flow {
             if (requestedKeys.isEmpty()) return@flow
@@ -59,10 +60,12 @@ internal class RemoteImageRepository(
             // Multipreview skips files whose preview the server has not generated yet, e.g. just
             // uploaded ones; the single preview request generates it.
             missingFileIds.filterNot { it in receivedFileIds }.forEach { fileId ->
+                val key = keysByFileId.getValue(fileId)
+                if (!isActive(key)) return@forEach
                 val preview = bestEffort {
                     memories.preview(fileId, firstKey.width, firstKey.height)
                 }.getOrNull()
-                if (preview != null && store(preview)) emit(keysByFileId.getValue(fileId))
+                if (preview != null && store(preview)) emit(key)
             }
         }
 }

@@ -299,6 +299,34 @@ class ThumbnailBatchLoaderTest {
     }
 
     @Test
+    fun `cancelled request is no longer active while a batch is running`() = runTest {
+        val first = thumbnailRequest(credentials(), fileId = 31, etag = "etag-31")
+        val second = thumbnailRequest(credentials(), fileId = 32, etag = "etag-32")
+        val batchStarted = CompletableDeferred<Unit>()
+        val releaseBatch = CompletableDeferred<Unit>()
+        val loader = ThumbnailBatchLoader(
+            loadBatch = { _, keys, isActive ->
+                flow {
+                    batchStarted.complete(Unit)
+                    emit(keys.first())
+                    releaseBatch.await()
+                    check(!isActive(second.key))
+                }
+            },
+            scope = backgroundScope,
+            batchSize = 2,
+        )
+
+        val firstResult = async { loader.ensureAvailable(first) }
+        val secondResult = async { loader.ensureAvailable(second) }
+        batchStarted.await()
+        secondResult.cancelAndJoin()
+        releaseBatch.complete(Unit)
+
+        assertTrue(firstResult.await())
+    }
+
+    @Test
     fun `new requester rejoins dispatched batch after all previous waiters cancel`() = runTest {
         val request = thumbnailRequest(credentials(), fileId = 40, etag = "etag-40")
         val releaseBatch = CompletableDeferred<Unit>()
