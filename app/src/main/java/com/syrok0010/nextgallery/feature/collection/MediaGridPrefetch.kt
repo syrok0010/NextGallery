@@ -103,14 +103,21 @@ internal fun selectLocalPrefetchCandidates(
     val visibleCount = (visibleSlots.last - visibleSlots.first + 1).coerceAtLeast(columns * 4)
     val aheadBudget = (visibleCount * 2).coerceIn(0, MAX_PREFETCH_AHEAD)
     val behindBudget = (visibleCount / 2).coerceIn(0, MAX_PREFETCH_BEHIND)
+    val aheadScanLimit = physicalScanLimit(aheadBudget, columns)
+    val behindScanLimit = physicalScanLimit(behindBudget, columns)
     val isLocal: (MediaItem) -> Boolean = { it.localCopy != null }
     return if (scrollingDown) {
-        layout.mediaAfter(visibleSlots.last, aheadBudget, isLocal) +
-            layout.mediaBefore(visibleSlots.first, behindBudget, isLocal)
+        layout.mediaAfter(visibleSlots.last, aheadBudget, isLocal, aheadScanLimit) +
+            layout.mediaBefore(visibleSlots.first, behindBudget, isLocal, behindScanLimit)
     } else {
-        layout.mediaBefore(visibleSlots.first, aheadBudget, isLocal) +
-            layout.mediaAfter(visibleSlots.last, behindBudget, isLocal)
+        layout.mediaBefore(visibleSlots.first, aheadBudget, isLocal, aheadScanLimit) +
+            layout.mediaAfter(visibleSlots.last, behindBudget, isLocal, behindScanLimit)
     }
+}
+
+private fun physicalScanLimit(itemBudget: Int, columns: Int): Int {
+    if (itemBudget <= 0) return 0
+    return ((itemBudget + columns - 1) / columns) * columns
 }
 
 private const val MAX_PREFETCH_AHEAD = 60
