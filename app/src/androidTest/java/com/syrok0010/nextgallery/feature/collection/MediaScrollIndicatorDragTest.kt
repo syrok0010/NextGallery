@@ -17,6 +17,7 @@ import com.syrok0010.nextgallery.core.media.MediaId
 import com.syrok0010.nextgallery.core.media.MediaItem
 import com.syrok0010.nextgallery.core.ui.theme.NextGalleryTheme
 import com.syrok0010.nextgallery.di.MediaTestContext
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -163,6 +164,49 @@ class MediaScrollIndicatorDragTest {
 
         rule.waitForIdle()
         rule.onNodeWithTag("media_scroll_thumb").assertDoesNotExist()
+    }
+
+    @Test fun tooltipAndThumbShareTheSameVerticalPosition() {
+        val gridState = LazyGridState()
+        val slots = makeSlots(dayCount = 60, itemsPerDay = 6)
+
+        rule.setContent {
+            MediaTestContext {
+                NextGalleryTheme {
+                    Box(Modifier.width(360.dp).height(640.dp)) {
+                        MediaGridPanel(
+                            slots = slots,
+                            emptyContent = {},
+                            revealMediaId = null,
+                            onMediaRevealed = {},
+                            registerTimelineTile = { _, _ -> {} },
+                            onSelect = {},
+                            gridState = gridState,
+                        )
+                    }
+                }
+            }
+        }
+
+        rule.waitForIdle()
+        val grid = rule.onNodeWithTag("media_grid")
+        val thumb = rule.onNodeWithTag("media_scroll_thumb")
+        val gridBounds = grid.fetchSemanticsNode().boundsInRoot
+        val thumbCenter = thumb.fetchSemanticsNode().boundsInRoot.center - gridBounds.topLeft
+
+        grid.performTouchInput { down(thumbCenter) }
+        rule.waitForIdle()
+
+        val tooltipBounds = rule
+            .onNodeWithTag(
+                "media_scroll_tooltip",
+            ).fetchSemanticsNode()
+            .boundsInRoot
+        val thumbBounds = thumb.fetchSemanticsNode().boundsInRoot
+        assertEquals(thumbBounds.center.y, tooltipBounds.center.y, 1f)
+        assertEquals(thumbBounds.left, tooltipBounds.right, 1f)
+
+        grid.performTouchInput { up() }
     }
 
     private fun makeSlots(dayCount: Int, itemsPerDay: Int): List<MediaSlot> =
