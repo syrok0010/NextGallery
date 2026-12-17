@@ -137,6 +137,27 @@ class TimelineWorkflowTest {
         obsolete.complete(Unit)
     }
 
+    @Test fun `late response from obsolete hydration is ignored`() = runTest {
+        val source = Source(days = (10..40).map { TimelineDay(it, 1) })
+        val obsolete = CompletableDeferred<Unit>()
+        source.blocked = obsolete
+        source.ignoreCancellation = true
+        val workflow = workflow(source)
+        runCurrent()
+        assertEquals(listOf((10..13).toList()), source.requests)
+
+        source.blocked = null
+        workflow.requestDays(listOf(20))
+        runCurrent()
+        assertEquals(listOf((10..13).toList(), listOf(20)), source.requests)
+        assertEquals(setOf(20), workflow.state.value.snapshot!!.loadedDayIds)
+
+        obsolete.complete(Unit)
+        runCurrent()
+        assertEquals(setOf(20), workflow.state.value.snapshot!!.loadedDayIds)
+        assertEquals(listOf(11L), workflow.state.value.snapshot!!.items.map { it.remoteFileId })
+    }
+
     @Test fun `initial hydration expands viewport and excludes failed days on subsequent observations`() = runTest {
         val source = Source(days = (10..100).map { TimelineDay(it, 1) })
         source.fail = true
@@ -273,6 +294,7 @@ class TimelineWorkflowTest {
         var initialFailure = false
         var fail = false
         var blocked: CompletableDeferred<Unit>? = null
+        var ignoreCancellation = false
         var cached: TimelineSnapshot? = null
         var cacheReads = 0
 
@@ -290,7 +312,14 @@ class TimelineWorkflowTest {
         }
         override suspend fun loadTimelineDays(credentials: AccountCredentials, dayIds: List<Int>): List<MediaItem> {
             requests += dayIds
-            blocked?.await()
+            val gate = blocked
+            if (ignoreCancellation) {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                    gate?.await()
+                }
+            } else {
+                gate?.await()
+            }
             if (fail) error("transient")
             return details ?: dayIds.map { mediaItem((it - 9).toLong(), it) }
         }
