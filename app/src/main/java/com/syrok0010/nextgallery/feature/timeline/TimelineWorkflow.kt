@@ -6,8 +6,10 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -27,21 +29,11 @@ internal class TimelineWorkflow(
     private val mutableState = MutableStateFlow(TimelineWorkflowState())
     val state = mutableState.asStateFlow()
     private var refreshJob: Job? = null
+    private var hydrationJob: Job? = null
+    private var requestedDays: List<Int>? = null
+    private var hydrationVersion = 0L
     private var generation = 0L
-    private val hydrator = TimelineHydrator(
-        credentials = credentials,
-        source = source,
-        scope = scope,
-        debounceMillis = debounceMillis,
-        snapshot = { state.value.snapshot },
-        failedDayIds = { state.value.failedDayIds },
-        canHydrate = { refreshJob?.isActive != true },
-        onLoading = { dayIds ->
-            mutableState.update { it.copy(loadingDayIds = dayIds) }
-        },
-        onLoaded = ::publishLoadedDays,
-        onFailed = ::publishFailedDays,
-    )
+    private val hydrator = TimelineHydrator(credentials, source)
 
     init {
         refresh()
@@ -61,7 +53,7 @@ internal class TimelineWorkflow(
 
     fun refresh() {
         val currentGeneration = ++generation
-        hydrator.pause()
+        cancelHydration()
         refreshJob?.cancel()
         mutableState.update { it.copy(loadingDayIds = emptySet(), failedDayIds = emptySet()) }
         refreshJob = scope.launch(start = CoroutineStart.LAZY) {
@@ -77,7 +69,9 @@ internal class TimelineWorkflow(
                 mutableState.update {
                     it.copy(snapshot = TimelineSnapshotAssembler.refresh(it.snapshot, remote))
                 }
-                hydrator.requestInitial(remote.slots.take(24).map { it.dayId })
+                if (requestedDays == null) {
+                    requestedDays = remote.slots.take(24).map { it.dayId }.distinct()
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
@@ -85,7 +79,7 @@ internal class TimelineWorkflow(
             } finally {
                 if (currentGeneration == generation) {
                     refreshJob = null
-                    hydrator.resume()
+                    hydrateRange()
                 }
             }
         }
@@ -93,27 +87,73 @@ internal class TimelineWorkflow(
     }
 
     fun requestDays(dayIds: List<Int>, debounced: Boolean = false) {
-        hydrator.request(dayIds, debounced)
-    }
-
-    private fun publishLoadedDays(dayIds: Set<Int>, items: List<MediaItem>) {
-        mutableState.update { current ->
-            current.copy(
-                snapshot = current.snapshot?.let {
-                    TimelineSnapshotAssembler.mergeLoadedItems(
-                        snapshot = it,
-                        items = items,
-                        loadedDayIds = dayIds,
-                    )
-                },
-                loadingDayIds = emptySet(),
-            )
+        val requested = dayIds.distinct()
+        if (debounced) {
+            cancelHydration()
+            requestedDays = requested
+            val version = ++hydrationVersion
+            hydrationJob = scope.launch {
+                delay(debounceMillis)
+                if (version == hydrationVersion) {
+                    hydrationJob = null
+                    hydrateRange()
+                }
+            }
+        } else {
+            if (requestedDays != requested) cancelHydration()
+            requestedDays = requested
+            hydrateRange()
         }
     }
 
-    private fun publishFailedDays(dayIds: Set<Int>) {
-        mutableState.update {
-            it.copy(loadingDayIds = emptySet(), failedDayIds = it.failedDayIds + dayIds)
+    private fun cancelHydration() {
+        hydrationVersion++
+        hydrationJob?.cancel()
+        hydrationJob = null
+        mutableState.update { it.copy(loadingDayIds = emptySet()) }
+    }
+
+    private fun hydrateRange() {
+        if (refreshJob?.isActive == true || hydrationJob?.isActive == true) return
+        val version = ++hydrationVersion
+        val input = state.value.snapshot?.let { snapshot ->
+            TimelineHydrationInput(
+                snapshot = snapshot,
+                requestedDays = requestedDays ?: return,
+                failedDayIds = state.value.failedDayIds,
+            )
+        } ?: return
+        hydrationJob = scope.launch {
+            hydrator.hydrate(input).collect { event ->
+                if (version != hydrationVersion) return@collect
+                when (event) {
+                    is TimelineHydrationEvent.Loading ->
+                        mutableState.update { it.copy(loadingDayIds = event.dayIds) }
+
+                    is TimelineHydrationEvent.Loaded ->
+                        mutableState.update { current ->
+                            current.copy(
+                                snapshot = current.snapshot?.let {
+                                    TimelineSnapshotAssembler.mergeLoadedItems(
+                                        snapshot = it,
+                                        items = event.items,
+                                        loadedDayIds = event.dayIds,
+                                    )
+                                },
+                                loadingDayIds = emptySet(),
+                            )
+                        }
+
+                    is TimelineHydrationEvent.Failed ->
+                        mutableState.update {
+                            it.copy(
+                                loadingDayIds = emptySet(),
+                                failedDayIds = it.failedDayIds + event.dayIds,
+                            )
+                        }
+                }
+            }
+            if (version == hydrationVersion) hydrationJob = null
         }
     }
 }
