@@ -5,11 +5,15 @@ import com.syrok0010.nextgallery.core.session.AccountCredentials
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -20,6 +24,7 @@ internal data class TimelineWorkflowState(
 )
 
 /** Loads the remote timeline structure and hydrates its visible ranges. */
+@OptIn(FlowPreview::class)
 internal class TimelineWorkflow(
     private val credentials: AccountCredentials,
     private val source: RemoteTimelineSource,
@@ -34,8 +39,21 @@ internal class TimelineWorkflow(
     private var hydrationVersion = 0L
     private var generation = 0L
     private val hydrator = TimelineHydrator(credentials, source)
+    private val hydrationRequests = Channel<HydrationRequest?>(Channel.UNLIMITED)
 
     init {
+        scope.launch {
+            hydrationRequests
+                .receiveAsFlow()
+                .debounce { request ->
+                    if (request?.debounced == true) debounceMillis else 0L
+                }.collectLatest { request ->
+                    hydrationJob?.cancel()
+                    if (request == null || refreshJob?.isActive == true) return@collectLatest
+                    val version = ++hydrationVersion
+                    hydrationJob = scope.launch { hydrate(request, version) }
+                }
+        }
         refresh()
     }
 
@@ -79,7 +97,9 @@ internal class TimelineWorkflow(
             } finally {
                 if (currentGeneration == generation) {
                     refreshJob = null
-                    hydrateRange()
+                    requestedDays?.let {
+                        hydrationRequests.trySend(HydrationRequest(it, debounced = false))
+                    }
                 }
             }
         }
@@ -88,22 +108,10 @@ internal class TimelineWorkflow(
 
     fun requestDays(dayIds: List<Int>, debounced: Boolean = false) {
         val requested = dayIds.distinct()
-        if (debounced) {
-            cancelHydration()
-            requestedDays = requested
-            val version = ++hydrationVersion
-            hydrationJob = scope.launch {
-                delay(debounceMillis)
-                if (version == hydrationVersion) {
-                    hydrationJob = null
-                    hydrateRange()
-                }
-            }
-        } else {
-            if (requestedDays != requested) cancelHydration()
-            requestedDays = requested
-            hydrateRange()
-        }
+        if (!debounced && requestedDays == requested) return
+        requestedDays = requested
+        mutableState.update { it.copy(loadingDayIds = emptySet()) }
+        hydrationRequests.trySend(HydrationRequest(requested, debounced))
     }
 
     private fun cancelHydration() {
@@ -111,49 +119,48 @@ internal class TimelineWorkflow(
         hydrationJob?.cancel()
         hydrationJob = null
         mutableState.update { it.copy(loadingDayIds = emptySet()) }
+        hydrationRequests.trySend(null)
     }
 
-    private fun hydrateRange() {
-        if (refreshJob?.isActive == true || hydrationJob?.isActive == true) return
-        val version = ++hydrationVersion
+    private suspend fun hydrate(request: HydrationRequest, version: Long) {
         val input = state.value.snapshot?.let { snapshot ->
             TimelineHydrationInput(
                 snapshot = snapshot,
-                requestedDays = requestedDays ?: return,
+                requestedDays = request.dayIds,
                 failedDayIds = state.value.failedDayIds,
             )
         } ?: return
-        hydrationJob = scope.launch {
-            hydrator.hydrate(input).collect { event ->
-                if (version != hydrationVersion) return@collect
-                when (event) {
-                    is TimelineHydrationEvent.Loading ->
-                        mutableState.update { it.copy(loadingDayIds = event.dayIds) }
+        hydrator.hydrate(input).collect { event ->
+            if (version != hydrationVersion) return@collect
+            when (event) {
+                is TimelineHydrationEvent.Loading ->
+                    mutableState.update { it.copy(loadingDayIds = event.dayIds) }
 
-                    is TimelineHydrationEvent.Loaded ->
-                        mutableState.update { current ->
-                            current.copy(
-                                snapshot = current.snapshot?.let {
-                                    TimelineSnapshotAssembler.mergeLoadedItems(
-                                        snapshot = it,
-                                        items = event.items,
-                                        loadedDayIds = event.dayIds,
-                                    )
-                                },
-                                loadingDayIds = emptySet(),
-                            )
-                        }
+                is TimelineHydrationEvent.Loaded ->
+                    mutableState.update { current ->
+                        current.copy(
+                            snapshot = current.snapshot?.let {
+                                TimelineSnapshotAssembler.mergeLoadedItems(
+                                    snapshot = it,
+                                    items = event.items,
+                                    loadedDayIds = event.dayIds,
+                                )
+                            },
+                            loadingDayIds = emptySet(),
+                        )
+                    }
 
-                    is TimelineHydrationEvent.Failed ->
-                        mutableState.update {
-                            it.copy(
-                                loadingDayIds = emptySet(),
-                                failedDayIds = it.failedDayIds + event.dayIds,
-                            )
-                        }
-                }
+                is TimelineHydrationEvent.Failed ->
+                    mutableState.update {
+                        it.copy(
+                            loadingDayIds = emptySet(),
+                            failedDayIds = it.failedDayIds + event.dayIds,
+                        )
+                    }
             }
-            if (version == hydrationVersion) hydrationJob = null
         }
+        if (version == hydrationVersion) hydrationJob = null
     }
+
+    private data class HydrationRequest(val dayIds: List<Int>, val debounced: Boolean)
 }
