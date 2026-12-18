@@ -56,7 +56,6 @@ import com.syrok0010.nextgallery.feature.images.MediaImagePurpose
 import com.syrok0010.nextgallery.feature.images.MediaImageRequestFactory
 import java.time.LocalDate
 import java.time.YearMonth
-import org.koin.compose.koinInject
 
 @Composable
 internal fun MediaDayHeader(dayId: Int, modifier: Modifier = Modifier) {
@@ -127,14 +126,14 @@ internal fun MediaSlotTile(
     onSelect: (MediaItem) -> Unit,
     /** Null where the screen has no selection mode. */
     selection: MediaSelection? = null,
-    selectionActive: Boolean = selection?.active == true,
+    selectionActive: Boolean,
     /** Reads snapshot state, so only tiles whose activity changed recompose. */
     tileActivity: (MediaItem) -> MediaTileActivity? = { null },
     showBadges: Boolean = true,
     trackBounds: Boolean = true,
     imagePurpose: MediaImagePurpose = MediaImagePurpose.TimelineThumbnail,
-    labels: MediaTileLabels = rememberMediaTileLabels(),
-    requestFactory: MediaImageRequestFactory = koinInject(),
+    labels: MediaTileLabels,
+    requestFactory: MediaImageRequestFactory,
 ) {
     val item = slot.mediaItem
 
