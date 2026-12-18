@@ -15,8 +15,9 @@ import com.syrok0010.nextgallery.feature.timeline.TimelineWorkflow
 import com.syrok0010.nextgallery.feature.timeline.TimelineWorkflowState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
@@ -29,7 +30,7 @@ import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.sync.Mutex
 
 /** Owns a session's indexers and publishes their reconciled canonical media identities. */
-@OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
+@OptIn(ExperimentalCoroutinesApi::class)
 internal class MediaLibraryCoordinator(
     private val index: MediaLibraryIndex,
     private val credentials: AccountCredentials,
@@ -60,6 +61,7 @@ internal class MediaLibraryCoordinator(
                     snapshot to items
                 }.mapLatest { (snapshot, items) ->
                     val library = projectMediaLibrary(items, snapshot?.items.orEmpty())
+                    currentCoroutineContext().ensureActive()
                     if (remote.state.value.snapshot === snapshot) index.publish(library.items)
                     ProjectedLibrary(snapshot, library)
                 }.flowOn(Dispatchers.Default)

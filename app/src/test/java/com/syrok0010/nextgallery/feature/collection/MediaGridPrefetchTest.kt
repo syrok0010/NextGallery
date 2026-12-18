@@ -96,6 +96,22 @@ class MediaGridPrefetchTest {
     }
 
     @Test
+    fun `scan limit bounds mediaAfter and mediaBefore symmetrically`() {
+        val layout = layoutOf(*(0 until 10).map { localSlot("l$it", it) }.toTypedArray())
+
+        assertTrue(layout.mediaAfter(slotIndex = 2, limit = 5, scanLimit = 0).isEmpty())
+        assertTrue(layout.mediaBefore(slotIndex = 5, limit = 5, scanLimit = 0).isEmpty())
+        assertEquals(
+            listOf(MediaId("l3"), MediaId("l4")),
+            layout.mediaAfter(slotIndex = 2, limit = 5, scanLimit = 2).map(MediaItem::mediaId),
+        )
+        assertEquals(
+            listOf(MediaId("l4"), MediaId("l3")),
+            layout.mediaBefore(slotIndex = 5, limit = 5, scanLimit = 2).map(MediaItem::mediaId),
+        )
+    }
+
+    @Test
     fun `stale visible slots past shrunk layout size are safely handled`() {
         val layout = layoutOf(*(0 until 20).map { localSlot("l$it", it) }.toTypedArray())
 
