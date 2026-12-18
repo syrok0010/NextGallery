@@ -139,11 +139,7 @@ internal fun MediaSlotTile(
     val item = slot.mediaItem
 
     if (item == null) {
-        PlaceholderMediaTile(
-            cloudCopyDescription = labels.cloudCopy,
-            showBadges = showBadges,
-            dense = dense,
-        )
+        PlaceholderMediaTile()
     } else if (dense && !selectionActive) {
         DenseMediaTile(
             item = item,
@@ -186,30 +182,12 @@ internal fun MediaSlotTile(
 }
 
 @Composable
-private fun PlaceholderMediaTile(
-    cloudCopyDescription: String,
-    showBadges: Boolean,
-    dense: Boolean,
-) {
-    val modifier = if (dense) {
-        Modifier
+private fun PlaceholderMediaTile() {
+    Box(
+        modifier = Modifier
             .aspectRatio(1f)
-            .background(MaterialTheme.colorScheme.surfaceVariant)
-    } else {
-        Modifier
-            .aspectRatio(1f)
-            .background(MaterialTheme.colorScheme.surfaceVariant)
-            .copyAvailabilitySemantics(cloudCopyDescription)
-    }
-    Box(modifier = modifier) {
-        if (showBadges) {
-            RemoteCloudIndicator(
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(5.dp),
-            )
-        }
-    }
+            .background(MaterialTheme.colorScheme.surfaceVariant),
+    )
 }
 
 /**
@@ -458,11 +436,6 @@ private fun Modifier.selectionTileTransform(
         clip = imageCorner > 0.dp
     }
 }
-
-private fun Modifier.copyAvailabilitySemantics(description: String): Modifier =
-    semantics {
-        stateDescription = description
-    }
 
 private class TimelineTileCoordinates {
     var coordinates: LayoutCoordinates? = null
