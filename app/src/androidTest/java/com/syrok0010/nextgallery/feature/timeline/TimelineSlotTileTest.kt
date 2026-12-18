@@ -22,6 +22,7 @@ import com.syrok0010.nextgallery.di.MediaTestContext
 import com.syrok0010.nextgallery.feature.collection.MediaSlot
 import com.syrok0010.nextgallery.feature.collection.MediaSlotKey
 import com.syrok0010.nextgallery.feature.collection.MediaSlotTile
+import com.syrok0010.nextgallery.feature.collection.rememberMediaTileLabels
 import com.syrok0010.nextgallery.feature.images.MediaImageRequestFactory
 import com.syrok0010.nextgallery.string
 import org.junit.Assert.assertEquals
@@ -187,6 +188,8 @@ class TimelineSlotTileTest {
                         ),
                         registerTimelineTile = { _, _ -> noOpUnregister },
                         onSelect = {},
+                        selectionActive = false,
+                        labels = rememberMediaTileLabels(),
                         requestFactory = MediaImageRequestFactory(
                             InstrumentationRegistry.getInstrumentation().targetContext,
                             SessionStore(
