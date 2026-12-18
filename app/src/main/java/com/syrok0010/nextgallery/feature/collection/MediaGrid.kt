@@ -78,7 +78,7 @@ internal fun MediaGrid(
                     is MediaGridItem.Slot -> GridItemSpan(1)
                 }
             },
-        ) { _, item ->
+        ) { index, item ->
             when (item) {
                 is MediaGridItem.DayHeader -> MediaDayHeader(item.dayId)
 
@@ -93,7 +93,8 @@ internal fun MediaGrid(
                     tileActivity = tileActivity,
                     showBadges = zoomLevel.showBadges,
                     dense = !zoomLevel.opensViewerOnTap,
-                    deferUncachedImage = deferUncachedImages,
+                    deferUncachedImage = deferUncachedImages &&
+                        !isFlingAnchorTile(index, zoomLevel.columns),
                     imagePurpose = zoomLevel.imagePurpose,
                     labels = tileLabels,
                     requestFactory = requestFactory,

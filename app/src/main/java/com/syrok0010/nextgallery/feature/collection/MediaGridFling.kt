@@ -59,10 +59,21 @@ internal class FastFlingTracker(
     }
 
     private companion object {
-        const val ENTER_ROWS_PER_SECOND = 25.0
-        const val EXIT_ROWS_PER_SECOND = 12.0
+        const val ENTER_ROWS_PER_SECOND = 28.0
+        const val EXIT_ROWS_PER_SECOND = 18.0
         const val MIN_ENTER_ROWS = 3
     }
+}
+
+/**
+ * Selects roughly 1 in [columns] - 1 tiles as live anchors during fast fling so the grid shows
+ * sparse orientation photos evenly distributed across every column instead of a solid grey wall,
+ * while keeping ~90% of tiles deferred.
+ */
+internal fun isFlingAnchorTile(gridIndex: Int, columns: Int): Boolean {
+    if (gridIndex < 0) return false
+    val stride = (columns - 1).coerceAtLeast(1)
+    return gridIndex % stride == 0
 }
 
 @Composable
@@ -96,4 +107,4 @@ internal fun rememberMediaGridFastFling(gridState: LazyGridState, columns: Int):
     return fastFling
 }
 
-private const val FAST_FLING_SETTLE_DELAY_MILLIS = 80L
+private const val FAST_FLING_SETTLE_DELAY_MILLIS = 40L
