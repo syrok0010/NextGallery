@@ -57,23 +57,15 @@ class TimelineSlotTileTest {
     }
 
     @Test
-    fun remotePlaceholderShowsDecorativeCloudIndicatorAndExposesCloudCopyOnTile() {
+    fun remotePlaceholderRendersWithoutCloudIndicator() {
         showSlot(mediaItem = null)
 
-        val indicator = composeRule
-            .onNodeWithTag(CLOUD_INDICATOR_TAG, useUnmergedTree = true)
-            .assertIsDisplayed()
-            .fetchSemanticsNode()
-
-        assertFalse(indicator.config.contains(SemanticsActions.OnClick))
-        assertFalse(indicator.config.contains(SemanticsProperties.ContentDescription))
         composeRule
-            .onNode(
-                SemanticsMatcher.expectValue(
-                    SemanticsProperties.StateDescription,
-                    CLOUD_COPY_DESCRIPTION,
-                ),
-            ).assertIsDisplayed()
+            .onNodeWithTag(CLOUD_INDICATOR_TAG, useUnmergedTree = true)
+            .assertDoesNotExist()
+        composeRule
+            .onNodeWithTag(LOCAL_INDICATOR_TAG, useUnmergedTree = true)
+            .assertDoesNotExist()
     }
 
     @Test
