@@ -15,6 +15,9 @@ internal sealed interface NextGalleryRoute : NavKey {
     data object Transfers : NextGalleryRoute
 
     @Serializable
+    data object FreeSpace : NextGalleryRoute
+
+    @Serializable
     data object Albums : NextGalleryRoute
 
     @Serializable
@@ -27,6 +30,8 @@ internal sealed interface NextGalleryRoute : NavKey {
             Albums -> "albums"
 
             Transfers -> "transfers"
+
+            FreeSpace -> "free-space"
 
             is Album ->
                 when (val location = location) {

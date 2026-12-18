@@ -37,6 +37,26 @@ class LogoutMenuTest {
         )
     }
 
+    @Test fun freeSpaceMenuOpensTheFreeSpaceScreen() {
+        val navigator = AppNavigator()
+        rule.setContent {
+            NextGalleryTheme {
+                LibraryHeader(
+                    destination = TopLevelDestination.Photos,
+                    onRefresh = {},
+                    onLogout = {},
+                    navigator = navigator,
+                )
+            }
+        }
+        rule.onNodeWithContentDescription(string(R.string.library_menu)).performClick()
+        rule.onNodeWithText(string(R.string.free_space_title)).performClick()
+        assertEquals(
+            NavigationCommand.Open(NextGalleryRoute.FreeSpace),
+            navigator.commands.value.single().command,
+        )
+    }
+
     @Test fun openMenuDisablesLogoutWhenOperationStartsAndEnablesItWhenFinished() {
         val running = mutableStateOf(false)
         var logouts = 0

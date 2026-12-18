@@ -82,7 +82,10 @@ internal class MediaLibraryCoordinator(
         }
     }
 
-    override suspend fun removeLocalCopies(uris: Set<String>) = localMedia.removeLocalCopies(uris)
+    override suspend fun removeLocalCopies(uris: Set<String>) {
+        localMedia.removeLocalCopies(uris)
+        index.forgetLocalCopies(uris)
+    }
 
     override fun removeRemoteCopies(fileIds: Set<Long>) {
         index.forgetRemote(fileIds)

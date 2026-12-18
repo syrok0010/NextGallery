@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.automirrored.filled.ExitToApp
@@ -101,6 +102,14 @@ internal fun LibraryHeader(
                         onClick = {
                             menu = false
                             navigator.open(NextGalleryRoute.Transfers)
+                        },
+                    )
+                    DropdownMenuItem(
+                        leadingIcon = { Icon(Icons.Default.Delete, contentDescription = null) },
+                        text = { Text(stringResource(R.string.free_space_title)) },
+                        onClick = {
+                            menu = false
+                            navigator.open(NextGalleryRoute.FreeSpace)
                         },
                     )
                     DropdownMenuItem(
