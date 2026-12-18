@@ -34,6 +34,7 @@ internal class TimelineWorkflow(
     private var refreshJob: Job? = null
     private var hydrationJob: Job? = null
     private var requestedDays: List<Int>? = null
+    private var lastRequest: HydrationRequest? = null
     private var hydrationVersion = 0L
     private var generation = 0L
     private val hydrationRequests = Channel<HydrationRequest?>(Channel.UNLIMITED)
@@ -46,6 +47,7 @@ internal class TimelineWorkflow(
                     if (request?.debounced == true) debounceMillis else 0L
                 }.collectLatest { request ->
                     hydrationJob?.cancel()
+                    mutableState.update { it.copy(loadingDayIds = emptySet()) }
                     if (request == null || refreshJob?.isActive == true) return@collectLatest
                     val version = ++hydrationVersion
                     hydrationJob = scope.launch { hydrate(request, version) }
@@ -95,7 +97,9 @@ internal class TimelineWorkflow(
                 if (currentGeneration == generation) {
                     refreshJob = null
                     requestedDays?.let {
-                        hydrationRequests.trySend(HydrationRequest(it, debounced = false))
+                        val request = HydrationRequest(it, debounced = false)
+                        lastRequest = request
+                        hydrationRequests.trySend(request)
                     }
                 }
             }
@@ -105,14 +109,16 @@ internal class TimelineWorkflow(
 
     fun requestDays(dayIds: List<Int>, debounced: Boolean = false) {
         val requested = dayIds.distinct()
-        if (!debounced && requestedDays == requested) return
+        val request = HydrationRequest(requested, debounced)
+        if (!debounced && lastRequest == request) return
         requestedDays = requested
-        mutableState.update { it.copy(loadingDayIds = emptySet()) }
-        hydrationRequests.trySend(HydrationRequest(requested, debounced))
+        lastRequest = request
+        hydrationRequests.trySend(request)
     }
 
     private fun cancelHydration() {
         hydrationVersion++
+        lastRequest = null
         hydrationJob?.cancel()
         hydrationJob = null
         mutableState.update { it.copy(loadingDayIds = emptySet()) }
@@ -120,14 +126,12 @@ internal class TimelineWorkflow(
     }
 
     private suspend fun hydrate(request: HydrationRequest, version: Long) {
-        var currentSnapshot = state.value.snapshot ?: return
-        var failedDayIds = state.value.failedDayIds
-
         while (version == hydrationVersion) {
+            val snapshot = state.value.snapshot ?: return
             val dayIds = nextDayBatch(
                 requestedDays = request.dayIds,
-                snapshot = currentSnapshot,
-                failedDayIds = failedDayIds,
+                snapshot = snapshot,
+                failedDayIds = state.value.failedDayIds,
             )
             if (dayIds.isEmpty()) return
 
@@ -136,11 +140,6 @@ internal class TimelineWorkflow(
             try {
                 val items = source.loadTimelineDays(credentials, dayIds)
                 if (version != hydrationVersion) return
-                currentSnapshot = TimelineSnapshotAssembler.mergeLoadedItems(
-                    snapshot = currentSnapshot,
-                    items = items,
-                    loadedDayIds = requestedDayIds,
-                )
                 mutableState.update { current ->
                     current.copy(
                         snapshot = current.snapshot?.let {
@@ -157,7 +156,6 @@ internal class TimelineWorkflow(
                 throw cancelled
             } catch (_: Exception) {
                 if (version != hydrationVersion) return
-                failedDayIds += requestedDayIds
                 mutableState.update {
                     it.copy(
                         loadingDayIds = emptySet(),

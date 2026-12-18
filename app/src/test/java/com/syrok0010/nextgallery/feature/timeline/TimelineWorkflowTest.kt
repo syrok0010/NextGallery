@@ -120,6 +120,21 @@ class TimelineWorkflowTest {
         assertEquals(initial + (76..100).toSet(), workflow.state.value.snapshot!!.loadedDayIds)
     }
 
+    @Test fun `immediate viewport preempts pending debounced request for the same days`() = runTest {
+        val source = Source(days = (10..40).map { TimelineDay(it, 1) })
+        val workflow = TimelineWorkflow(credentials(), source, backgroundScope, debounceMillis = DEBOUNCE)
+        runCurrent()
+
+        workflow.requestDays(listOf(38), debounced = true)
+        advanceTimeBy(DEBOUNCE / 2)
+        runCurrent()
+        assertFalse(38 in workflow.state.value.snapshot!!.loadedDayIds)
+
+        workflow.requestDays(listOf(38), debounced = false)
+        runCurrent()
+        assertTrue(38 in workflow.state.value.snapshot!!.loadedDayIds)
+    }
+
     @Test fun `new immediate viewport cancels obsolete hydration`() = runTest {
         val source = Source(days = (10..40).map { TimelineDay(it, 1) })
         val obsolete = CompletableDeferred<Unit>()
