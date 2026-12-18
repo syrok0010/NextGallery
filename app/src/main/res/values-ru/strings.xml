@@ -247,6 +247,7 @@
     <string name="uploads_conflict">Имя занято другим файлом</string>
     <string name="uploads_failed">Ошибка: %1$s</string>
     <string name="uploads_cancelled">Отменён</string>
+    <string name="upload_stopped_by_user">Остановлено в системном диспетчере задач</string>
     <string name="uploads_retry_actions">Повторить действие</string>
     <string name="upload_existing_count">Уже в облаке: %1$d</string>
     <string name="upload_cancelled_count">Отменено: %1$d</string>

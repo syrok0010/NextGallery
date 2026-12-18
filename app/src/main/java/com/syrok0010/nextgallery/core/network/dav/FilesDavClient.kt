@@ -88,7 +88,9 @@ class FilesDavClient(
                 .addPathSegment(user)
                 .build()
             transport.baseClient.newCall(request).awaitUse { response ->
-                if (response.code != 207) throw DavHttpException(response.code, SEARCH)
+                if (response.code != 207) {
+                    throw DavHttpException(response.code, SEARCH, response.headers["Retry-After"])
+                }
                 val body = response.body.byteStream()
                 body.use {
                     withMultistatusResponses(
@@ -130,7 +132,11 @@ class FilesDavClient(
 
                     response.code == 404 || response.code == 412 -> ReadFileResult.Changed
 
-                    else -> throw DavHttpException(response.code, GET)
+                    else -> throw DavHttpException(
+                        response.code,
+                        GET,
+                        response.headers["Retry-After"],
+                    )
                 }
             }
         }

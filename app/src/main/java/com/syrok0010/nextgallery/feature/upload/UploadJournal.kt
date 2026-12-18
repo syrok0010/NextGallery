@@ -80,10 +80,25 @@ internal class UploadJournal(private val db: UploadQueueDatabase) {
                 (ids == null || it.id in ids) && it.hasAttention && it.unfinished
             }.map { job ->
                 job.copy(
-                    state = if (job.receipt == null) TransferState.Uncertain else job.state,
+                    state = if (job.receipt == null) TransferState.Uncertain else TransferState.Accepted,
                     problem = null,
                     httpStatus = null,
                     steps = job.steps.mapValues { (_, state) -> if (state == StepState.Attention) StepState.Pending else state },
+                    executor = null,
+                    revision = job.revision + 1,
+                    seen = false,
+                )
+            },
+        )
+    }
+
+    /** Marks claims stopped by the system Task Manager; only a later user retry makes them runnable. */
+    suspend fun stop(executor: String) = db.withTransaction {
+        dao.update(
+            dao.jobs().filter { it.executor == executor && it.unfinished }.map { job ->
+                job.copy(
+                    state = TransferState.Stopped,
+                    problem = UploadProblem.Stopped,
                     executor = null,
                     revision = job.revision + 1,
                     seen = false,
