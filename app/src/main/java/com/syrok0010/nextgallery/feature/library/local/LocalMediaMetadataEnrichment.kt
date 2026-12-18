@@ -2,13 +2,11 @@ package com.syrok0010.nextgallery.feature.library.local
 
 import com.syrok0010.nextgallery.core.database.LocalMediaMetadataDao
 import com.syrok0010.nextgallery.core.database.LocalMediaMetadataEntity
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
 import java.util.TimeZone
+import java.util.concurrent.atomic.AtomicInteger
 
 /** One scan owns the cache view; failed file reads are retried on the next scan. */
 internal class LocalMediaMetadataEnrichment(
@@ -35,13 +33,24 @@ internal class LocalMediaMetadataEnrichment(
         batch: List<LocalMediaMetadata>,
         fallback: (LocalMediaMetadata) -> LocalMediaMetadata,
     ): List<LocalMediaMetadata> {
-        val semaphore = Semaphore(EXIF_CONCURRENCY)
-        val results = coroutineScope {
-            batch.map { metadata ->
-                async {
-                    semaphore.withPermit { enrichOne(metadata, fallback) }
+        if (batch.isEmpty()) return emptyList()
+        val slots = arrayOfNulls<EnrichmentResult>(batch.size)
+        val nextIndex = AtomicInteger(0)
+        val workerCount = minOf(EXIF_CONCURRENCY, batch.size)
+        coroutineScope {
+            repeat(workerCount) {
+                launch {
+                    while (true) {
+                        val index = nextIndex.getAndIncrement()
+                        if (index >= batch.size) break
+                        slots[index] = enrichOne(batch[index], fallback)
+                    }
                 }
-            }.awaitAll()
+            }
+        }
+        val results = ArrayList<EnrichmentResult>(batch.size)
+        for (slot in slots) {
+            results += checkNotNull(slot)
         }
         val entries = results.mapNotNull { it.cacheUpdate }
         if (entries.isNotEmpty()) cache?.upsert(entries)
@@ -77,7 +86,7 @@ internal class LocalMediaMetadataEnrichment(
     }
 
     private companion object {
-        const val EXIF_CONCURRENCY = 12
+        const val EXIF_CONCURRENCY = 4
     }
 }
 
