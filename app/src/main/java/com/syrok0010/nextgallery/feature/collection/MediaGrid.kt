@@ -9,6 +9,9 @@ import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.platform.testTag
@@ -29,6 +32,10 @@ internal fun MediaGrid(
     requestFactory: MediaImageRequestFactory = koinInject(),
 ) {
     val drag = selection?.let { rememberGridDragSelection(it, gridState, layout) }
+    val tileLabels = rememberMediaTileLabels()
+    val selectionActive by remember(selection) {
+        derivedStateOf { selection?.active == true }
+    }
     LazyVerticalGrid(
         columns = GridCells.Fixed(zoomLevel.columns),
         state = gridState,
@@ -47,6 +54,20 @@ internal fun MediaGrid(
         itemsIndexed(
             items = layout.items,
             key = { _, item -> item.key },
+            contentType = { _, item ->
+                when (item) {
+                    is MediaGridItem.DayHeader -> CONTENT_TYPE_DAY_HEADER
+
+                    is MediaGridItem.MonthHeader -> CONTENT_TYPE_MONTH_HEADER
+
+                    is MediaGridItem.Slot ->
+                        if (item.slot.mediaItem == null) {
+                            CONTENT_TYPE_PLACEHOLDER_TILE
+                        } else {
+                            CONTENT_TYPE_MEDIA_TILE
+                        }
+                }
+            },
             span = { _, item ->
                 when (item) {
                     is MediaGridItem.DayHeader,
@@ -67,12 +88,20 @@ internal fun MediaGrid(
                     registerTimelineTile = registerTimelineTile,
                     onSelect = onSelect,
                     selection = selection,
+                    selectionActive = selectionActive,
                     tileActivity = tileActivity,
                     showBadges = zoomLevel.showBadges,
+                    trackBounds = zoomLevel.opensViewerOnTap,
                     imagePurpose = zoomLevel.imagePurpose,
+                    labels = tileLabels,
                     requestFactory = requestFactory,
                 )
             }
         }
     }
 }
+
+private const val CONTENT_TYPE_DAY_HEADER = 0
+private const val CONTENT_TYPE_MONTH_HEADER = 1
+private const val CONTENT_TYPE_PLACEHOLDER_TILE = 2
+private const val CONTENT_TYPE_MEDIA_TILE = 3
