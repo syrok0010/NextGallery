@@ -3,11 +3,13 @@ package com.syrok0010.nextgallery.feature.images
 import com.syrok0010.nextgallery.core.session.AccountCredentials
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
 
 internal class ThumbnailBatchRunner(
     private val registry: ThumbnailRequestRegistry,
@@ -43,7 +45,9 @@ internal class ThumbnailBatchRunner(
         } catch (_: Exception) {
             // Keys delivered before the failure stay available; the rest are unavailable.
         } finally {
-            registry.completeRemaining(batch, active)
+            withContext(NonCancellable) {
+                registry.completeRemaining(batch, active)
+            }
         }
     }
 }
