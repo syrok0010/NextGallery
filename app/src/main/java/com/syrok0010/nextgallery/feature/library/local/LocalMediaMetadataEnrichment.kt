@@ -5,6 +5,8 @@ import com.syrok0010.nextgallery.core.database.LocalMediaMetadataEntity
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.serialization.json.Json
 import java.util.TimeZone
 
@@ -33,10 +35,13 @@ internal class LocalMediaMetadataEnrichment(
         batch: List<LocalMediaMetadata>,
         fallback: (LocalMediaMetadata) -> LocalMediaMetadata,
     ): List<LocalMediaMetadata> {
-        val results = batch.chunked(8).flatMap { chunk ->
-            coroutineScope {
-                chunk.map { metadata -> async { enrichOne(metadata, fallback) } }.awaitAll()
-            }
+        val semaphore = Semaphore(EXIF_CONCURRENCY)
+        val results = coroutineScope {
+            batch.map { metadata ->
+                async {
+                    semaphore.withPermit { enrichOne(metadata, fallback) }
+                }
+            }.awaitAll()
         }
         val entries = results.mapNotNull { it.cacheUpdate }
         if (entries.isNotEmpty()) cache?.upsert(entries)
@@ -49,7 +54,7 @@ internal class LocalMediaMetadataEnrichment(
         fallback: (LocalMediaMetadata) -> LocalMediaMetadata,
     ): EnrichmentResult {
         val version = versions[metadata.volumeName]
-        val fingerprint = Json.encodeToString(metadata) + "|" + version + "|" + timeZone
+        val fingerprint = metadata.fingerprint(version, timeZone)
         val previous = cached[metadata.contentUri]
         val reusable = version != null && metadata.generationModified != null
         val unchanged = reusable && previous?.fingerprint == fingerprint && previous.exifComplete
@@ -70,7 +75,30 @@ internal class LocalMediaMetadataEnrichment(
     suspend fun finish() {
         cached.keys.filterNot { it in seen }.forEach { cache?.delete(it) }
     }
+
+    private companion object {
+        const val EXIF_CONCURRENCY = 12
+    }
 }
+
+private fun LocalMediaMetadata.fingerprint(version: String?, timeZone: String): String =
+    buildString(128) {
+        append(contentUri).append('|')
+        append(displayName).append('|')
+        append(mimeType).append('|')
+        append(width).append('x').append(height).append('|')
+        append(sizeBytes).append('|')
+        append(dateTakenMillis).append('|')
+        append(dateModifiedSeconds).append('|')
+        append(dateAddedSeconds).append('|')
+        append(durationMillis).append('|')
+        append(isVideo).append('|')
+        append(generationModified).append('|')
+        append(volumeName).append('|')
+        append(relativePath).append('|')
+        append(version).append('|')
+        append(timeZone)
+    }
 
 private data class EnrichmentResult(
     val metadata: LocalMediaMetadata,

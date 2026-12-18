@@ -33,6 +33,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.serialization.Serializable
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
 
 @Serializable
@@ -101,7 +102,7 @@ class LocalMediaSource(
     private val batchSize: Int = DEFAULT_BATCH_SIZE,
     private val changeDebounce: Duration = DEFAULT_CHANGE_DEBOUNCE,
     private val computationDispatcher: CoroutineDispatcher = Dispatchers.Default,
-    private val publicationInterval: Duration = 250.milliseconds,
+    private val publicationInterval: Duration = 1.seconds,
 ) {
     // Serialize projection writes with trash, never with the MediaStore read itself.
     private val writes = Mutex()
