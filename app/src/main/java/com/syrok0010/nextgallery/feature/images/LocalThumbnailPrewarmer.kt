@@ -12,8 +12,10 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -32,18 +34,22 @@ internal class LocalThumbnailPrewarmer(
     private val verifiedKeys = HashSet<String>()
 
     @OptIn(FlowPreview::class)
-    suspend fun run(items: Flow<List<MediaItem>>) {
+    suspend fun run(items: Flow<List<MediaItem>>, paused: Flow<Boolean> = flowOf(false)) {
         if (withContext(warmupDispatcher) { diskCache.isPrewarmCompleted() }) return
         coroutineScope {
             launch {
-                items
-                    .distinctUntilChanged { a, b -> a === b }
-                    .debounce(SETTLE_DELAY_MILLIS)
-                    .collectLatest { list ->
-                        if (warm(list)) {
-                            this@launch.cancel()
-                        }
+                combine(
+                    items.distinctUntilChanged { a, b -> a === b },
+                    paused.distinctUntilChanged(),
+                ) { list, isPaused ->
+                    if (isPaused) null else list
+                }.debounce { list ->
+                    if (list == null) 0L else SETTLE_DELAY_MILLIS
+                }.collectLatest { list ->
+                    if (list != null && warm(list)) {
+                        this@launch.cancel()
                     }
+                }
             }
         }
     }

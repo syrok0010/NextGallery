@@ -42,6 +42,7 @@ import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
 import androidx.navigation3.ui.NavDisplay
 import com.syrok0010.nextgallery.R
 import com.syrok0010.nextgallery.app.library.LibraryPublicationStore
+import com.syrok0010.nextgallery.feature.library.MediaLibraryIndex
 import com.syrok0010.nextgallery.core.session.SessionUiState
 import com.syrok0010.nextgallery.core.ui.theme.NextGalleryTheme
 import com.syrok0010.nextgallery.di.AuthenticatedGraph
@@ -171,9 +172,13 @@ private fun AuthenticatedApp(navigator: AppNavigator, onLogout: () -> Unit) {
     val navigationLifecycle = LocalLifecycleOwner.current.lifecycle
     val prewarmer = koinInject<LocalThumbnailPrewarmer>()
     val publication = koinInject<LibraryPublicationStore>()
-    LaunchedEffect(prewarmer, publication, navigationLifecycle) {
+    val libraryIndex = koinInject<MediaLibraryIndex>()
+    LaunchedEffect(prewarmer, publication, libraryIndex, navigationLifecycle) {
         navigationLifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            prewarmer.run(publication.state.map { it.library.items })
+            prewarmer.run(
+                items = publication.state.map { it.library.items },
+                paused = libraryIndex.localStatus.map { it.loading },
+            )
         }
     }
     LaunchedEffect(navigator, navigationLifecycle) {

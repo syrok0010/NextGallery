@@ -47,7 +47,9 @@ internal fun MediaGridPanel(
     MediaGridPrefetchEffect(
         layout = layout,
         zoomLevel = settledLevel,
-        enabled = !scrollIndicator.isDragging && !zoomState.isGestureActive,
+        enabled = !scrollIndicator.isDragging &&
+            !zoomState.isGestureActive &&
+            settledLevel.prefetchLocalThumbnails,
     )
 
     LaunchedEffect(layout) {
