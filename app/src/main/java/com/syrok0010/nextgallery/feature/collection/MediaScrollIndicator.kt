@@ -5,7 +5,6 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
@@ -154,18 +153,20 @@ internal fun MediaScrollIndicator(
             )
         }
 
-        Row(
+        Box(
             modifier = Modifier
                 .align(Alignment.TopEnd)
                 .then(handleOffset)
                 .height(TimelineScrollHandleHeight)
                 .wrapContentWidth(Alignment.End),
-            verticalAlignment = Alignment.CenterVertically,
+            contentAlignment = Alignment.CenterEnd,
         ) {
             TimelineScrollTooltip(
                 dayId = { state.dayId },
                 isVisible = { state.isTooltipVisible },
-                modifier = Modifier.testTag("media_scroll_tooltip"),
+                modifier = Modifier
+                    .padding(end = TimelineScrollTooltipEndPadding)
+                    .testTag("media_scroll_tooltip"),
             )
 
             Box(
@@ -264,7 +265,6 @@ private fun TimelineScrollTooltip(
     Text(
         text = label,
         modifier = modifier
-            .padding(end = TimelineScrollTooltipEndPadding)
             .background(
                 color = MaterialTheme.colorScheme.inverseSurface,
                 shape = MaterialTheme.shapes.small,
