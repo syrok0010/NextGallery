@@ -22,10 +22,29 @@ import coil3.size.Scale
 import coil3.size.Size as CoilSize
 import kotlin.math.ceil
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+
+/**
+ * Bounded dispatchers for local thumbnail decoding so fast scroll bursts do not spawn dozens of
+ * concurrent 12MP [ImageDecoder] / hardware `MediaCodec` pipelines and starve visible tiles.
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+internal class LocalThumbnailDispatchers(
+    val diskRead: CoroutineDispatcher = Dispatchers.IO.limitedParallelism(MAX_DISK_READS),
+    val imageDecode: CoroutineDispatcher = Dispatchers.IO.limitedParallelism(MAX_IMAGE_DECODES),
+    val videoDecode: CoroutineDispatcher = Dispatchers.IO.limitedParallelism(MAX_VIDEO_DECODES),
+) {
+    private companion object {
+        const val MAX_DISK_READS = 6
+        const val MAX_IMAGE_DECODES = 4
+        const val MAX_VIDEO_DECODES = 2
+    }
+}
 
 /** The local thumbnail path is deliberately separate from the original content URI path. */
 internal data class LocalThumbnailRequest(
@@ -38,23 +57,36 @@ internal class LocalThumbnailFetcher(
     private val data: LocalThumbnailRequest,
     private val options: Options,
     private val diskCache: ThumbnailDiskCache,
+    private val dispatchers: LocalThumbnailDispatchers = LocalThumbnailDispatchers(),
 ) : Fetcher {
     override suspend fun fetch(): FetchResult {
         val canonicalSizePx = diskCache.canonicalSizePx
         val target = localThumbnailTargetSize(options.size, canonicalSizePx)
         val canUseDiskCache = diskCache.supports(target)
 
-        val bitmap = withContext(Dispatchers.IO) {
-            if (canUseDiskCache && options.diskCachePolicy.readEnabled) {
-                diskCache
-                    .decode(
-                        cacheKey = data.cacheKey,
-                        target = target,
-                    )?.let { cached ->
-                        return@withContext cached
-                    }
+        if (canUseDiskCache && options.diskCachePolicy.readEnabled) {
+            val cached = withContext(dispatchers.diskRead) {
+                coroutineContext.ensureActive()
+                diskCache.decode(
+                    cacheKey = data.cacheKey,
+                    target = target,
+                )
             }
+            if (cached != null) {
+                return ImageFetchResult(
+                    image = cached.asImage(),
+                    isSampled = false,
+                    dataSource = DataSource.DISK,
+                )
+            }
+        }
 
+        val resolver = options.context.contentResolver
+        val uri = data.contentUri.toUri()
+        val isVideo = isVideoAsset(resolver, uri, data)
+        val decodeDispatcher = if (isVideo) dispatchers.videoDecode else dispatchers.imageDecode
+
+        val bitmap = withContext(decodeDispatcher) {
             coroutineContext.ensureActive()
             val willWriteDiskCache = canUseDiskCache && options.diskCachePolicy.writeEnabled
             val decodeTarget = if (willWriteDiskCache) {
@@ -63,9 +95,6 @@ internal class LocalThumbnailFetcher(
                 target
             }
 
-            val resolver = options.context.contentResolver
-            val uri = data.contentUri.toUri()
-            val isVideo = isVideoAsset(resolver, uri, data)
             val cancellationSignal = CancellationSignal()
             val cancellationHandle = coroutineContext[Job]
                 ?.invokeOnCompletion { cancellationSignal.cancel() }
@@ -101,13 +130,15 @@ internal class LocalThumbnailFetcher(
         )
     }
 
-    internal class Factory(private val diskCache: ThumbnailDiskCache) :
-        Fetcher.Factory<LocalThumbnailRequest> {
+    internal class Factory(
+        private val diskCache: ThumbnailDiskCache,
+        private val dispatchers: LocalThumbnailDispatchers = LocalThumbnailDispatchers(),
+    ) : Fetcher.Factory<LocalThumbnailRequest> {
         override fun create(
             data: LocalThumbnailRequest,
             options: Options,
             imageLoader: ImageLoader,
-        ): Fetcher = LocalThumbnailFetcher(data, options, diskCache)
+        ): Fetcher = LocalThumbnailFetcher(data, options, diskCache, dispatchers)
     }
 }
 
