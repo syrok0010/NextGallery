@@ -33,6 +33,10 @@ internal fun MediaGridPanel(
     val layout = zoomState.layout
     val settledLevel = zoomState.settledLevel
     val scrollIndicator = rememberMediaScrollIndicatorState(layout = layout, gridState = gridState)
+    val fastFling = rememberMediaGridFastFling(
+        gridState = gridState,
+        columns = settledLevel.columns,
+    )
     val pinchZoomEnabled = remember(scrollIndicator) {
         derivedStateOf { !scrollIndicator.isDragging }
     }
@@ -48,27 +52,29 @@ internal fun MediaGridPanel(
         layout = layout,
         zoomLevel = settledLevel,
         enabled = !scrollIndicator.isDragging &&
+            !fastFling.value &&
             !zoomState.isGestureActive &&
             settledLevel.prefetchLocalThumbnails,
     )
 
     LaunchedEffect(layout) {
-        snapshotFlow { layout.visibleSlots()?.let { it to scrollIndicator.isDragging } }
-            .collect { visible ->
-                val (slotRange, dragging) = visible ?: return@collect
-                onViewportObservation(
-                    MediaViewportObservation(
-                        firstVisibleSlotIndex = slotRange.first,
-                        lastVisibleSlotIndex = slotRange.last,
-                        // Fast scrolling passes many days: only where it stops is loaded.
-                        loadingMode = if (dragging) {
-                            MediaViewportLoadingMode.Debounced
-                        } else {
-                            MediaViewportLoadingMode.Immediate
-                        },
-                    ),
-                )
-            }
+        snapshotFlow {
+            layout.visibleSlots()?.let { it to (scrollIndicator.isDragging || fastFling.value) }
+        }.collect { visible ->
+            val (slotRange, fastScrolling) = visible ?: return@collect
+            onViewportObservation(
+                MediaViewportObservation(
+                    firstVisibleSlotIndex = slotRange.first,
+                    lastVisibleSlotIndex = slotRange.last,
+                    // Fast scrolling passes many days: only where it stops is loaded.
+                    loadingMode = if (fastScrolling) {
+                        MediaViewportLoadingMode.Debounced
+                    } else {
+                        MediaViewportLoadingMode.Immediate
+                    },
+                ),
+            )
+        }
     }
 
     LaunchedEffect(revealMediaId, layout) {
@@ -107,6 +113,7 @@ internal fun MediaGridPanel(
                         selection = selection,
                         tileActivity = tileActivity,
                         zoomLevel = settledLevel,
+                        deferUncachedImages = scrollIndicator.isDragging || fastFling.value,
                     )
 
                     MediaGridZoomOverlay(zoomState = zoomState)
