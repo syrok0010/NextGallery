@@ -29,6 +29,7 @@ internal fun MediaGrid(
     selection: MediaSelection? = null,
     tileActivity: (MediaItem) -> MediaTileActivity? = { null },
     zoomLevel: MediaGridZoomLevel,
+    deferUncachedImages: Boolean = false,
     requestFactory: MediaImageRequestFactory = koinInject(),
 ) {
     val drag = selection?.let { rememberGridDragSelection(it, gridState, layout) }
@@ -92,6 +93,7 @@ internal fun MediaGrid(
                     tileActivity = tileActivity,
                     showBadges = zoomLevel.showBadges,
                     dense = !zoomLevel.opensViewerOnTap,
+                    deferUncachedImage = deferUncachedImages,
                     imagePurpose = zoomLevel.imagePurpose,
                     labels = tileLabels,
                     requestFactory = requestFactory,

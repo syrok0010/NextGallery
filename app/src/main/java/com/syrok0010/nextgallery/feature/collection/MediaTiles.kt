@@ -6,6 +6,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -26,12 +27,14 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInRoot
@@ -132,6 +135,7 @@ internal fun MediaSlotTile(
     tileActivity: (MediaItem) -> MediaTileActivity? = { null },
     showBadges: Boolean = true,
     dense: Boolean = false,
+    deferUncachedImage: Boolean = false,
     imagePurpose: MediaImagePurpose = MediaImagePurpose.TimelineThumbnail,
     labels: MediaTileLabels,
     requestFactory: MediaImageRequestFactory,
@@ -145,6 +149,7 @@ internal fun MediaSlotTile(
             item = item,
             imagePurpose = imagePurpose,
             requestFactory = requestFactory,
+            deferUncachedImage = deferUncachedImage,
             onClick = { onSelect(item) },
         )
     } else {
@@ -199,22 +204,30 @@ private fun DenseMediaTile(
     item: MediaItem,
     imagePurpose: MediaImagePurpose,
     requestFactory: MediaImageRequestFactory,
+    deferUncachedImage: Boolean,
     onClick: () -> Unit,
 ) {
+    val currentOnClick by rememberUpdatedState(onClick)
+    val shouldLoadImage = !deferUncachedImage ||
+        requestFactory.hasCachedThumbnail(item, imagePurpose)
     Box(
         modifier = Modifier
             .aspectRatio(1f)
             .background(MaterialTheme.colorScheme.surfaceVariant)
-            .clickable(onClick = onClick),
+            .pointerInput(item.mediaId) {
+                detectTapGestures(onTap = { currentOnClick() })
+            },
     ) {
-        MediaAssetImage(
-            item = item,
-            purpose = imagePurpose,
-            contentDescription = null,
-            modifier = Modifier.fillMaxSize(),
-            contentScale = ContentScale.Crop,
-            requestFactory = requestFactory,
-        )
+        if (shouldLoadImage) {
+            MediaAssetImage(
+                item = item,
+                purpose = imagePurpose,
+                contentDescription = null,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Crop,
+                requestFactory = requestFactory,
+            )
+        }
     }
 }
 

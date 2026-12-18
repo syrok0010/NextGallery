@@ -35,11 +35,18 @@ internal enum class MediaImagePurpose {
     Original,
 }
 
-internal data class MediaImageRequestPlan(
+internal class MediaImageRequestPlan(
     val primary: ImageRequest,
-    val fallback: ImageRequest? = null,
+    private val fallbackFactory: (() -> ImageRequest)? = null,
     val preview: ImageRequest? = null,
-)
+) {
+    val hasFallback: Boolean
+        get() = fallbackFactory != null
+
+    val fallback: ImageRequest? by lazy(LazyThreadSafetyMode.NONE) {
+        fallbackFactory?.invoke()
+    }
+}
 
 internal class MediaImageRequestFactory(
     private val context: Context,
@@ -68,6 +75,32 @@ internal class MediaImageRequestFactory(
                 memoryCache = memoryCache(),
             )
         }
+
+    fun hasCachedThumbnail(item: MediaItem, purpose: MediaImagePurpose): Boolean {
+        val cache = memoryCache() ?: return false
+        return when (val assetRef = item.assetRef) {
+            is MediaAssetRef.LocalContent -> hasCachedLocalThumbnail(cache, assetRef, purpose)
+
+            is MediaAssetRef.LocalFirst -> hasCachedLocalThumbnail(cache, assetRef.local, purpose)
+
+            is MediaAssetRef.MemoriesFile -> {
+                val req = thumbnailRequest(
+                    credentials = credentials,
+                    fileId = assetRef.photoFileId,
+                    etag = item.etag,
+                    indexedAtEpochSeconds = item.indexedAtEpochSeconds,
+                )
+                val fullKey = req.key.coilMemoryCacheKey()
+                if (cache[MemoryCache.Key(remoteMemoryKey(fullKey, purpose))] != null) {
+                    true
+                } else {
+                    purpose.placeholderFallbacks().any { fallbackPurpose ->
+                        cache[MemoryCache.Key(remoteMemoryKey(fullKey, fallbackPurpose))] != null
+                    }
+                }
+            }
+        }
+    }
 
     fun localThumbnailRequest(local: MediaAssetRef.LocalContent): ImageRequest =
         localRequest(
@@ -173,21 +206,21 @@ internal fun rememberFallbackImageRequest(
     onSuccess: ((Image) -> Unit)? = null,
     onError: (() -> Unit)? = null,
 ): ImageRequest {
-    if (plan.fallback == null && onSuccess == null && onError == null) {
+    if (!plan.hasFallback && onSuccess == null && onError == null) {
         return plan.primary
     }
     var useFallback by remember(plan) { mutableStateOf(false) }
     val currentOnSuccess by rememberUpdatedState(onSuccess)
     val currentOnError by rememberUpdatedState(onError)
     val activeRequest = if (useFallback) plan.fallback ?: plan.primary else plan.primary
-    return remember(activeRequest, plan.fallback) {
+    return remember(activeRequest, plan.hasFallback) {
         activeRequest
             .newBuilder(context)
             .listener(
                 onSuccess = { _, result -> currentOnSuccess?.invoke(result.image) },
                 onError = { _, _ ->
                     currentOnError?.invoke()
-                    if (!useFallback && plan.fallback != null) useFallback = true
+                    if (!useFallback && plan.hasFallback) useFallback = true
                 },
             ).build()
     }
@@ -223,28 +256,29 @@ internal fun mediaImageRequestPlan(
             ),
         )
 
-        is MediaAssetRef.LocalFirst -> {
-            val remote = remoteRequestPlan(
-                context,
-                item,
-                assetRef.remote,
-                requireNotNull(credentials) { "Remote fallback requires an authenticated session" },
-                purpose,
-                thumbnailSizes,
-                memoryCache,
-            )
-            MediaImageRequestPlan(
-                primary = localRequest(
+        is MediaAssetRef.LocalFirst -> MediaImageRequestPlan(
+            primary = localRequest(
+                context = context,
+                assetRef = assetRef.local,
+                purpose = purpose,
+                thumbnailSizes = thumbnailSizes,
+                isVideo = item.isVideo,
+                memoryCache = memoryCache,
+            ),
+            fallbackFactory = {
+                remoteRequestPlan(
                     context = context,
-                    assetRef = assetRef.local,
+                    item = item,
+                    assetRef = assetRef.remote,
+                    credentials = requireNotNull(credentials) {
+                        "Remote fallback requires an authenticated session"
+                    },
                     purpose = purpose,
                     thumbnailSizes = thumbnailSizes,
-                    isVideo = item.isVideo,
                     memoryCache = memoryCache,
-                ),
-                fallback = remote.primary,
-            )
-        }
+                ).primary
+            },
+        )
     }
 
 private fun remoteRequestPlan(
@@ -352,6 +386,18 @@ private fun localMemoryCacheKey(
     assetRef: MediaAssetRef.LocalContent,
     purpose: MediaImagePurpose,
 ): String = "${assetRef.coilCacheKey()}:$purpose"
+
+private fun hasCachedLocalThumbnail(
+    cache: MemoryCache,
+    assetRef: MediaAssetRef.LocalContent,
+    purpose: MediaImagePurpose,
+): Boolean {
+    val cacheKey = assetRef.coilCacheKey()
+    if (cache[MemoryCache.Key("$cacheKey:$purpose")] != null) return true
+    return purpose.placeholderFallbacks().any { fallbackPurpose ->
+        cache[MemoryCache.Key("$cacheKey:$fallbackPurpose")] != null
+    }
+}
 
 private fun localRequest(
     context: Context,
