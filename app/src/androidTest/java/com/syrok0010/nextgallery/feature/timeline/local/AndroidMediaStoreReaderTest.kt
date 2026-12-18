@@ -195,7 +195,8 @@ class AndroidMediaStoreReaderTest {
                     ${MediaStore.Images.ImageColumns.DATE_TAKEN} INTEGER,
                     ${MediaStore.MediaColumns.DATE_MODIFIED} INTEGER,
                     ${MediaStore.MediaColumns.DATE_ADDED} INTEGER,
-                    ${MediaStore.Video.VideoColumns.DURATION} INTEGER,
+                    ${MediaStore.MediaColumns.DURATION} INTEGER,
+                    ${MediaStore.MediaColumns.DATA} TEXT,
                     ${MediaStore.MediaColumns.IS_PENDING} INTEGER,
                     ${MediaStore.MediaColumns.IS_TRASHED} INTEGER
                 )
