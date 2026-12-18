@@ -11,6 +11,7 @@ import com.syrok0010.nextgallery.core.media.MediaItem
 import com.syrok0010.nextgallery.core.media.localCopy
 import com.syrok0010.nextgallery.feature.images.MediaImagePurpose
 import com.syrok0010.nextgallery.feature.images.MediaImageRequestFactory
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.runningFold
@@ -30,6 +31,9 @@ internal fun MediaGridPrefetchEffect(
 ) {
     if (!enabled) return
     LaunchedEffect(layout, zoomLevel, requestFactory, imageLoader) {
+        // Yield briefly after fast fling, scrollbar drag, or zoom so the visible viewport gets
+        // priority on disk/decode slots before off-screen prefetch starts.
+        delay(PREFETCH_SETTLE_DELAY_MILLIS)
         val activeRequests = LinkedHashMap<MediaId, Disposable>()
         try {
             snapshotFlow { layout.visibleSlots() }
@@ -122,3 +126,4 @@ private fun physicalScanLimit(itemBudget: Int, columns: Int): Int {
 
 private const val MAX_PREFETCH_AHEAD = 60
 private const val MAX_PREFETCH_BEHIND = 18
+private const val PREFETCH_SETTLE_DELAY_MILLIS = 250L

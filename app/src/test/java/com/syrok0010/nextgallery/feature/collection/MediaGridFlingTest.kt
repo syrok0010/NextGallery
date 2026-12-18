@@ -26,14 +26,24 @@ class MediaGridFlingTest {
         assertTrue(
             tracker.onScrollSample(firstVisibleItemIndex = 48, columns = 12, nowMillis = 50L),
         )
-        // Still moving at 20 rows/s (above 12 rows/s exit hysteresis) -> stays in fast fling.
+        // Still moving at 20 rows/s (above 18 rows/s exit hysteresis) -> stays in fast fling.
         assertTrue(
             tracker.onScrollSample(firstVisibleItemIndex = 72, columns = 12, nowMillis = 150L),
         )
-        // Decelerates to 5 rows/s -> exits fast fling.
+        // Decelerates to 10 rows/s (below 18 rows/s) -> exits fast fling early on coasting tail.
         assertFalse(
-            tracker.onScrollSample(firstVisibleItemIndex = 84, columns = 12, nowMillis = 350L),
+            tracker.onScrollSample(firstVisibleItemIndex = 84, columns = 12, nowMillis = 250L),
         )
+    }
+
+    @Test
+    fun `fling anchor tiles sample sparsely across every column`() {
+        val columns = 12
+        val anchors = (0 until columns * 11).filter { isFlingAnchorTile(it, columns) }
+        assertTrue(anchors.size == 12)
+        val coveredColumns = anchors.map { it % columns }.toSet()
+        assertTrue(coveredColumns.size == columns)
+        assertFalse(isFlingAnchorTile(-1, columns))
     }
 
     @Test
