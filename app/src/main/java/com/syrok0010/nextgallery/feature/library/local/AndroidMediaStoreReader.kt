@@ -10,7 +10,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
-import java.io.File
 
 class MediaStoreChangedDuringScanException : IllegalStateException("MediaStore volumes changed during scan")
 
@@ -22,15 +21,10 @@ class AndroidMediaStoreReader(
     override fun readBatches(batchSize: Int): Flow<LocalMediaBatch> = flow {
         require(batchSize > 0)
         val versions = volumeVersions()
-        val filePaths = HashMap<String, String>(batchSize)
-        val enrichment = LocalMediaMetadataEnrichment(metadataCache, versions) {
-            it.withExif(filePaths[it.contentUri])
-        }
+        val enrichment = LocalMediaMetadataEnrichment(metadataCache, versions) { it.withExif() }
         enrichment.load()
         suspend fun enrich(batch: List<LocalMediaMetadata>) = enrichment.enrich(batch) { it.withDateFallback() }
         val collection = MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL)
-        @Suppress("DEPRECATION")
-        val dataColumnName = MediaStore.MediaColumns.DATA
         val projection = arrayOf(
             MediaStore.Files.FileColumns._ID,
             MediaStore.MediaColumns.VOLUME_NAME,
@@ -47,7 +41,6 @@ class AndroidMediaStoreReader(
             MediaStore.MediaColumns.DATE_MODIFIED,
             MediaStore.MediaColumns.DATE_ADDED,
             MediaStore.Video.VideoColumns.DURATION,
-            dataColumnName,
         )
         val selection = """
             ${MediaStore.Files.FileColumns.MEDIA_TYPE} IN (?, ?)
@@ -85,7 +78,6 @@ class AndroidMediaStoreReader(
             val relativePathColumn = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.RELATIVE_PATH)
             val generationColumn = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.GENERATION_MODIFIED)
             val durationColumn = cursor.getColumnIndexOrThrow(MediaStore.Video.VideoColumns.DURATION)
-            val dataColumn = cursor.getColumnIndex(dataColumnName)
             val batch = ArrayList<LocalMediaMetadata>(batchSize)
             var indexedCount = 0
             if (cursor.count > 0) {
@@ -110,14 +102,8 @@ class AndroidMediaStoreReader(
                 val orientedWidth = if (orientation.rotatesDimensions()) height else width
                 val orientedHeight = if (orientation.rotatesDimensions()) width else height
                 val dateTakenMillis = cursor.nullableLong(takenColumn)
-                val contentUri = uri.toString()
-                if (!isVideo && dataColumn >= 0) {
-                    cursor.nullableString(dataColumn)?.takeIf(String::isNotEmpty)?.let { path ->
-                        filePaths[contentUri] = path
-                    }
-                }
                 batch += LocalMediaMetadata(
-                    contentUri = contentUri,
+                    contentUri = uri.toString(),
                     displayName = cursor.getString(nameColumn) ?: id.toString(),
                     mimeType = cursor.nullableString(mimeColumn),
                     width = orientedWidth,
@@ -148,7 +134,6 @@ class AndroidMediaStoreReader(
                         ),
                     )
                     batch.clear()
-                    filePaths.clear()
                 }
             }
             if (batch.isNotEmpty() || cursor.count == 0) {
@@ -167,9 +152,9 @@ class AndroidMediaStoreReader(
         enrichment.finish()
     }.flowOn(Dispatchers.IO)
 
-    private fun LocalMediaMetadata.withExif(filePath: String?): LocalMediaMetadata? {
+    private fun LocalMediaMetadata.withExif(): LocalMediaMetadata? {
         if (isVideo) return withDateFallback()
-        val exif = readExif(contentUri, filePath) ?: return null
+        val exif = readExif(contentUri) ?: return null
         val (exifDate, exifOffset) = listOf(
             ExifInterface.TAG_DATETIME_ORIGINAL to ExifInterface.TAG_OFFSET_TIME_ORIGINAL,
             ExifInterface.TAG_DATETIME_DIGITIZED to ExifInterface.TAG_OFFSET_TIME_DIGITIZED,
@@ -204,18 +189,10 @@ class AndroidMediaStoreReader(
 
     private fun Int?.rotatesDimensions(): Boolean = this == 90 || this == 270
 
-    private fun readExif(contentUri: String, filePath: String?): ExifInterface? {
-        if (!filePath.isNullOrEmpty()) {
-            val file = File(filePath)
-            if (file.canRead()) {
-                runCatching { ExifInterface(file) }.getOrNull()?.let { return it }
-            }
+    private fun readExif(contentUri: String): ExifInterface? = runCatching {
+        contentResolver.openFileDescriptor(contentUri.toUri(), "r")?.use { descriptor ->
+            ExifInterface(descriptor.fileDescriptor)
         }
-        return runCatching {
-            contentResolver.openFileDescriptor(contentUri.toUri(), "r")?.use { descriptor ->
-                ExifInterface(descriptor.fileDescriptor)
-            }
-        }.getOrNull()
-    }
+    }.getOrNull()
 
 }
