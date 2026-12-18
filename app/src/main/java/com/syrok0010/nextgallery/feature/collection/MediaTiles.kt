@@ -39,6 +39,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -130,7 +131,7 @@ internal fun MediaSlotTile(
     /** Reads snapshot state, so only tiles whose activity changed recompose. */
     tileActivity: (MediaItem) -> MediaTileActivity? = { null },
     showBadges: Boolean = true,
-    trackBounds: Boolean = true,
+    dense: Boolean = false,
     imagePurpose: MediaImagePurpose = MediaImagePurpose.TimelineThumbnail,
     labels: MediaTileLabels,
     requestFactory: MediaImageRequestFactory,
@@ -141,6 +142,14 @@ internal fun MediaSlotTile(
         PlaceholderMediaTile(
             cloudCopyDescription = labels.cloudCopy,
             showBadges = showBadges,
+            dense = dense,
+        )
+    } else if (dense && !selectionActive) {
+        DenseMediaTile(
+            item = item,
+            imagePurpose = imagePurpose,
+            requestFactory = requestFactory,
+            onClick = { onSelect(item) },
         )
     } else {
         // Only the tile whose own state changed recomposes when selection changes; outside
@@ -153,7 +162,7 @@ internal fun MediaSlotTile(
             false
         }
         val activity by remember(tileActivity, item) { derivedStateOf { tileActivity(item) } }
-        MediaTile(
+        InteractiveMediaTile(
             item = item,
             labels = labels,
             requestFactory = requestFactory,
@@ -162,7 +171,6 @@ internal fun MediaSlotTile(
             selectionActive = selectionActive,
             activity = activity,
             showBadges = showBadges,
-            trackBounds = trackBounds,
             imagePurpose = imagePurpose,
             onClick = {
                 if (selection?.active == true) {
@@ -178,13 +186,22 @@ internal fun MediaSlotTile(
 }
 
 @Composable
-private fun PlaceholderMediaTile(cloudCopyDescription: String, showBadges: Boolean) {
-    Box(
-        modifier = Modifier
+private fun PlaceholderMediaTile(
+    cloudCopyDescription: String,
+    showBadges: Boolean,
+    dense: Boolean,
+) {
+    val modifier = if (dense) {
+        Modifier
             .aspectRatio(1f)
             .background(MaterialTheme.colorScheme.surfaceVariant)
-            .copyAvailabilitySemantics(cloudCopyDescription),
-    ) {
+    } else {
+        Modifier
+            .aspectRatio(1f)
+            .background(MaterialTheme.colorScheme.surfaceVariant)
+            .copyAvailabilitySemantics(cloudCopyDescription)
+    }
+    Box(modifier = modifier) {
         if (showBadges) {
             RemoteCloudIndicator(
                 modifier = Modifier
@@ -195,8 +212,36 @@ private fun PlaceholderMediaTile(cloudCopyDescription: String, showBadges: Boole
     }
 }
 
+/**
+ * Lightweight tile for dense overview levels (e.g. 12-column Months) where tapping zooms in
+ * instead of opening the viewer and badges/selection overlays are absent.
+ */
 @Composable
-private fun MediaTile(
+private fun DenseMediaTile(
+    item: MediaItem,
+    imagePurpose: MediaImagePurpose,
+    requestFactory: MediaImageRequestFactory,
+    onClick: () -> Unit,
+) {
+    Box(
+        modifier = Modifier
+            .aspectRatio(1f)
+            .background(MaterialTheme.colorScheme.surfaceVariant)
+            .clickable(onClick = onClick),
+    ) {
+        MediaAssetImage(
+            item = item,
+            purpose = imagePurpose,
+            contentDescription = null,
+            modifier = Modifier.fillMaxSize(),
+            contentScale = ContentScale.Crop,
+            requestFactory = requestFactory,
+        )
+    }
+}
+
+@Composable
+private fun InteractiveMediaTile(
     item: MediaItem,
     labels: MediaTileLabels,
     requestFactory: MediaImageRequestFactory,
@@ -205,95 +250,55 @@ private fun MediaTile(
     selectionActive: Boolean,
     activity: MediaTileActivity?,
     showBadges: Boolean,
-    trackBounds: Boolean,
     imagePurpose: MediaImagePurpose,
     onClick: () -> Unit,
     onLongPress: (() -> Unit)?,
 ) {
-    val boundsModifier = if (trackBounds) {
-        val coordinatesHolder = remember(item.mediaId) {
-            TimelineTileCoordinates()
-        }
-        DisposableEffect(item.mediaId, registerTimelineTile) {
-            val unregister = registerTimelineTile(item.mediaId, coordinatesHolder::boundsInRoot)
-            onDispose(unregister)
-        }
-        Modifier.onGloballyPositioned { coordinates ->
-            coordinatesHolder.coordinates = coordinates
-        }
-    } else {
-        Modifier
+    val coordinatesHolder = remember(item.mediaId) {
+        TimelineTileCoordinates()
     }
-    val imageScale = if (selectionActive) {
-        animateFloatAsState(
-            targetValue = if (selected) SELECTED_TILE_SCALE else 1f,
-            label = "tileSelectionScale",
-        ).value
-    } else {
-        1f
+    DisposableEffect(item.mediaId, registerTimelineTile) {
+        val unregister = registerTimelineTile(item.mediaId, coordinatesHolder::boundsInRoot)
+        onDispose(unregister)
     }
-    val imageCorner = if (selectionActive) {
-        animateDpAsState(
-            targetValue = if (selected) SELECTED_TILE_CORNER else 0.dp,
-            label = "tileSelectionCorner",
-        ).value
-    } else {
-        0.dp
-    }
-    val activityDescription = activity?.let { activityDescription(it) }
-    val copyDescription = activityDescription ?: labels.copyAvailability(
+    val copyDescription = activity?.let { activityDescription(it) } ?: labels.copyAvailability(
         hasLocal = item.hasLocalCopy,
         hasRemote = item.hasRemoteCopy,
     )
-    val semanticsModifier = if (copyDescription.isNotEmpty() || onLongPress != null) {
-        Modifier.semantics {
-            if (copyDescription.isNotEmpty()) {
-                stateDescription = copyDescription
-            }
-            if (onLongPress != null) {
-                onLongClick {
-                    onLongPress()
-                    true
-                }
-            }
-        }
-    } else {
-        Modifier
-    }
-    val imageModifier = Modifier
-        .fillMaxSize()
-        .then(
-            if (imageScale != 1f || imageCorner > 0.dp) {
-                Modifier.graphicsLayer {
-                    scaleX = imageScale
-                    scaleY = imageScale
-                    shape = RoundedCornerShape(imageCorner)
-                    clip = imageCorner > 0.dp
-                }
-            } else {
-                Modifier
-            },
-        ).then(
-            if (activity?.operation == MediaTileOperation.Delete) {
-                Modifier.alpha(0.55f)
-            } else {
-                Modifier
-            },
-        )
 
     Box(
         modifier = Modifier
             .aspectRatio(1f)
-            .then(boundsModifier)
-            .background(MaterialTheme.colorScheme.surfaceVariant)
-            .then(semanticsModifier)
-            .clickable(onClick = onClick),
+            .onGloballyPositioned { coordinates ->
+                coordinatesHolder.coordinates = coordinates
+            }.background(MaterialTheme.colorScheme.surfaceVariant)
+            .semantics(mergeDescendants = true) {
+                contentDescription = item.displayName
+                if (copyDescription.isNotEmpty()) {
+                    stateDescription = copyDescription
+                }
+                if (onLongPress != null) {
+                    onLongClick {
+                        onLongPress()
+                        true
+                    }
+                }
+            }.clickable(onClick = onClick),
     ) {
         MediaAssetImage(
             item = item,
             purpose = imagePurpose,
-            contentDescription = item.displayName,
-            modifier = imageModifier,
+            contentDescription = null,
+            modifier = Modifier
+                .fillMaxSize()
+                .selectionTileTransform(selected = selected, selectionActive = selectionActive)
+                .then(
+                    if (activity?.operation == MediaTileOperation.Delete) {
+                        Modifier.alpha(0.55f)
+                    } else {
+                        Modifier
+                    },
+                ),
             contentScale = ContentScale.Crop,
             requestFactory = requestFactory,
         )
@@ -428,6 +433,29 @@ private fun MediaCopyIndicator(
                 .size(12.dp),
             tint = Color.White.copy(alpha = 0.92f),
         )
+    }
+}
+
+@Composable
+private fun Modifier.selectionTileTransform(
+    selected: Boolean,
+    selectionActive: Boolean,
+): Modifier {
+    if (!selectionActive) return this
+    val imageScale by animateFloatAsState(
+        targetValue = if (selected) SELECTED_TILE_SCALE else 1f,
+        label = "tileSelectionScale",
+    )
+    val imageCorner by animateDpAsState(
+        targetValue = if (selected) SELECTED_TILE_CORNER else 0.dp,
+        label = "tileSelectionCorner",
+    )
+    if (imageScale == 1f && imageCorner == 0.dp) return this
+    return graphicsLayer {
+        scaleX = imageScale
+        scaleY = imageScale
+        shape = RoundedCornerShape(imageCorner)
+        clip = imageCorner > 0.dp
     }
 }
 

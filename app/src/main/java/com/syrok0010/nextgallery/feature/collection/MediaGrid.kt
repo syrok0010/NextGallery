@@ -91,7 +91,7 @@ internal fun MediaGrid(
                     selectionActive = selectionActive,
                     tileActivity = tileActivity,
                     showBadges = zoomLevel.showBadges,
-                    trackBounds = zoomLevel.opensViewerOnTap,
+                    dense = !zoomLevel.opensViewerOnTap,
                     imagePurpose = zoomLevel.imagePurpose,
                     labels = tileLabels,
                     requestFactory = requestFactory,
