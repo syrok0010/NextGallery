@@ -203,8 +203,9 @@ class MediaScrollIndicatorDragTest {
             ).fetchSemanticsNode()
             .boundsInRoot
         val thumbBounds = thumb.fetchSemanticsNode().boundsInRoot
+        val expectedTooltipEndPaddingPx = with(rule.density) { 24.dp.toPx() }
         assertEquals(thumbBounds.center.y, tooltipBounds.center.y, 1f)
-        assertEquals(thumbBounds.left, tooltipBounds.right, 1f)
+        assertEquals(thumbBounds.right - expectedTooltipEndPaddingPx, tooltipBounds.right, 1f)
 
         grid.performTouchInput { up() }
     }
