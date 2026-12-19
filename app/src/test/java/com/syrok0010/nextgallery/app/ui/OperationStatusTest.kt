@@ -98,7 +98,7 @@ class OperationStatusTest {
 
     @Test fun localIndexingPublishesProgressWithoutBlockingLogoutOrMarkingTiles() {
         val library = MediaLibraryIndex()
-        library.publishLocalStatus(
+        library.publishLocalOperation(
             LocalLibraryStatus(
                 hasAccess = true,
                 loading = true,
@@ -116,7 +116,7 @@ class OperationStatusTest {
         assertTrue(status.tryLogout { loggedOut++ })
         assertEquals(1, loggedOut)
 
-        library.publishLocalStatus(LocalLibraryStatus(hasAccess = true, loading = false))
+        library.publishLocalOperation(LocalLibraryStatus(hasAccess = true, loading = false))
         assertTrue(library.operations.value.isEmpty())
     }
 

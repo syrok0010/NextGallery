@@ -1,6 +1,14 @@
 package com.syrok0010.nextgallery.app.ui
 
 import android.content.res.Configuration
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
@@ -9,6 +17,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -47,7 +56,15 @@ internal fun LibraryScreenScaffold(
                 visible = !scrolled || isSubscreen,
             )
         }
-        if (operations.active) {
+        AnimatedVisibility(
+            visible = operations.active,
+            enter = expandVertically(tween(220), expandFrom = Alignment.Top) +
+                slideInVertically(tween(220)) { -it } +
+                fadeIn(tween(180)),
+            exit = shrinkVertically(tween(220), shrinkTowards = Alignment.Top) +
+                slideOutVertically(tween(200)) { -it } +
+                fadeOut(tween(150)),
+        ) {
             Box(
                 Modifier
                     .padding(horizontal = 18.dp, vertical = 6.dp)

@@ -64,7 +64,7 @@ class AlbumCatalogUiTest {
 
     @Test fun initialIndexingRendersThroughOperationStatusPillAndOpensPanel() {
         val library = MediaLibraryIndex()
-        library.publishLocalStatus(
+        library.publishLocalOperation(
             LocalLibraryStatus(
                 hasAccess = true,
                 loading = true,
