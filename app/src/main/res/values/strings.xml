@@ -84,7 +84,7 @@
     <string name="library_hub_queue">Queue and history</string>
     <string name="library_hub_needs_attention">Needs attention</string>
     <string name="library_hub_free_space">Free up space</string>
-    <string name="library_hub_free_space_unavailable">Available in a future update</string>
+    <string name="library_hub_free_space_subtitle">Remove local copies</string>
     <string name="library_hub_refresh_subtitle">Reload the library</string>
     <string name="library_hub_logout_subtitle">Reset app data</string>
     <string name="albums_all">All</string>

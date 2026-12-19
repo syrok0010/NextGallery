@@ -96,6 +96,7 @@ private val subscreenTransitions =
         }
 
 internal val LocalSessionLogout = staticCompositionLocalOf<() -> Unit> { {} }
+internal val LocalLibraryRefreshRegistration = staticCompositionLocalOf<(()->Unit) -> Unit> { {} }
 
 @OptIn(KoinExperimentalAPI::class, KoinDelicateAPI::class)
 @Composable
@@ -165,6 +166,7 @@ private fun AuthenticatedApp(navigator: AppNavigator, onLogout: () -> Unit) {
     var viewerVisible by remember { mutableStateOf(false) }
     var selectionMode by remember { mutableStateOf(false) }
     var hubOpen by remember { mutableStateOf(false) }
+    var refreshAction by remember { mutableStateOf<() -> Unit>({}) }
     val operations = rememberOperationStatus()
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     val screenStates = rememberSaveableStateHolder()
@@ -207,7 +209,10 @@ private fun AuthenticatedApp(navigator: AppNavigator, onLogout: () -> Unit) {
     }
     LibrarySystemBars()
     LocalMediaPermissionFlow(isSignedIn = true)
-    CompositionLocalProvider(LocalSessionLogout provides onLogout) {
+    CompositionLocalProvider(
+        LocalSessionLogout provides onLogout,
+        LocalLibraryRefreshRegistration provides { action -> refreshAction = action },
+    ) {
         Box(Modifier.fillMaxSize()) {
             NavDisplay(
                 backStack = routes,
@@ -314,7 +319,10 @@ private fun AuthenticatedApp(navigator: AppNavigator, onLogout: () -> Unit) {
                     hubOpen = false
                     navigator.open(NextGalleryRoute.Transfers)
                 },
-                onRefresh = { hubOpen = false },
+                onRefresh = {
+                    refreshAction()
+                    hubOpen = false
+                },
                 onLogout = {
                     hubOpen = false
                     operations.tryLogout(onLogout)
