@@ -77,7 +77,7 @@ class TimelineSlotTileTest {
             .fetchSemanticsNode()
             .boundsInRoot
         val videoBounds = composeRule
-            .onNodeWithText(VIDEO_BADGE, useUnmergedTree = true)
+            .onNodeWithTag(VIDEO_INDICATOR_TAG, useUnmergedTree = true)
             .fetchSemanticsNode()
             .boundsInRoot
 
@@ -222,9 +222,9 @@ class TimelineSlotTileTest {
         const val DAY_ID = 20_660
         const val CLOUD_INDICATOR_TAG = "remote-cloud-indicator"
         const val LOCAL_INDICATOR_TAG = "local-device-indicator"
+        const val VIDEO_INDICATOR_TAG = "video-play-indicator"
         val CLOUD_COPY_DESCRIPTION get() = string(R.string.media_cloud_copy)
         val LOCAL_COPY_DESCRIPTION get() = string(R.string.media_local_copy)
-        val VIDEO_BADGE get() = string(R.string.media_video_badge)
         val CREDENTIALS = AccountCredentials(
             serverUrl = "https://cloud.example.com",
             loginName = "test",
