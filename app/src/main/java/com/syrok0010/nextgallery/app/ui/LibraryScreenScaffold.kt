@@ -1,6 +1,12 @@
 package com.syrok0010.nextgallery.app.ui
 
-import android.widget.Toast
+import android.content.res.Configuration
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -11,7 +17,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -24,7 +29,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -49,39 +54,30 @@ internal fun LibraryScreenScaffold(
     scrolled: Boolean = false,
     currentDayId: Int? = null,
     libraryIndex: MediaLibraryIndex = koinInject(),
-    operations: OperationStatus = rememberOperationStatus(),
     content: @Composable BoxScope.() -> Unit,
 ) {
-    val context = LocalContext.current
-    val logout = LocalSessionLogout.current
     val registerRefresh = LocalLibraryRefreshRegistration.current
     val localStatus by libraryIndex.localStatus.collectAsStateWithLifecycle()
     val showLocalStatus = !isSubscreen && localStatus.loading
+    val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+    val railClearance = if (!isSubscreen && landscape) LibraryChromeMetrics.RailClearance else 0.dp
     DisposableEffect(onRefresh) {
         registerRefresh(onRefresh)
         onDispose { registerRefresh({}) }
     }
-    Column(Modifier.fillMaxSize().safeDrawingPadding()) {
+    Column(
+        Modifier
+            .fillMaxSize()
+            .safeDrawingPadding()
+            .padding(start = railClearance),
+    ) {
         Box(if (viewerVisible) Modifier.clearAndSetSemantics {} else Modifier) {
             LibraryHeader(
                 destination = destination,
                 isSubscreen = isSubscreen,
-                onRefresh = onRefresh,
-                onLogout = {
-                    if (!operations.tryLogout(logout)) {
-                        Toast
-                            .makeText(
-                                context,
-                                R.string.logout_wait_for_operations,
-                                Toast.LENGTH_SHORT,
-                            ).show()
-                    }
-                },
-                logoutEnabled = !operations.running,
                 reindexing = showLocalStatus && !localStatus.initial,
                 title = title,
                 visible = !scrolled || isSubscreen,
-                showLegacyMenu = false,
             )
         }
         if (showLocalStatus && localStatus.initial && !scrolled) {
@@ -89,12 +85,25 @@ internal fun LibraryScreenScaffold(
                 LocalIndexingBanner(localStatus)
             }
         }
-        if (!isSubscreen && scrolled && (currentDayId != null || showLocalStatus)) {
-            Box(if (viewerVisible) Modifier.clearAndSetSemantics {} else Modifier) {
-                CompactLibraryContext(currentDayId, localStatus.takeIf { showLocalStatus })
+        Box(Modifier.weight(1f)) {
+            content()
+            if (!isSubscreen) {
+                Box(
+                    Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                        .then(if (viewerVisible) Modifier.clearAndSetSemantics {} else Modifier),
+                ) {
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = scrolled && (currentDayId != null || showLocalStatus),
+                        enter = fadeIn(tween(150)) + slideInVertically(tween(180)) { -it / 2 },
+                        exit = fadeOut(tween(120)) + slideOutVertically(tween(150)) { -it / 2 },
+                    ) {
+                        CompactLibraryContext(currentDayId, localStatus.takeIf { showLocalStatus })
+                    }
+                }
             }
         }
-        Box(Modifier.weight(1f), content = content)
     }
 }
 
@@ -104,38 +113,63 @@ internal fun LocalIndexingBanner(status: LocalLibraryStatus) {
     val indexed = status.progress?.indexedCount ?: 0
     val total = status.progress?.totalCount ?: 0
     val progress = if (total > 0) (indexed.toFloat() / total).coerceIn(0f, 1f) else 0f
-    Surface(
+    val percent = (progress * 100).toInt()
+    Column(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 18.dp, vertical = 6.dp)
             .testTag("local_indexing_banner"),
-        shape = CircleShape,
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        tonalElevation = 1.dp,
+        verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        Row(
-            Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.surfaceContainer,
+            border = BorderStroke(
+                1.dp,
+                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+            ),
         ) {
-            Text(
-                stringResource(R.string.local_indexing_initial_progress, indexed, total),
-                style = MaterialTheme.typography.labelMedium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            LinearWavyProgressIndicator(
-                progress = { progress },
-                modifier = Modifier.weight(1f).testTag("local_indexing_progress"),
-            )
-            Text(
-                stringResource(R.string.local_indexing_one_time_note),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Column(
+                Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        stringResource(R.string.local_indexing_initial_progress, indexed, total),
+                        style = MaterialTheme.typography.labelMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (total > 0) {
+                        Text(
+                            "$percent%",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                LinearWavyProgressIndicator(
+                    progress = { progress },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("local_indexing_progress"),
+                )
+            }
         }
+        Text(
+            stringResource(R.string.local_indexing_one_time_note),
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 18.dp),
+        )
     }
 }
 
@@ -151,16 +185,26 @@ private fun CompactLibraryContext(dayId: Int?, status: LocalLibraryStatus?) {
         },
     )
     Row(
-        Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 5.dp),
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp, vertical = 8.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (date != null) {
-            Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHigh) {
+            Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                border = BorderStroke(
+                    1.dp,
+                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+                ),
+                shadowElevation = 4.dp,
+            ) {
                 Text(
                     date.format(formatter),
                     style = MaterialTheme.typography.labelMedium,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                 )
             }
         } else {
@@ -170,19 +214,27 @@ private fun CompactLibraryContext(dayId: Int?, status: LocalLibraryStatus?) {
             val indexed = status.progress?.indexedCount ?: 0
             val total = status.progress?.totalCount ?: 0
             val progress = if (total > 0) (indexed.toFloat() / total).coerceIn(0f, 1f) else 0f
-            Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHigh) {
+            Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                border = BorderStroke(
+                    1.dp,
+                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+                ),
+                shadowElevation = 4.dp,
+            ) {
                 Row(
-                    Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+                    Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Text(
-                        stringResource(R.string.local_indexing_initial_progress, indexed, total),
+                        if (total > 0) "${(progress * 100).toInt()}%" else "$indexed",
                         style = MaterialTheme.typography.labelSmall,
                     )
                     LinearWavyProgressIndicator(
                         progress = { progress },
-                        modifier = Modifier.size(width = 54.dp, height = 4.dp),
+                        modifier = Modifier.width(56.dp),
                     )
                 }
             }

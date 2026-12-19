@@ -71,7 +71,6 @@ internal fun PhotosScreen(
             viewerVisible = viewerVisible,
             scrolled = scrolled,
             currentDayId = currentDayId,
-            operations = operations,
         ) {
             content()
         }

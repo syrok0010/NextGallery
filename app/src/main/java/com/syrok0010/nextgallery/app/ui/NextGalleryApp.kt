@@ -10,8 +10,9 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import android.app.Activity
-import android.content.res.Configuration
 import android.content.ContextWrapper
+import android.content.res.Configuration
+import android.widget.Toast
 import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
@@ -33,8 +34,9 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
@@ -95,8 +97,7 @@ private val subscreenTransitions =
             horizontalTransition(AnimatedContentTransitionScope.SlideDirection.Right)
         }
 
-internal val LocalSessionLogout = staticCompositionLocalOf<() -> Unit> { {} }
-internal val LocalLibraryRefreshRegistration = staticCompositionLocalOf<(()->Unit) -> Unit> { {} }
+internal val LocalLibraryRefreshRegistration = staticCompositionLocalOf<(() -> Unit) -> Unit> { {} }
 
 @OptIn(KoinExperimentalAPI::class, KoinDelicateAPI::class)
 @Composable
@@ -128,7 +129,8 @@ internal fun NextGalleryApp(
         )
     }
     val signedIn = session is SessionUiState.SignedIn
-    NextGalleryTheme(darkTheme = isSystemInDarkTheme(), dynamicColor = true) {
+    val darkTheme = isSystemInDarkTheme()
+    NextGalleryTheme(darkTheme = darkTheme, dynamicColor = true) {
         CompositionLocalProvider(
             LocalContentColor provides MaterialTheme.colorScheme.onBackground,
         ) {
@@ -148,6 +150,7 @@ internal fun NextGalleryApp(
                         UnboundKoinScope(graph.requireScope()) {
                             AuthenticatedApp(
                                 navigator = navigator,
+                                darkTheme = darkTheme,
                                 onLogout = sessionViewModel::logout,
                             )
                         }
@@ -159,7 +162,12 @@ internal fun NextGalleryApp(
 }
 
 @Composable
-private fun AuthenticatedApp(navigator: AppNavigator, onLogout: () -> Unit) {
+private fun AuthenticatedApp(
+    navigator: AppNavigator,
+    darkTheme: Boolean,
+    onLogout: () -> Unit,
+) {
+    val context = LocalContext.current
     val backStack = rememberNavBackStack(NextGalleryRoute.Photos)
     val routes = normalizedBackStack(backStack.toList())
     val page = routes.last()
@@ -168,7 +176,12 @@ private fun AuthenticatedApp(navigator: AppNavigator, onLogout: () -> Unit) {
     var hubOpen by remember { mutableStateOf(false) }
     var refreshAction by remember { mutableStateOf<() -> Unit>({}) }
     val operations = rememberOperationStatus()
+    val transferStatus = operations.rememberTransferDockStatus()
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+    val showDock = !selectionMode && page !is NextGalleryRoute.Album && page != NextGalleryRoute.Transfers
+    LaunchedEffect(showDock, viewerVisible) {
+        if (!showDock || viewerVisible) hubOpen = false
+    }
     val screenStates = rememberSaveableStateHolder()
     LaunchedEffect(routes) {
         if (backStack.toList() != routes) {
@@ -207,10 +220,9 @@ private fun AuthenticatedApp(navigator: AppNavigator, onLogout: () -> Unit) {
             }
         }
     }
-    LibrarySystemBars()
+    LibrarySystemBars(darkTheme)
     LocalMediaPermissionFlow(isSignedIn = true)
     CompositionLocalProvider(
-        LocalSessionLogout provides onLogout,
         LocalLibraryRefreshRegistration provides { action -> refreshAction = action },
     ) {
         Box(Modifier.fillMaxSize()) {
@@ -277,9 +289,32 @@ private fun AuthenticatedApp(navigator: AppNavigator, onLogout: () -> Unit) {
                     }
                 },
             )
-            if (!selectionMode && page !is NextGalleryRoute.Album && page != NextGalleryRoute.Transfers) {
-                // It floats over the pages and so over the viewer too: it steps down out of
-                // the way while the viewer opens, and comes back once it has closed.
+            LibraryHub(
+                visible = hubOpen && showDock && !viewerVisible,
+                onDismiss = { hubOpen = false },
+                onTransfers = {
+                    hubOpen = false
+                    navigator.open(NextGalleryRoute.Transfers)
+                },
+                onRefresh = {
+                    refreshAction()
+                    hubOpen = false
+                },
+                onLogout = {
+                    hubOpen = false
+                    if (!operations.tryLogout(onLogout)) {
+                        Toast.makeText(
+                            context,
+                            R.string.logout_wait_for_operations,
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                    }
+                },
+                logoutEnabled = !operations.running,
+                transferStatus = transferStatus,
+            )
+            if (showDock) {
+                // Keep the dock above the hub scrim so the close toggle stays crisp and connected.
                 AnimatedVisibility(
                     visible = !viewerVisible,
                     enter = slideInVertically(
@@ -294,13 +329,16 @@ private fun AuthenticatedApp(navigator: AppNavigator, onLogout: () -> Unit) {
                         .align(if (landscape) Alignment.CenterStart else Alignment.BottomCenter)
                         .safeDrawingPadding()
                         .padding(
-                            start = if (landscape) 12.dp else 0.dp,
-                            bottom = if (landscape) 0.dp else 16.dp,
+                            start = if (landscape) LibraryChromeMetrics.RailStartMargin else 0.dp,
+                            bottom = if (landscape) 0.dp else LibraryChromeMetrics.DockBottomMargin,
                         ),
                 ) {
                     LibraryIsland(
-                        page,
-                        { destination -> navigator.select(destination.route) },
+                        page = page,
+                        onPage = { destination ->
+                            hubOpen = false
+                            navigator.select(destination.route)
+                        },
                         isLandscape = landscape,
                         hubOpen = hubOpen,
                         onHub = { hubOpen = !hubOpen },
@@ -308,51 +346,26 @@ private fun AuthenticatedApp(navigator: AppNavigator, onLogout: () -> Unit) {
                             hubOpen = false
                             navigator.open(NextGalleryRoute.Transfers)
                         },
-                        operations = operations,
+                        transferStatus = transferStatus,
                     )
                 }
             }
-            LibraryHub(
-                visible = hubOpen && !viewerVisible && !selectionMode,
-                onDismiss = { hubOpen = false },
-                onTransfers = {
-                    hubOpen = false
-                    navigator.open(NextGalleryRoute.Transfers)
-                },
-                onRefresh = {
-                    refreshAction()
-                    hubOpen = false
-                },
-                onLogout = {
-                    hubOpen = false
-                    operations.tryLogout(onLogout)
-                },
-                logoutEnabled = !operations.running,
-                hasTransferError = operations.entries().any {
-                    (it.operation == com.syrok0010.nextgallery.feature.collection.MediaTileOperation.Upload ||
-                        it.operation == com.syrok0010.nextgallery.feature.collection.MediaTileOperation.Download) && it.failed
-                },
-                hasTransferActivity = operations.entries().any {
-                    (it.operation == com.syrok0010.nextgallery.feature.collection.MediaTileOperation.Upload ||
-                        it.operation == com.syrok0010.nextgallery.feature.collection.MediaTileOperation.Download) && it.running
-                },
-            )
         }
     }
 }
 
 @Composable
-private fun LibrarySystemBars() {
+private fun LibrarySystemBars(darkTheme: Boolean) {
     val view = LocalView.current
-    DisposableEffect(view) {
+    DisposableEffect(view, darkTheme) {
         val activity = generateSequence(view.context) { (it as? ContextWrapper)?.baseContext }
             .filterIsInstance<Activity>()
             .firstOrNull()
         val controller = activity?.let { WindowCompat.getInsetsController(it.window, view) }
         val oldStatus = controller?.isAppearanceLightStatusBars
         val oldNavigation = controller?.isAppearanceLightNavigationBars
-        controller?.isAppearanceLightStatusBars = false
-        controller?.isAppearanceLightNavigationBars = false
+        controller?.isAppearanceLightStatusBars = !darkTheme
+        controller?.isAppearanceLightNavigationBars = !darkTheme
         onDispose {
             oldStatus?.let { controller.isAppearanceLightStatusBars = it }
             oldNavigation?.let { controller.isAppearanceLightNavigationBars = it }
