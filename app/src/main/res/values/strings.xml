@@ -101,6 +101,7 @@
     <string name="albums_remote_error">Couldn\'t refresh Nextcloud albums. The list may be out of date.</string>
     <string name="albums_local_error">Couldn\'t refresh phone folders. The list may be out of date.</string>
     <string name="local_indexing_initial_progress">Indexing phone files: %1$d of %2$d</string>
+    <string name="local_indexing_reindexing">Updating phone index…</string>
     <string name="local_indexing_one_time_note">This only happens once; next time will be faster</string>
     <string name="albums_empty">No albums in this section</string>
     <string name="album_contents_progress">Loaded %1$d of %2$d items</string>

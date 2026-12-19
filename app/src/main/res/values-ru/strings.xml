@@ -103,6 +103,7 @@
     <string name="albums_remote_error">Не удалось обновить альбомы Nextcloud. Список может быть устаревшим.</string>
     <string name="albums_local_error">Не удалось обновить папки телефона. Список может быть устаревшим.</string>
     <string name="local_indexing_initial_progress">Индексация файлов телефона: %1$d из %2$d</string>
+    <string name="local_indexing_reindexing">Обновление индекса телефона…</string>
     <string name="local_indexing_one_time_note">Это нужно только один раз, дальше будет быстрее</string>
     <string name="albums_empty">Нет доступных альбомов в этом разделе</string>
     <string name="album_contents_progress">Загружено %1$d из %2$d элементов</string>

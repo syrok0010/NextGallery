@@ -11,6 +11,7 @@ internal enum class OperationKind {
     AddToAlbum,
     RemoveFromAlbum,
     Delete,
+    LocalIndexing,
 }
 
 internal data class OperationMediaActivity(val mediaId: MediaId, val progress: Float? = null)
@@ -23,6 +24,8 @@ internal data class OperationStatusSnapshot(
     val running: Boolean = false,
     val progress: Float? = null,
     val failed: Boolean = false,
+    /** Whether an in-flight snapshot blocks logging out from the app menu. */
+    val blocksLogout: Boolean = true,
     val media: List<OperationMediaActivity> = emptyList(),
 )
 
