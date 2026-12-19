@@ -1,5 +1,6 @@
 package com.syrok0010.nextgallery.feature.library
 
+import com.syrok0010.nextgallery.R
 import com.syrok0010.nextgallery.core.media.MediaAssetRef
 import com.syrok0010.nextgallery.core.media.MediaId
 import com.syrok0010.nextgallery.core.media.MediaIdentityRegistry
@@ -10,6 +11,10 @@ import com.syrok0010.nextgallery.core.media.localCopy
 import com.syrok0010.nextgallery.core.media.mediaIdentityCandidate
 import com.syrok0010.nextgallery.core.media.remoteCopy
 import com.syrok0010.nextgallery.core.network.memories.MemoriesPhotoDto
+import com.syrok0010.nextgallery.core.operation.OperationKind
+import com.syrok0010.nextgallery.core.operation.OperationStatusSnapshot
+import com.syrok0010.nextgallery.core.operation.OperationStatusSource
+import com.syrok0010.nextgallery.core.ui.uiText
 import com.syrok0010.nextgallery.feature.library.local.LocalMediaIndexProgress
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -34,7 +39,7 @@ internal data class LocalLibraryStatus(
  * remote copies observed in other collections (such as albums) so every feature can resolve
  * any visible [MediaId] and its merged copies from one place.
  */
-internal class MediaLibraryIndex {
+internal class MediaLibraryIndex : OperationStatusSource {
     private data class Snapshot(
         val published: Map<MediaId, MediaItem> = emptyMap(),
         val observedRemote: Map<MediaId, MediaItem> = emptyMap(),
@@ -45,8 +50,10 @@ internal class MediaLibraryIndex {
     private var snapshot = Snapshot()
     private val mutableState = MutableStateFlow<Map<MediaId, MediaItem>>(emptyMap())
     private val mutableLocalStatus = MutableStateFlow(LocalLibraryStatus())
+    private val mutableOperations = MutableStateFlow<List<OperationStatusSnapshot>>(emptyList())
     val state = mutableState.asStateFlow()
     val localStatus = mutableLocalStatus.asStateFlow()
+    override val operations = mutableOperations.asStateFlow()
 
     operator fun get(mediaId: MediaId): MediaItem? = state.value[mediaId]
 
@@ -72,7 +79,12 @@ internal class MediaLibraryIndex {
 
     internal fun publishLocalStatus(status: LocalLibraryStatus) {
         mutableLocalStatus.value = status
+        mutableOperations.value = status.toOperationSnapshots()
     }
+
+    override fun consumeSucceeded() {}
+
+    override fun consumeAll() {}
 
     /** A successful upload already identifies both copies, before Memories indexes the file. */
     @Synchronized
@@ -112,6 +124,7 @@ internal class MediaLibraryIndex {
     internal fun clear() {
         update { Snapshot() }
         mutableLocalStatus.value = LocalLibraryStatus()
+        mutableOperations.value = emptyList()
     }
 
     @Synchronized
@@ -199,4 +212,27 @@ private fun JsonElement?.asFlexibleBoolean(): Boolean {
         ?: primitive.intOrNull?.let { it != 0 }
         ?: primitive.content.equals("true", ignoreCase = true) ||
         primitive.content == "1"
+}
+
+private fun LocalLibraryStatus.toOperationSnapshots(): List<OperationStatusSnapshot> {
+    if (!hasAccess || !loading) return emptyList()
+    val indexed = progress?.indexedCount ?: 0
+    val total = progress?.totalCount ?: 0
+    val fraction = if (total > 0) (indexed.toFloat() / total).coerceIn(0f, 1f) else null
+    val title = if (progress != null) {
+        uiText(R.string.local_indexing_initial_progress, indexed, total)
+    } else {
+        uiText(R.string.local_indexing_reindexing)
+    }
+    val details = if (initial) listOf(uiText(R.string.local_indexing_one_time_note)) else emptyList()
+    return listOf(
+        OperationStatusSnapshot(
+            kind = OperationKind.LocalIndexing,
+            title = title,
+            details = details,
+            running = true,
+            progress = fraction,
+            blocksLogout = false,
+        ),
+    )
 }

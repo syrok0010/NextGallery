@@ -16,62 +16,67 @@ import org.junit.Test
 class LogoutMenuTest {
     @get:Rule val rule = createComposeRule()
 
-    @Test fun transfersMenuOpensTheSharedScreen() {
+    @Test fun transfersHubTileOpensTheSharedScreen() {
         val navigator = AppNavigator()
+        val hubOpen = mutableStateOf(true)
         rule.setContent {
             NextGalleryTheme {
-                LibraryHeader(
-                    destination = TopLevelDestination.Photos,
+                LibraryHub(
+                    visible = hubOpen.value,
+                    onDismiss = { hubOpen.value = false },
+                    onTransfers = {
+                        hubOpen.value = false
+                        navigator.open(NextGalleryRoute.Transfers)
+                    },
                     onRefresh = {},
                     onLogout = {},
-                    navigator = navigator,
+                    logoutEnabled = true,
                 )
             }
         }
-        rule.onNodeWithContentDescription(string(R.string.library_menu)).performClick()
-        rule.onNodeWithText(string(R.string.transfers_title)).performClick()
-        rule.onNodeWithText(string(R.string.transfers_title)).assertDoesNotExist()
+        rule.onNodeWithTag("library_hub_transfers").performClick()
+        rule.onNodeWithTag("library_hub").assertDoesNotExist()
         assertEquals(
             NavigationCommand.Open(NextGalleryRoute.Transfers),
             navigator.commands.value.single().command,
         )
     }
 
-    @Test fun openMenuDisablesLogoutWhenOperationStartsAndEnablesItWhenFinished() {
+    @Test fun openHubDisablesLogoutWhenOperationStartsAndEnablesItWhenFinished() {
         val running = mutableStateOf(false)
         var logouts = 0
         rule.setContent {
             NextGalleryTheme {
-                LibraryHeader(
-                    navigator = AppNavigator(),
-                    destination = TopLevelDestination.Photos,
+                LibraryHub(
+                    visible = true,
+                    onDismiss = {},
+                    onTransfers = {},
                     onRefresh = {},
                     onLogout = { logouts++ },
                     logoutEnabled = !running.value,
                 )
             }
         }
-        rule.onNodeWithContentDescription(string(R.string.library_menu)).performClick()
-        rule.onNodeWithText(string(R.string.action_logout)).assertIsEnabled()
+        rule.onNodeWithTag("library_hub_logout").assertIsEnabled()
         rule.runOnIdle { running.value = true }
-        rule.onNodeWithText(string(R.string.action_logout)).assertIsNotEnabled()
+        rule.onNodeWithTag("library_hub_logout").assertIsNotEnabled()
         rule
             .onNodeWithText(
                 string(R.string.logout_wait_for_operations),
                 substring = true,
             ).assertIsDisplayed()
-        rule.onNodeWithText(string(R.string.action_logout)).performClick()
+        rule.onNodeWithTag("library_hub_logout").performClick()
         rule.runOnIdle {
             assertEquals(0, logouts)
             running.value = false
         }
-        rule.onNodeWithText(string(R.string.action_logout)).assertIsEnabled()
+        rule.onNodeWithTag("library_hub_logout").assertIsEnabled()
         rule
             .onNodeWithText(
                 string(R.string.logout_wait_for_operations),
                 substring = true,
             ).assertDoesNotExist()
-        rule.onNodeWithText(string(R.string.action_logout)).performClick()
+        rule.onNodeWithTag("library_hub_logout").performClick()
         rule.runOnIdle { assertEquals(1, logouts) }
     }
 }

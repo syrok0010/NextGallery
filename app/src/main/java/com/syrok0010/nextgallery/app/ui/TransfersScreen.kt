@@ -11,6 +11,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -21,8 +22,9 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyItemScope
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -33,10 +35,10 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -134,63 +136,138 @@ internal fun TransfersScreen(
             }
             return@Scaffold
         }
-        // One key per file in every section: a finished transfer moves to «Done» instead of reappearing.
-        // Slow enough for the eye to follow the row across the list.
+        val attentionTitle = sectionTitle(R.string.uploads_section_attention, attention)
+        val transferringTitle = stringResource(R.string.transfers_active)
+        val waitingTitle = sectionTitle(R.string.uploads_section_waiting, waiting)
+        val doneTitle = sectionTitle(R.string.uploads_section_done, done)
+        val cancelAllLabel = stringResource(R.string.uploads_cancel_all)
+        val clearLabel = stringResource(R.string.uploads_clear)
+        val allSections = listOf(
+            TransferSection(
+                key = "attention",
+                title = attentionTitle,
+                entries = attention,
+            ),
+            TransferSection(
+                key = "transferring",
+                title = transferringTitle,
+                entries = transferring,
+            ),
+            TransferSection(
+                key = "waiting",
+                title = waitingTitle,
+                entries = waiting,
+                actionLabel = cancelAllLabel,
+                onAction = { uploads.cancelAll(); downloads.cancelAll() },
+                retry = uploads::retryNow.takeIf { paused },
+            ),
+            TransferSection(
+                key = "done",
+                title = doneTitle,
+                entries = done,
+                actionLabel = clearLabel,
+                onAction = { uploads.clearFinished(); downloads.clearFinished() },
+            ),
+        )
         val moveSpec = tween<IntOffset>(ROW_MOVE_MILLIS, easing = FastOutSlowInEasing)
-        val row: @Composable LazyItemScope.(TransferEntry) -> Unit = { entry ->
-            TransferRow(
-                entry,
-                { if (entry.direction == TransferDirection.ToCloud) uploads.cancel(entry.id) else downloads.cancel(entry.id) },
-                { if (entry.direction == TransferDirection.ToCloud) uploads.retry(entry.id) else downloads.retry(entry.id) },
-                entry.key in moves.moving,
-                Modifier.animateItem(placementSpec = moveSpec),
+        val onCancel: (TransferEntry) -> Unit = { entry ->
+            if (entry.direction == TransferDirection.ToCloud) {
+                uploads.cancel(entry.id)
+            } else {
+                downloads.cancel(entry.id)
+            }
+        }
+        val onRetry: (TransferEntry) -> Unit = { entry ->
+            if (entry.direction == TransferDirection.ToCloud) {
+                uploads.retry(entry.id)
+            } else {
+                downloads.retry(entry.id)
+            }
+        }
+        BoxWithConstraints(Modifier.fillMaxSize().padding(padding)) {
+            if (maxWidth >= 600.dp) {
+                Row(
+                    Modifier.fillMaxSize().padding(horizontal = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    LazyColumn(
+                        Modifier.weight(1f),
+                        contentPadding = PaddingValues(bottom = 16.dp),
+                    ) {
+                        transferSections(
+                            sections = allSections.take(2),
+                            moves = moves,
+                            moveSpec = moveSpec,
+                            onCancel = onCancel,
+                            onRetry = onRetry,
+                        )
+                    }
+                    LazyColumn(
+                        Modifier.weight(1f),
+                        contentPadding = PaddingValues(bottom = 16.dp),
+                    ) {
+                        transferSections(
+                            sections = allSections.drop(2),
+                            moves = moves,
+                            moveSpec = moveSpec,
+                            onCancel = onCancel,
+                            onRetry = onRetry,
+                        )
+                    }
+                }
+            } else {
+                LazyColumn(
+                    Modifier.fillMaxSize().padding(horizontal = 12.dp),
+                    contentPadding = PaddingValues(bottom = 16.dp),
+                ) {
+                    transferSections(
+                        sections = allSections,
+                        moves = moves,
+                        moveSpec = moveSpec,
+                        onCancel = onCancel,
+                        onRetry = onRetry,
+                    )
+                }
+            }
+        }
+    }
+}
+
+private class TransferSection(
+    val key: String,
+    val title: String,
+    val entries: List<TransferEntry>,
+    val actionLabel: String? = null,
+    val onAction: () -> Unit = {},
+    val retry: (() -> Unit)? = null,
+)
+
+private fun LazyListScope.transferSections(
+    sections: List<TransferSection>,
+    moves: RowMoves,
+    moveSpec: androidx.compose.animation.core.FiniteAnimationSpec<IntOffset>,
+    onCancel: (TransferEntry) -> Unit,
+    onRetry: (TransferEntry) -> Unit,
+) {
+    sections.forEach { section ->
+        if (section.entries.isEmpty()) return@forEach
+        item(key = section.key) {
+            SectionHeader(
+                title = section.title,
+                modifier = Modifier.animateItem(placementSpec = moveSpec),
+                action = section.actionLabel,
+                onAction = section.onAction,
+                retry = section.retry,
             )
         }
-        LazyColumn(
-            Modifier.fillMaxSize().padding(padding),
-            contentPadding = PaddingValues(bottom = 16.dp),
-        ) {
-            if (attention.isNotEmpty()) {
-                item(key = "attention") {
-                    SectionHeader(
-                        sectionTitle(R.string.uploads_section_attention, attention),
-                        Modifier.animateItem(placementSpec = moveSpec),
-                    )
-                }
-                items(attention, key = { it.key }) { row(it) }
-            }
-            if (transferring.isNotEmpty()) {
-                item(key = "transferring") {
-                    SectionHeader(
-                        stringResource(R.string.transfers_active),
-                        Modifier.animateItem(placementSpec = moveSpec),
-                    )
-                }
-                items(transferring, key = { it.key }) { row(it) }
-            }
-            if (waiting.isNotEmpty()) {
-                item(key = "waiting") {
-                    SectionHeader(
-                        sectionTitle(R.string.uploads_section_waiting, waiting),
-                        Modifier.animateItem(placementSpec = moveSpec),
-                        stringResource(R.string.uploads_cancel_all),
-                        { uploads.cancelAll(); downloads.cancelAll() },
-                        retry = uploads::retryNow.takeIf { paused },
-                    )
-                }
-                items(waiting, key = { it.key }) { row(it) }
-            }
-            if (done.isNotEmpty()) {
-                item(key = "done") {
-                    SectionHeader(
-                        sectionTitle(R.string.uploads_section_done, done),
-                        Modifier.animateItem(placementSpec = moveSpec),
-                        stringResource(R.string.uploads_clear),
-                        { uploads.clearFinished(); downloads.clearFinished() },
-                    )
-                }
-                items(done, key = { it.key }) { row(it) }
-            }
+        items(section.entries, key = { it.key }) { entry ->
+            TransferRow(
+                entry = entry,
+                onCancel = { onCancel(entry) },
+                onRetry = { onRetry(entry) },
+                lifted = entry.key in moves.moving,
+                modifier = Modifier.animateItem(placementSpec = moveSpec),
+            )
         }
     }
 }
@@ -259,7 +336,7 @@ private fun SectionHeader(
             .fillMaxWidth()
             .heightIn(
                 min = 40.dp,
-            ).padding(start = 16.dp, end = 8.dp, top = 8.dp),
+            ).padding(start = 4.dp, top = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
@@ -289,7 +366,7 @@ private fun TransferRow(
     // A moving row rises over its neighbours with its own background, so it does not blend in.
     val colors = MaterialTheme.colorScheme
     val background by animateColorAsState(
-        if (lifted) colors.surfaceContainerHighest else colors.background,
+        if (lifted) colors.surfaceContainerHighest else colors.surfaceContainer,
     )
     val elevation by animateDpAsState(if (lifted) 6.dp else 0.dp)
     val phase = entry.phase
@@ -297,14 +374,17 @@ private fun TransferRow(
     val error = phase as? TransferPhase.Error
     val problem = error?.description()
     val alpha by animateFloatAsState(if (phase == TransferPhase.Cancelled) 0.55f else 1f)
+    val rowShape = RoundedCornerShape(16.dp)
     Row(
         modifier
             .zIndex(if (lifted) 1f else 0f)
             .fillMaxWidth()
-            .shadow(elevation)
+            .padding(vertical = 3.dp)
+            .shadow(elevation, rowShape)
+            .clip(rowShape)
             .background(background)
             .heightIn(min = 56.dp)
-            .padding(start = 16.dp, end = 4.dp)
+            .padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp)
             .alpha(alpha),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -346,10 +426,19 @@ private fun TransferRow(
                 )
             }
             error?.retryLabel?.let { retryLabel ->
-                TextButton(
+                Surface(
                     onClick = onRetry,
-                    contentPadding = PaddingValues(horizontal = 0.dp),
-                ) { Text(stringResource(retryLabel)) }
+                    shape = CircleShape,
+                    color = colors.errorContainer,
+                    contentColor = colors.onErrorContainer,
+                    modifier = Modifier.padding(top = 6.dp),
+                ) {
+                    Text(
+                        stringResource(retryLabel),
+                        style = MaterialTheme.typography.labelMedium,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    )
+                }
             }
         }
         // While the file is on the wire its size is part of the progress line.
@@ -376,15 +465,12 @@ private fun TransferProgress(entry: TransferEntry) {
             LoadingIndicator(Modifier.size(24.dp))
             SizeText(stringResource(R.string.uploads_saving))
         } else {
-            val bar = Modifier.weight(1f)
-            if (size == null || bytes == null) {
-                LinearProgressIndicator(bar)
+            val progress = if (size == null || bytes == null) {
+                null
             } else {
-                LinearProgressIndicator(
-                    { bytes.toFloat() / size.coerceAtLeast(1L) },
-                    bar,
-                )
+                bytes.toFloat() / size.coerceAtLeast(1L)
             }
+            WavyProgressBar(progress = progress, modifier = Modifier.weight(1f))
             SizeText(
                 if (size == null || bytes == null) {
                     (bytes ?: size)?.let { fileSize(it) }.orEmpty()

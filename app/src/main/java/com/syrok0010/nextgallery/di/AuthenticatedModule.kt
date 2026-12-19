@@ -141,6 +141,7 @@ internal fun authenticatedModule() =
                 named<MediaDeletionRepository>(),
             ) { get<MediaDeletionRepository>() }
             scoped<MediaLibraryIndex>()
+            scoped<OperationStatusSource>(named<MediaLibraryIndex>()) { get<MediaLibraryIndex>() }
             scoped<LibraryPublicationStore>()
             scoped<TimelineProjectionStore>()
             scoped { create(::libraryCoordinator) }

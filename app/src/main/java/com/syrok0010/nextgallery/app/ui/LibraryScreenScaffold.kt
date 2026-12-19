@@ -1,22 +1,18 @@
 package com.syrok0010.nextgallery.app.ui
 
-import android.widget.Toast
-import androidx.compose.foundation.layout.*
-import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
-import androidx.compose.runtime.*
+import android.content.res.Configuration
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.syrok0010.nextgallery.R
-import com.syrok0010.nextgallery.feature.library.LocalLibraryStatus
-import com.syrok0010.nextgallery.feature.library.MediaLibraryIndex
-import org.koin.compose.koinInject
 
 /** Shared presentation for the library chrome and page content. */
 @Composable
@@ -26,82 +22,43 @@ internal fun LibraryScreenScaffold(
     onRefresh: () -> Unit,
     isSubscreen: Boolean = false,
     title: String? = null,
-    libraryIndex: MediaLibraryIndex = koinInject(),
-    operations: OperationStatus = rememberOperationStatus(),
+    scrolled: Boolean = false,
     content: @Composable BoxScope.() -> Unit,
 ) {
-    val context = LocalContext.current
-    val logout = LocalSessionLogout.current
-    val localStatus by libraryIndex.localStatus.collectAsStateWithLifecycle()
-    val showLocalStatus = !isSubscreen && localStatus.loading
+    val operations = LocalOperationStatus.current
+    val registerRefresh = LocalLibraryRefreshRegistration.current
+    val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+    val railClearance = if (!isSubscreen && landscape) LibraryChromeMetrics.RailClearance else 0.dp
+    DisposableEffect(onRefresh) {
+        registerRefresh(onRefresh)
+        onDispose { registerRefresh({}) }
+    }
     Column(
         Modifier
             .fillMaxSize()
-            .safeDrawingPadding(),
+            .safeDrawingPadding()
+            .padding(start = railClearance),
     ) {
-        // Stays as it is under the viewer, which covers it like the rest of the page.
         Box(if (viewerVisible) Modifier.clearAndSetSemantics {} else Modifier) {
             LibraryHeader(
                 destination = destination,
                 isSubscreen = isSubscreen,
-                onRefresh = onRefresh,
-                onLogout = {
-                    if (!operations.tryLogout(logout)) {
-                        Toast
-                            .makeText(
-                                context,
-                                R.string.logout_wait_for_operations,
-                                Toast.LENGTH_SHORT,
-                            ).show()
-                    }
-                },
-                logoutEnabled = !operations.running,
-                reindexing = showLocalStatus && !localStatus.initial,
                 title = title,
-                statusActive = operations.active,
-                status = {
-                    OperationStatusPill(
-                        operations,
-                        visible = true,
-                    )
-                },
+                visible = !scrolled || isSubscreen,
             )
         }
-        if (showLocalStatus && localStatus.initial) {
-            Box(if (viewerVisible) Modifier.clearAndSetSemantics {} else Modifier) {
-                LocalIndexingBanner(localStatus)
+        if (operations.active) {
+            Box(
+                Modifier
+                    .padding(horizontal = 18.dp, vertical = 6.dp)
+                    .then(if (viewerVisible) Modifier.clearAndSetSemantics {} else Modifier),
+            ) {
+                OperationStatusPill(
+                    status = operations,
+                    visible = !viewerVisible,
+                )
             }
         }
         Box(Modifier.weight(1f), content = content)
-    }
-}
-
-@Composable
-internal fun LocalIndexingBanner(status: LocalLibraryStatus) {
-    val indexed = status.progress?.indexedCount ?: 0
-    val total = status.progress?.totalCount ?: 0
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 18.dp, vertical = 6.dp)
-            .testTag("local_indexing_banner"),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        LinearProgressIndicator(
-            progress = { if (total > 0) (indexed.toFloat() / total).coerceIn(0f, 1f) else 0f },
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("local_indexing_progress"),
-        )
-        Text(
-            stringResource(R.string.local_indexing_initial_progress, indexed, total),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Text(
-            stringResource(R.string.local_indexing_one_time_note),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
     }
 }
