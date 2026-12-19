@@ -87,7 +87,7 @@ internal fun FreeSpaceScreen(
     val operations = rememberOperationStatus()
     var sortName by rememberSaveable { mutableStateOf(FreeSpaceSort.SizeDescending.name) }
     val sort = remember(sortName) { FreeSpaceSort.valueOf(sortName) }
-    var selectedIds by rememberSaveable { mutableStateOf<Set<String>>(emptySet()) }
+    var selectedIds by rememberSaveable { mutableStateOf<List<String>>(emptyList()) }
     var confirm by remember { mutableStateOf(false) }
     val candidates = remember(items, sort) {
         sortFreeSpaceCandidates(items.values, sort)
@@ -123,9 +123,9 @@ internal fun FreeSpaceScreen(
                             it.mediaId.value in selectedIds
                         }
                     ) {
-                        emptySet()
+                        emptyList()
                     } else {
-                        candidates.mapTo(linkedSetOf()) { it.mediaId.value }
+                        candidates.map { it.mediaId.value }
                     }
                 },
             )
@@ -318,8 +318,8 @@ private val FreeSpaceSort.label: Int
         FreeSpaceSort.DateNewest -> R.string.free_space_sort_newest
     }
 
-private fun Set<String>.toggle(id: String): Set<String> =
-    toMutableSet().also { if (!it.add(id)) it.remove(id) }
+private fun List<String>.toggle(id: String): List<String> =
+    toMutableList().also { if (!it.remove(id)) it += id }
 
 private fun Long?.formatDate(formatter: DateTimeFormatter): String =
     this?.let {
