@@ -192,11 +192,9 @@ private fun OperationKind.toTileOperation(): MediaTileOperation? =
 private fun OperationKind.icon(): Painter =
     toTileOperation()?.icon() ?: rememberVectorPainter(Icons.Default.Refresh)
 
-internal val LocalOperationStatus = staticCompositionLocalOf<OperationStatus?> { null }
-
-@Composable
-internal fun currentOperationStatus(): OperationStatus =
-    LocalOperationStatus.current ?: rememberOperationStatus()
+internal val LocalOperationStatus = staticCompositionLocalOf<OperationStatus> {
+    error("LocalOperationStatus is only available inside AuthenticatedApp")
+}
 
 @Composable
 internal fun rememberOperationStatus(
@@ -217,10 +215,8 @@ internal fun rememberOperationStatus(
 }
 
 @Composable
-internal fun ViewerOperationStatus(
-    visible: Boolean,
-    operations: OperationStatus = currentOperationStatus(),
-) {
+internal fun ViewerOperationStatus(visible: Boolean) {
+    val operations = LocalOperationStatus.current
     if (operations.active) {
         OperationStatusPill(
             status = operations,
