@@ -1,0 +1,1068 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NextGallery · Итоговый UI-прототип v4 (#303)</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0;
+    font-family: var(--font-sans, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif);
+    color: var(--foreground, #e5e7eb);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .proto-root {
+    width: 100%; max-width: 728px; margin: 0 auto;
+    display: flex; flex-direction: column; gap: 10px;
+  }
+
+  /* Controls toolbar */
+  .controls { display: flex; flex-direction: column; gap: 6px; }
+  .ctrl-row {
+    display: flex; flex-wrap: wrap; align-items: center;
+    justify-content: space-between; gap: 5px;
+  }
+  .ctrl-group {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 2px;
+    padding: 2.5px; border-radius: 9px;
+    background: var(--secondary, rgba(128,128,128,0.12));
+    border: 1px solid var(--border, rgba(128,128,128,0.2));
+  }
+  .ctrl-label { font-size: 10px; font-weight: 600; opacity: 0.62; padding: 0 4px 0 5px; user-select: none; }
+  .ctrl-btn {
+    appearance: none; border: 0; background: transparent;
+    color: var(--muted-foreground, var(--foreground, #9ca3af));
+    font: inherit; font-size: 11px; font-weight: 500; line-height: 1;
+    padding: 5.5px 7.5px; border-radius: 6.5px; cursor: pointer;
+    display: inline-flex; align-items: center; gap: 4px;
+    transition: background 140ms ease, color 140ms ease, box-shadow 140ms ease;
+    white-space: nowrap;
+  }
+  .ctrl-btn:hover { color: var(--foreground, #fff); }
+  .ctrl-btn.active {
+    background: var(--card, rgba(255,255,255,0.14));
+    color: var(--foreground, #fff);
+    box-shadow: 0 1px 2px rgba(0,0,0,0.18);
+  }
+  .ctrl-btn.toggle-on { background: var(--primary, #1595CE); color: var(--primary-foreground, #fff); }
+  .ctrl-btn.toggle-err { background: var(--destructive, #dc2626); color: var(--destructive-foreground, #fff); }
+  .ctrl-btn svg { width: 13px; height: 13px; flex: none; }
+  .swatch-dot { width: 10px; height: 10px; border-radius: 999px; border: 1px solid rgba(255,255,255,0.35); flex: none; }
+
+  /* Phone hardware */
+  .stage { display: flex; align-items: center; justify-content: center; padding: 4px 0 2px; }
+  .phone {
+    position: relative; border-radius: 38px; padding: 9px;
+    background: linear-gradient(155deg, #2b2e33 0%, #17191c 45%, #0f1012 100%);
+    box-shadow:
+      0 20px 44px rgba(0,0,0,0.36),
+      0 0 0 1px rgba(255,255,255,0.08) inset,
+      0 1px 0 rgba(255,255,255,0.14) inset;
+    transition: width 260ms cubic-bezier(.2,.8,.2,1), height 260ms cubic-bezier(.2,.8,.2,1), border-radius 220ms ease;
+    width: 344px; height: 706px; flex: none;
+  }
+  .phone.landscape { width: 704px; height: 334px; border-radius: 32px; }
+  @media (max-width: 720px) {
+    .phone.landscape { width: 100%; height: 292px; }
+    .phone.portrait { width: min(344px, 100%); height: 668px; }
+  }
+
+  .phone-screen {
+    position: relative; width: 100%; height: 100%;
+    border-radius: 30px; overflow: hidden;
+    background: var(--m3-bg); color: var(--m3-on-surface);
+    display: flex; flex-direction: column;
+    font-family: "Roboto", system-ui, -apple-system, "Segoe UI", sans-serif;
+    user-select: none;
+    transition: background 200ms ease, color 200ms ease;
+  }
+  .phone.landscape .phone-screen { border-radius: 24px; }
+
+  .punch-hole {
+    position: absolute; width: 11px; height: 11px; border-radius: 999px;
+    background: #050608; box-shadow: 0 0 0 1.5px rgba(255,255,255,0.09);
+    z-index: 60; pointer-events: none;
+    top: 9px; left: 50%; transform: translateX(-50%);
+  }
+  .phone.landscape .punch-hole { top: 50%; left: 10px; transform: translateY(-50%); }
+
+  .status-bar {
+    position: absolute; top: 0; left: 0; right: 0; height: 28px; padding: 0 18px;
+    display: flex; align-items: center; justify-content: space-between;
+    font-size: 11px; font-weight: 600; z-index: 50; pointer-events: none;
+    color: var(--m3-on-surface);
+  }
+  .status-bar.on-photo { color: #fff; text-shadow: 0 1px 3px rgba(0,0,0,0.65); }
+  .status-bar.scrim { background: linear-gradient(var(--m3-bg-scrim), transparent); }
+  .phone.landscape .status-bar { height: 22px; padding: 0 28px 0 32px; font-size: 10px; }
+  .status-icons { display: flex; align-items: center; gap: 5px; opacity: 0.92; }
+  .status-icons svg { width: 12px; height: 12px; }
+
+  .gesture-pill {
+    position: absolute; bottom: 6px; left: 50%; transform: translateX(-50%);
+    width: 96px; height: 4px; border-radius: 999px;
+    background: var(--m3-on-surface); opacity: 0.3; z-index: 55; pointer-events: none;
+  }
+  .gesture-pill.on-photo { background: #fff; opacity: 0.55; }
+
+  /* Icons */
+  .ic { width: 19px; height: 19px; display: block; flex: none; }
+  .ic-sm { width: 15px; height: 15px; display: block; flex: none; }
+  .ic-xs { width: 11px; height: 11px; display: block; flex: none; }
+  .icon-btn {
+    width: 34px; height: 34px; border-radius: 999px; border: 0;
+    background: transparent; color: var(--m3-on-surface);
+    display: inline-flex; align-items: center; justify-content: center;
+    cursor: pointer; position: relative; padding: 0; flex: none;
+  }
+  .icon-btn:hover { background: var(--m3-hover); }
+  .op-ring { width: 15px; height: 15px; flex: none; animation: spin 1.8s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  /* Scroll container */
+  .scroll-area {
+    flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden;
+    scrollbar-width: none; position: relative;
+  }
+  .scroll-area::-webkit-scrollbar { display: none; }
+
+  /* Clean logo-less scroll-away header */
+  .page-header {
+    display: flex; align-items: center; padding: 36px 14px 8px;
+  }
+  .phone.landscape .page-header { padding: 22px 18px 6px 76px; }
+  .page-header.subscreen { padding: 34px 12px 8px 6px; gap: 4px; }
+  .phone.landscape .page-header.subscreen { padding: 22px 18px 6px 20px; }
+  .page-header .h-title {
+    font-size: 27px; font-weight: 700; letter-spacing: -0.03em; line-height: 1.05;
+  }
+  .phone.landscape .page-header .h-title { font-size: 20px; }
+  .page-header.hidden { display: none; }
+
+  /* Full-pill rounded indexing bar (M3 Expressive wavy progress in Compose!) */
+  .indexing-pill {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin: 0 12px 9px;
+    padding: 9px 14px;
+    border-radius: 999px;
+    background: var(--m3-surface-container);
+    color: var(--m3-on-surface);
+    font-size: 11px;
+    font-weight: 500;
+    border: 1px solid var(--m3-outline-variant);
+  }
+  .phone.landscape .indexing-pill { margin: 0 16px 8px 76px; }
+  .indexing-pill strong {
+    font-weight: 600;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+  }
+  .indexing-track {
+    flex: 1;
+    height: 4px;
+    border-radius: 999px;
+    background: var(--m3-surface-highest);
+    overflow: hidden;
+    min-width: 56px;
+  }
+  .indexing-track > i {
+    display: block;
+    height: 100%;
+    border-radius: 999px;
+    background: var(--m3-primary);
+  }
+  .indexing-pct {
+    font-size: 10.5px;
+    color: var(--m3-on-surface-variant);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+
+  /* Scrolled floating pills */
+  .scrolled-top-row {
+    position: absolute; top: 30px; left: 12px; right: 12px;
+    display: flex; align-items: center; justify-content: space-between;
+    gap: 8px; z-index: 32; pointer-events: none;
+  }
+  .phone.landscape .scrolled-top-row { top: 24px; left: 76px; right: 18px; }
+  .float-pill-sm {
+    height: 28px; padding: 0 12px; border-radius: 999px;
+    background: var(--m3-glass-strong);
+    backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+    border: 1px solid var(--m3-glass-border);
+    box-shadow: 0 4px 14px rgba(0,0,0,0.2);
+    color: var(--m3-on-surface);
+    font-size: 11px; font-weight: 600;
+    display: inline-flex; align-items: center; gap: 7px;
+    pointer-events: auto; white-space: nowrap;
+  }
+  .mini-track { width: 42px; height: 3.5px; border-radius: 99px; background: var(--m3-surface-highest); overflow: hidden; }
+  .mini-track > i { display: block; height: 100%; border-radius: 99px; background: var(--m3-primary); }
+
+  /* =========================================================
+     CENTERED COMPACT FLOATING ISLAND + CONTEXTUAL ICON CAPSULE
+     ========================================================= */
+  .dock-center {
+    position: absolute;
+    bottom: 18px; left: 50%; transform: translateX(-50%);
+    display: flex; align-items: center; gap: 8px;
+    z-index: 40;
+  }
+
+  .nav-island {
+    padding: 4px;
+    border-radius: 28px;
+    background: var(--m3-glass-strong);
+    backdrop-filter: blur(20px) saturate(1.4);
+    -webkit-backdrop-filter: blur(20px) saturate(1.4);
+    border: 1px solid var(--m3-glass-border);
+    box-shadow: 0 10px 28px rgba(0,0,0,0.3);
+    display: flex; gap: 2px; flex: none;
+  }
+  .nav-island button {
+    appearance: none; border: 0; background: transparent;
+    color: var(--m3-on-surface-variant);
+    font: inherit; font-size: 10px; font-weight: 600;
+    height: 46px; min-width: 68px; padding: 4px 12px;
+    border-radius: 24px;
+    display: inline-flex; flex-direction: column;
+    align-items: center; justify-content: center; gap: 2px;
+    cursor: pointer; white-space: nowrap;
+    transition: all 150ms ease;
+  }
+  .nav-island button.active {
+    background: var(--m3-primary);
+    color: var(--m3-on-primary);
+  }
+
+  /* Detached floating action capsule (grows by just 1 circular icon when transferring!) */
+  .action-capsule {
+    height: 54px; padding: 4px;
+    border-radius: 999px;
+    background: var(--m3-glass-strong);
+    backdrop-filter: blur(20px) saturate(1.4);
+    -webkit-backdrop-filter: blur(20px) saturate(1.4);
+    border: 1px solid var(--m3-glass-border);
+    box-shadow: 0 10px 28px rgba(0,0,0,0.3);
+    display: inline-flex; align-items: center; gap: 3px;
+    flex: none;
+    transition: all 220ms cubic-bezier(.2,.8,.2,1);
+  }
+  .cap-btn {
+    width: 46px; height: 46px;
+    border-radius: 999px; border: 0;
+    background: transparent; color: var(--m3-on-surface);
+    display: inline-flex; align-items: center; justify-content: center;
+    cursor: pointer; position: relative; padding: 0;
+    transition: background 140ms ease, color 140ms ease;
+  }
+  .cap-btn:hover { background: var(--m3-hover); }
+  .cap-btn.open { background: var(--m3-primary); color: var(--m3-on-primary); }
+
+  /* Contextual popped-out Transfers icon WITH circular progress ring around it! */
+  .cap-tx-orb {
+    width: 46px; height: 46px;
+    border-radius: 999px; border: 0;
+    background: var(--m3-primary-container);
+    color: var(--m3-on-primary-container);
+    display: inline-flex; align-items: center; justify-content: center;
+    cursor: pointer; position: relative; padding: 0;
+    flex: none;
+    animation: popIn 200ms cubic-bezier(.2,.9,.3,1.2);
+  }
+  .cap-tx-orb.has-error {
+    background: var(--m3-error-container);
+    color: var(--m3-on-error-container);
+  }
+  .cap-tx-orb svg.ring-wrap {
+    position: absolute; inset: 0; width: 100%; height: 100%;
+    pointer-events: none;
+  }
+  .cap-tx-orb svg.ic-tx {
+    width: 18px; height: 18px; position: relative; z-index: 1;
+  }
+  .err-dot {
+    position: absolute; top: 5px; right: 5px;
+    width: 8px; height: 8px; border-radius: 999px;
+    background: var(--m3-error);
+    box-shadow: 0 0 0 2px var(--m3-error-container);
+    z-index: 2;
+  }
+  @keyframes popIn {
+    from { transform: scale(0.5); opacity: 0; }
+    to { transform: scale(1); opacity: 1; }
+  }
+
+  /* Landscape floating side rail */
+  .rail-float {
+    position: absolute; left: 24px; top: 50%; transform: translateY(-50%);
+    padding: 4px; border-radius: 999px;
+    background: var(--m3-glass-strong);
+    backdrop-filter: blur(20px) saturate(1.4); -webkit-backdrop-filter: blur(20px) saturate(1.4);
+    border: 1px solid var(--m3-glass-border);
+    box-shadow: 0 10px 26px rgba(0,0,0,0.3);
+    display: flex; flex-direction: column; align-items: center; gap: 4px; z-index: 40;
+  }
+  .rail-float button {
+    width: 40px; height: 40px; border-radius: 999px; border: 0;
+    background: transparent; color: var(--m3-on-surface-variant);
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    cursor: pointer; position: relative;
+    font: inherit; font-size: 8.5px; font-weight: 600; gap: 1px; padding: 0;
+  }
+  .rail-float button.active { background: var(--m3-primary); color: var(--m3-on-primary); }
+  .rail-float button.cap-tx-orb { width: 40px; height: 40px; }
+  .rail-sep { width: 22px; height: 1px; background: var(--m3-outline-variant); margin: 2px 0; }
+
+  /* Floating Hub menu sheet */
+  .hub-scrim { position: absolute; inset: 0; background: rgba(0,0,0,0.32); z-index: 41; }
+  .hub-sheet {
+    position: absolute; left: 12px; right: 12px; bottom: 82px;
+    max-width: 320px; margin: 0 auto;
+    border-radius: 26px; padding: 12px;
+    background: var(--m3-surface-high);
+    border: 1px solid var(--m3-outline-variant);
+    box-shadow: 0 18px 40px rgba(0,0,0,0.44);
+    z-index: 44; display: flex; flex-direction: column; gap: 10px;
+  }
+  .phone.landscape .hub-sheet { left: 78px; right: auto; bottom: 18px; width: 310px; }
+  .hub-head { display: flex; align-items: center; justify-content: space-between; padding: 2px 4px; }
+  .hub-head strong { font-size: 13.5px; display: block; }
+  .hub-head span { font-size: 10.5px; color: var(--m3-on-surface-variant); }
+  .hub-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; }
+  .hub-tile {
+    border: 0; border-radius: 18px;
+    background: var(--m3-surface-container); color: var(--m3-on-surface);
+    padding: 11px 10px; font: inherit; text-align: left; cursor: pointer;
+    display: flex; flex-direction: column; gap: 6px;
+  }
+  .hub-tile:hover:not(:disabled) { background: var(--m3-surface-highest); }
+  .hub-tile:disabled { opacity: 0.48; cursor: not-allowed; }
+  .hub-tile.primary-tile { background: var(--m3-primary-container); color: var(--m3-on-primary-container); }
+  .hub-tile.danger-tile { color: var(--m3-error); }
+  .hub-tile strong { font-size: 12px; font-weight: 600; display: block; }
+  .hub-tile span { font-size: 10px; opacity: 0.78; display: block; }
+  .hub-tile-top { display: flex; align-items: center; justify-content: space-between; }
+  .hub-pill-badge {
+    font-size: 9.5px; font-weight: 700; padding: 2px 6px;
+    border-radius: 999px; background: var(--m3-primary); color: var(--m3-on-primary);
+  }
+  .hub-pill-badge.err { background: var(--m3-error); color: #fff; }
+
+  /* Photos grid */
+  .grid-wrap { padding: 0 0 92px; }
+  .grid-wrap.scrolled { padding-top: 28px; }
+  .phone.landscape .grid-wrap { padding: 0 14px 26px 76px; }
+  .phone.landscape .grid-wrap.scrolled { padding-top: 26px; }
+  .date-hdr {
+    display: flex; align-items: baseline; justify-content: space-between;
+    padding: 10px 12px 5px; font-size: 13px; font-weight: 600; letter-spacing: -0.01em;
+  }
+  .date-hdr .meta { font-size: 10.5px; font-weight: 500; color: var(--m3-on-surface-variant); }
+  .photo-grid { display: grid; grid-template-columns: repeat(var(--cols, 3), 1fr); gap: 2px; }
+  .tile {
+    position: relative; aspect-ratio: 1 / 1; overflow: hidden;
+    background: var(--m3-surface-container); cursor: pointer; border-radius: 2px;
+  }
+  .tile img { width: 100%; height: 100%; object-fit: cover; display: block; transition: transform 160ms ease, border-radius 160ms ease; }
+  .tile.selected { background: var(--m3-primary-container); }
+  .tile.selected img { transform: scale(0.84); border-radius: 10px; }
+  .tile-copy {
+    position: absolute; top: 4px; right: 4px;
+    display: inline-flex; align-items: center; gap: 2px;
+    padding: 2px 3px; border-radius: 5px; background: rgba(0,0,0,0.48); color: #fff;
+  }
+  .tile-copy svg { width: 10px; height: 10px; display: block; }
+  .tile-video {
+    position: absolute; bottom: 4px; right: 4px; padding: 2px 5px;
+    border-radius: 5px; background: rgba(0,0,0,0.62); color: #fff;
+    font-size: 8.5px; font-weight: 700; letter-spacing: 0.03em;
+  }
+  .tile-check {
+    position: absolute; top: 5px; left: 5px; width: 20px; height: 20px;
+    border-radius: 999px; border: 1.8px solid #fff; background: rgba(0,0,0,0.36);
+    display: flex; align-items: center; justify-content: center; color: transparent;
+  }
+  .tile.selected .tile-check { background: var(--m3-primary); border-color: var(--m3-primary); color: var(--m3-on-primary); }
+  .tile-op { position: absolute; inset: 0; background: rgba(0,0,0,0.38); display: flex; align-items: center; justify-content: center; }
+  .tile-op-ring { width: 26px; height: 26px; border-radius: 999px; background: rgba(0,0,0,0.62); display: flex; align-items: center; justify-content: center; }
+
+  .fast-scroll { position: absolute; right: 3px; top: 44%; display: flex; align-items: center; gap: 5px; pointer-events: none; z-index: 25; }
+  .fast-scroll-tip { padding: 4px 10px; border-radius: 999px; background: var(--m3-surface-highest); color: var(--m3-on-surface); font-size: 10.5px; font-weight: 600; box-shadow: 0 3px 10px rgba(0,0,0,0.28); }
+  .fast-scroll-thumb { width: 4px; height: 38px; border-radius: 999px; background: var(--m3-primary); }
+
+  /* Expandable SelectionActionBar */
+  .sel-bar {
+    position: absolute; left: 10px; right: 10px; bottom: 16px;
+    max-width: 396px; margin: 0 auto; border-radius: 24px; padding: 9px 10px 10px;
+    background: var(--m3-surface-high); border: 1px solid var(--m3-outline-variant);
+    box-shadow: 0 14px 34px rgba(0,0,0,0.42); z-index: 45;
+    display: flex; flex-direction: column; gap: 8px;
+  }
+  .phone.landscape .sel-bar { bottom: 12px; max-width: 468px; padding: 7px 10px 8px; }
+  .sel-bar-top { display: flex; align-items: center; gap: 8px; padding: 0 2px; }
+  .sel-stack { display: flex; align-items: center; }
+  .sel-stack img { width: 26px; height: 26px; border-radius: 7px; object-fit: cover; border: 2px solid var(--m3-surface-high); margin-left: -10px; }
+  .sel-stack img:first-child { margin-left: 0; }
+  .sel-bar-top strong { font-size: 13px; flex: 1; }
+  .sel-expand-btn { border: 0; background: transparent; color: var(--m3-primary); font: inherit; font-size: 11px; font-weight: 600; padding: 4px 6px; cursor: pointer; }
+  .sel-actions { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+  .sel-act {
+    border: 0; border-radius: 16px; background: var(--m3-surface-container); color: var(--m3-on-surface);
+    padding: 10px 6px; font: inherit; font-size: 11px; font-weight: 600;
+    display: flex; flex-direction: column; align-items: center; gap: 4px; cursor: pointer;
+  }
+  .sel-act.primary { background: var(--m3-primary-container); color: var(--m3-on-primary-container); }
+  .sel-act.danger { background: var(--m3-error-container); color: var(--m3-on-error-container); }
+
+  /* Albums screen */
+  .albums-wrap { padding: 0 12px 94px; display: flex; flex-direction: column; gap: 11px; }
+  .albums-wrap.scrolled { padding-top: 64px; }
+  .phone.landscape .albums-wrap { padding: 0 18px 26px 76px; }
+  .chips-row { display: flex; gap: 6px; align-items: center; overflow-x: auto; scrollbar-width: none; }
+  .chips-row::-webkit-scrollbar { display: none; }
+  .chip {
+    appearance: none; border: 1px solid var(--m3-outline-variant);
+    background: transparent; color: var(--m3-on-surface-variant);
+    font: inherit; font-size: 11.5px; font-weight: 600;
+    padding: 6px 13px; border-radius: 999px; cursor: pointer; white-space: nowrap;
+  }
+  .chip.active { background: var(--m3-primary-container); color: var(--m3-on-primary-container); border-color: transparent; }
+  .albums-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 11px; }
+  .phone.landscape .albums-grid { grid-template-columns: repeat(4, 1fr); gap: 10px; }
+  .album-card { display: flex; flex-direction: column; min-width: 0; cursor: pointer; }
+  .album-cover { position: relative; aspect-ratio: 1 / 1; overflow: hidden; background: var(--m3-surface-container); border-radius: 18px; }
+  .album-cover img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .album-origin { position: absolute; left: 7px; top: 7px; padding: 2.5px 8px; border-radius: 999px; background: rgba(0,0,0,0.62); color: #fff; backdrop-filter: blur(6px); font-size: 9.5px; font-weight: 600; }
+  .album-meta { padding: 6px 2px 0; min-width: 0; }
+  .album-title { font-size: 12.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .album-sub { font-size: 10.5px; color: var(--m3-on-surface-variant); margin-top: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+  /* Transfers screen */
+  .transfers-wrap { padding: 2px 12px 26px; display: flex; flex-direction: column; gap: 12px; }
+  .phone.landscape .transfers-wrap { display: grid; grid-template-columns: 1fr 1fr; align-items: start; gap: 12px; padding: 2px 18px 20px 22px; }
+  .t-col { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+  .t-sec-hdr { display: flex; align-items: center; justify-content: space-between; padding: 2px 4px 4px; font-size: 10.5px; font-weight: 700; color: var(--m3-on-surface-variant); }
+  .t-sec-action { border: 0; background: transparent; color: var(--m3-primary); font: inherit; font-size: 11px; font-weight: 600; cursor: pointer; }
+  .t-group { display: flex; flex-direction: column; gap: 3px; }
+  .t-row { display: flex; align-items: center; gap: 10px; padding: 8px 10px; background: var(--m3-surface-container); border-radius: 14px; }
+  .t-thumb { width: 36px; height: 36px; border-radius: 8px; object-fit: cover; flex: none; }
+  .t-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+  .t-name-line { display: flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 600; }
+  .t-name-line .nm { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .t-dir { font-size: 10px; font-weight: 500; color: var(--m3-on-surface-variant); }
+  .t-err { font-size: 10.5px; color: var(--m3-error); }
+  .t-retry { align-self: flex-start; border: 0; background: var(--m3-error-container); color: var(--m3-on-error-container); font: inherit; font-size: 10px; font-weight: 600; padding: 3px 8px; border-radius: 999px; cursor: pointer; }
+  .t-prog-line { display: flex; align-items: center; gap: 7px; }
+  .t-bar { flex: 1; height: 4px; border-radius: 999px; background: var(--m3-surface-highest); overflow: hidden; }
+  .t-bar > i { display: block; height: 100%; background: var(--m3-primary); border-radius: inherit; }
+  .t-size { font-size: 10px; color: var(--m3-on-surface-variant); white-space: nowrap; font-variant-numeric: tabular-nums; }
+
+  /* Viewer screen */
+  .viewer-screen { position: relative; flex: 1; min-height: 0; background: #050608; display: flex; align-items: center; justify-content: center; overflow: hidden; }
+  .viewer-img { width: 100%; height: 100%; object-fit: cover; }
+  .viewer-top { position: absolute; top: 0; left: 0; right: 0; padding: 30px 10px 14px; background: linear-gradient(rgba(0,0,0,0.72), transparent); color: #fff; }
+  .phone.landscape .viewer-top { padding: 20px 18px 10px 24px; }
+  .viewer-top-row { display: flex; align-items: center; gap: 6px; }
+  .viewer-top-row .icon-btn { color: #fff; }
+  .viewer-title-box { flex: 1; text-align: center; min-width: 0; }
+  .viewer-title-box .fn { font-size: 12.5px; font-weight: 600; display: inline-flex; align-items: center; gap: 5px; }
+  .viewer-title-box .dt { font-size: 10.5px; opacity: 0.78; }
+  .viewer-actions { display: flex; align-items: center; justify-content: space-around; width: 100%; background: rgba(0,0,0,0.48); padding: 8px 10px 18px; color: #fff; }
+  .viewer-bottom { position: absolute; bottom: 0; left: 0; right: 0; padding: 8px 0 0; background: linear-gradient(transparent, rgba(0,0,0,0.52)); display: flex; flex-direction: column; gap: 6px; }
+  .filmstrip { display: flex; justify-content: center; align-items: center; gap: 3px; padding: 0 10px; }
+  .filmstrip img { width: 28px; height: 36px; object-fit: cover; border-radius: 5px; opacity: 0.6; cursor: pointer; }
+  .filmstrip img.active { width: 34px; height: 42px; opacity: 1; margin: 0 4px; box-shadow: 0 0 0 2px var(--m3-primary); }
+  .viewer-act { border: 0; background: transparent; color: #fff; font: inherit; font-size: 9.5px; font-weight: 500; display: flex; flex-direction: column; align-items: center; gap: 3px; cursor: pointer; }
+
+  /* Compact summary card below phone */
+  .spec-card {
+    display: flex; flex-direction: column; gap: 8px;
+    padding: 12px 14px;
+    border-radius: var(--radius, 12px);
+    background: var(--card, rgba(128,128,128,0.08));
+    border: 1px solid var(--border, rgba(128,128,128,0.2));
+    font-size: 11.5px; line-height: 1.45;
+  }
+  .spec-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; }
+  .spec-head strong { font-size: 12.5px; }
+  .spec-badge { font-size: 10px; font-weight: 600; padding: 2.5px 8px; border-radius: 999px; background: var(--secondary, rgba(128,128,128,0.18)); }
+  .spec-list { margin: 0; padding-left: 16px; display: grid; gap: 3px; color: var(--muted-foreground, var(--foreground)); }
+  .spec-list b { color: var(--foreground); font-weight: 600; }
+</style>
+</head>
+<body>
+<div class="proto-root">
+  <div class="controls">
+    <div class="ctrl-row">
+      <div class="ctrl-group" id="screen-group" role="tablist"></div>
+      <div style="display:flex; flex-wrap:wrap; gap:5px; align-items:center;">
+        <div class="ctrl-group" id="orient-group"></div>
+        <div class="ctrl-group" id="theme-group"></div>
+        <div class="ctrl-group" id="cols-group" title="Вне UI телефона — тест жеста пинч"></div>
+      </div>
+    </div>
+    <div class="ctrl-row">
+      <div class="ctrl-group" id="palette-group"></div>
+      <div class="ctrl-group" id="state-group"></div>
+    </div>
+  </div>
+
+  <div class="stage">
+    <div class="phone portrait" id="phone">
+      <div class="punch-hole"></div>
+      <div class="phone-screen" id="screen"></div>
+      <div class="gesture-pill" id="gesture-pill"></div>
+    </div>
+  </div>
+
+  <div class="spec-card">
+    <div class="spec-head">
+      <strong>Зафиксированная концепция · Компакт + Контекстная капсула</strong>
+      <span class="spec-badge">Финал перед нарезкой задач в #303</span>
+    </div>
+    <ul class="spec-list">
+      <li><b>Шапка:</b> без логотипа, меню <code>⋮</code> и чипов плотности — только заголовок, уезжающий при скролле (вверху остаётся компактная пилюля даты).</li>
+      <li><b>Нижний остров:</b> по центру, компактные вкладки «иконка над текстом» (<code>Фото</code> | <code>Альбомы</code>); в альбомной ориентации — плавающий боковой рейл.</li>
+      <li><b>Капсула справа:</b> в покое только кнопка Меню-Хаба (<code>Передачи</code>, <code>Освободить место</code>, <code>Обновить</code>, <code>Выйти</code>); при активной передаче плавно «вылетает» компактная круглая иконка <code>Передачи</code> с тонким кольцом прогресса (при ошибке — error-акцент и точка).</li>
+      <li><b>Индексация:</b> полностью скруглённая пилюля на всю ширину; в Compose — волнистый прогресс-бар Material 3 Expressive (<code>LinearWavyProgressIndicator</code>) вместо круглого спиннера.</li>
+      <li><b>Выбор и альбомы:</b> сохранён раскрывающийся <code>SelectionActionBar</code> со стеком превью; пути папок на экране «Альбомы» обрезаются в одну строку.</li>
+      <li><b>Просмотрщик:</b> без изменений — остаётся текущая прозрачная панель действий во всю ширину.</li>
+    </ul>
+  </div>
+</div>
+
+<script>
+(() => {
+  const I = {
+    photos: `<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="9.5" r="1.7"/><path d="M21 15.5l-4.5-4.5L7 20"/></svg>`,
+    albums: `<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="6" width="14" height="14" rx="2.5"/><path d="M7 6V4.5A1.5 1.5 0 0 1 8.5 3h11A1.5 1.5 0 0 1 21 4.5v11a1.5 1.5 0 0 1-1.5 1.5H17"/></svg>`,
+    transfers: `<svg class="ic-tx" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 10V4m0 0L4 7m3-3l3 3"/><path d="M17 14v6m0 0l-3-3m3 3l3-3"/></svg>`,
+    transfersSm: `<svg class="ic-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 10V4m0 0L4 7m3-3l3 3"/><path d="M17 14v6m0 0l-3-3m3 3l3-3"/></svg>`,
+    gridMenu: `<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="4" y="4" width="6.5" height="6.5" rx="2"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="2"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="2"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="2"/></svg>`,
+    back: `<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5m6-6l-6 6 6 6"/></svg>`,
+    refresh: `<svg class="ic-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36L21 8"/><path d="M21 3v5h-5"/></svg>`,
+    logout: `<svg class="ic-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="M16 17l5-5-5-5M21 12H9"/></svg>`,
+    cleanup: `<svg class="ic-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4h8v2m-9 0l1 14h8l1-14"/><path d="M10 11v5m4-5v5"/></svg>`,
+    cloud: `<svg viewBox="0 0 24 24" fill="currentColor"><path d="M7 19h11a4 4 0 0 0 .9-7.9A5.5 5.5 0 0 0 8.2 9.2 4.5 4.5 0 0 0 7 19z"/></svg>`,
+    phone: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="7" y="2.5" width="10" height="19" rx="2"/><circle cx="12" cy="18" r=".8" fill="currentColor"/></svg>`,
+    upload: `<svg class="ic-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4m0 0l-4 4m4-4l4 4"/><path d="M4 17v1a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-1"/></svg>`,
+    download: `<svg class="ic-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v12m0 0l-4-4m4 4l4-4"/><path d="M4 17v1a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-1"/></svg>`,
+    albumAdd: `<svg class="ic-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="14" height="16" rx="2"/><path d="M17 8h4v12a2 2 0 0 1-2 2H9"/><path d="M10 9v6m-3-3h6"/></svg>`,
+    albumRem: `<svg class="ic-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="14" height="16" rx="2"/><path d="M17 8h4v12a2 2 0 0 1-2 2H9"/><path d="M7 12h6"/></svg>`,
+    trash: `<svg class="ic-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg>`,
+    info: `<svg class="ic-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-8h.01"/></svg>`,
+    check: `<svg class="ic-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5L20 7"/></svg>`,
+    close: `<svg class="ic-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>`,
+    warn: `<svg class="ic-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3L2.5 20h19L12 3z"/><path d="M12 10v4m0 3h.01"/></svg>`,
+    sun: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.9 4.9l1.4 1.4m11.4 11.4l1.4 1.4M2 12h2m16 0h2M4.9 19.1l1.4-1.4m11.4-11.4l1.4-1.4"/></svg>`,
+    moon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.8A9 9 0 1 1 11.2 3 7 7 0 0 0 21 12.8z"/></svg>`,
+    portrait: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="6" y="2.5" width="12" height="19" rx="2.5"/></svg>`,
+    landscape: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2.5" y="6" width="19" height="12" rx="2.5"/></svg>`,
+    ringWrap: (pct, color = "currentColor") => {
+      const r = 20.5, c = 2 * Math.PI * r, off = c * (1 - pct);
+      return `<svg class="ring-wrap" viewBox="0 0 46 46"><circle cx="23" cy="23" r="${r}" fill="none" stroke="${color}" stroke-opacity=".2" stroke-width="2.6"/><circle cx="23" cy="23" r="${r}" fill="none" stroke="${color}" stroke-width="2.6" stroke-dasharray="${c.toFixed(1)}" stroke-dashoffset="${off.toFixed(1)}" stroke-linecap="round" transform="rotate(-90 23 23)"/></svg>`;
+    },
+    ringSmall: (pct, color = "currentColor") => {
+      const c = 2 * Math.PI * 6, off = c * (1 - pct);
+      return `<svg style="width:16px;height:16px;flex:none" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6" fill="none" stroke="${color}" stroke-opacity=".28" stroke-width="2"/><circle cx="8" cy="8" r="6" fill="none" stroke="${color}" stroke-width="2" stroke-dasharray="${c.toFixed(1)}" stroke-dashoffset="${off.toFixed(1)}" stroke-linecap="round" transform="rotate(-90 8 8)"/></svg>`;
+    },
+    spinRing: (color = "currentColor") =>
+      `<svg class="op-ring" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6" fill="none" stroke="${color}" stroke-opacity=".28" stroke-width="2"/><path d="M8 2a6 6 0 0 1 6 6" fill="none" stroke="${color}" stroke-width="2" stroke-linecap="round"/></svg>`,
+  };
+
+  function svgUri(svg) { return "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg); }
+  const SCENES = [
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 160"><defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2c5377"/><stop offset=".52" stop-color="#e59a6e"/><stop offset="1" stop-color="#f7cfa0"/></linearGradient></defs><rect width="160" height="160" fill="url(#g)"/><circle cx="114" cy="64" r="17" fill="#fff3cf" opacity=".92"/><path d="M0 108L34 72l26 24 38-36 32 30 30-16v86H0z" fill="#3b536b"/><path d="M0 124l42-22 36 20 44-34 38 24v48H0z" fill="#233344"/></svg>`,
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 160"><defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#7fa4b0"/><stop offset=".5" stop-color="#d7e3e4"/><stop offset="1" stop-color="#2a5562"/></linearGradient></defs><rect width="160" height="160" fill="url(#g)"/><path d="M0 30L56 96H0z" fill="#2c444d"/><path d="M160 22L88 96h72z" fill="#38545f"/><rect y="94" width="160" height="66" fill="#264c59"/><path d="M0 98h160v10H0z" fill="#dbe7e8" opacity=".45"/></svg>`,
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 160"><defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#355770"/><stop offset=".45" stop-color="#cf6f4e"/><stop offset=".68" stop-color="#f2b272"/><stop offset="1" stop-color="#203b4d"/></linearGradient></defs><rect width="160" height="160" fill="url(#g)"/><circle cx="76" cy="86" r="20" fill="#ffe5a3" opacity=".88"/><rect y="102" width="160" height="58" fill="#1e3d52" opacity=".82"/><path d="M52 108h48M60 116h34" stroke="#f7ca86" stroke-width="3" opacity=".75"/><path d="M0 64l34 10 22 40v46H0z" fill="#1c2228"/></svg>`,
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 160"><defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#9cb5ab"/><stop offset=".6" stop-color="#4e7466"/><stop offset="1" stop-color="#173028"/></linearGradient></defs><rect width="160" height="160" fill="url(#g)"/><ellipse cx="80" cy="70" rx="95" ry="26" fill="#dce8e2" opacity=".4"/><g fill="#1c3a30"><path d="M10 160l14-58 14 58z"/><path d="M46 160l18-76 18 76z"/><path d="M90 160l16-66 16 66z"/><path d="M122 160l18-84 18 84z"/></g></svg>`,
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 160"><defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5d94b8"/><stop offset=".55" stop-color="#e3c6a4"/><stop offset="1" stop-color="#c47a47"/></linearGradient></defs><rect width="160" height="160" fill="url(#g)"/><path d="M0 98Q45 64 96 92T160 88v72H0z" fill="#dea26b"/><path d="M0 120Q60 84 114 118T160 112v48H0z" fill="#b86b3a"/></svg>`,
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 160"><defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0f2338"/><stop offset=".58" stop-color="#295270"/><stop offset="1" stop-color="#e69e6c"/></linearGradient></defs><rect width="160" height="160" fill="url(#g)"/><g fill="#121e2b"><rect x="8" y="88" width="22" height="72"/><rect x="34" y="60" width="26" height="100"/><rect x="64" y="42" width="20" height="118"/><rect x="88" y="72" width="28" height="88"/><rect x="120" y="54" width="32" height="106"/></g><g fill="#ffd282" opacity=".82"><rect x="40" y="70" width="3" height="3"/><rect x="47" y="82" width="3" height="3"/><rect x="70" y="52" width="3" height="3"/><rect x="128" y="66" width="4" height="3"/><rect x="136" y="78" width="4" height="3"/></g></svg>`,
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 160"><defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#7eb1c9"/><stop offset=".5" stop-color="#f2c9bc"/><stop offset="1" stop-color="#48899c"/></linearGradient></defs><rect width="160" height="160" fill="url(#g)"/><rect y="88" width="160" height="36" fill="#4f98a8"/><path d="M0 116Q44 106 88 118t72-4v46H0z" fill="#e5d0b5"/><circle cx="118" cy="52" r="14" fill="#fff6df" opacity=".9"/></svg>`,
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 160"><defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#071221"/><stop offset=".68" stop-color="#14324d"/><stop offset="1" stop-color="#28516b"/></linearGradient></defs><rect width="160" height="160" fill="url(#g)"/><g fill="#fff"><circle cx="26" cy="24" r="1.4"/><circle cx="88" cy="30" r="1.5"/><circle cx="122" cy="20" r="1.2"/></g><path d="M126 38a10 10 0 1 0 10 10 8 8 0 0 1-10-10z" fill="#f7e9b5"/><path d="M0 120l44-42 36 28 38-38 42 44v48H0z" fill="#0b1824"/><path d="M62 126l8-11 8 11z" fill="#ffb85c"/></svg>`,
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 160"><rect width="160" height="160" fill="#d9a15d"/><ellipse cx="26" cy="46" rx="54" ry="50" fill="#a8492d"/><ellipse cx="136" cy="42" rx="58" ry="52" fill="#c76a2e"/><path d="M64 160L76 92h8l16 68z" fill="#2c2d30"/><path d="M80 156v-16m0-12v-12" stroke="#f0d399" stroke-width="2" stroke-linecap="round"/></svg>`,
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 160"><defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3c6e96"/><stop offset=".55" stop-color="#adc8db"/><stop offset="1" stop-color="#f2dfd4"/></linearGradient></defs><rect width="160" height="160" fill="url(#g)"/><path d="M-8 160L62 42l22 32 28-24 56 110z" fill="#d9e7f0"/><path d="M62 42l22 32-12 86H-8z" fill="#86a5bc"/><path d="M62 42l12 22 10 10 28-24 22 36-32-10-16 14z" fill="#f5b89e" opacity=".78"/></svg>`,
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 160"><rect width="160" height="160" fill="#2c75a8"/><path d="M0 0h76v160H0z" fill="#e6e1d9"/><path d="M76 0l52 44v116H76z" fill="#c7bfb4"/><path d="M22 32h32v40H22zm0 58h32v44H22z" fill="#3a434a"/></svg>`,
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 160"><defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#39a2b8"/><stop offset=".45" stop-color="#87dfe0"/><stop offset="1" stop-color="#0d5c66"/></linearGradient></defs><rect width="160" height="160" fill="url(#g)"/><path d="M-4 136Q46 112 88 134t76-10v36H-4z" fill="#eed6b0"/><path d="M16 160Q26 98 54 58" stroke="#182e29" stroke-width="5" fill="none"/><path d="M54 58c-18-8-30-4-38 8m38-8c12-16 26-16 38-8m-38 8c18 2 28 12 34 26" stroke="#183d34" stroke-width="4.5" stroke-linecap="round" fill="none"/></svg>`,
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 160"><defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#48687a"/><stop offset=".48" stop-color="#9cb7c4"/><stop offset=".5" stop-color="#2c4857"/><stop offset="1" stop-color="#152833"/></linearGradient></defs><rect width="160" height="160" fill="url(#g)"/><path d="M62 160l14-76h8l14 76z" fill="#4f3d32"/><circle cx="70" cy="40" r="10" fill="#fce4b8" opacity=".88"/></svg>`,
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 160"><defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4588b8"/><stop offset=".55" stop-color="#b8d9e8"/><stop offset=".56" stop-color="#d6a84b"/><stop offset="1" stop-color="#8c621c"/></linearGradient></defs><rect width="160" height="160" fill="url(#g)"/><ellipse cx="52" cy="42" rx="28" ry="11" fill="#fff" opacity=".78"/><circle cx="110" cy="76" r="14" fill="#3a5934"/><rect x="108" y="84" width="4" height="16" fill="#3b2c1d"/></svg>`,
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 160"><defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#193b52"/><stop offset=".5" stop-color="#4d8594"/><stop offset="1" stop-color="#122d3d"/></linearGradient></defs><rect width="160" height="160" fill="url(#g)"/><path d="M26 100h56l-8 14H34z" fill="#d9e3e6"/><path d="M52 100V44l24 52z" fill="#f5ede1"/><circle cx="118" cy="84" r="4" fill="#ffcf75"/></svg>`,
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 160"><defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3c7399"/><stop offset=".46" stop-color="#e8b896"/><stop offset="1" stop-color="#c46537"/></linearGradient></defs><rect width="160" height="160" fill="url(#g)"/><path d="M0 78h34l10 18h28l8-14h42l12 22h26v56H0z" fill="#c97242"/><path d="M0 104h24l12 14h44l10-16h40l14 18h16v40H0z" fill="#994222"/><circle cx="122" cy="40" r="13" fill="#fff0cc" opacity=".9"/></svg>`,
+  ].map(svgUri);
+
+  const PALETTES = {
+    ocean: {
+      label: "Ocean", swatch: "#1595CE", swatch2: "#174D9D",
+      dark: {
+        bg: "#090d11", scrim: "rgba(9,13,17,0.72)", container: "#16202a", high: "#1d2935", highest: "#263544",
+        on: "#e5edf4", onVar: "#98a9ba", outline: "rgba(152,169,186,0.18)", primary: "#74c8f2", onPrimary: "#00344b",
+        primaryCont: "#0d4c6b", onPrimaryCont: "#c7ebff", error: "#f59b94", errorCont: "#5c1f1c", onErrorCont: "#ffd8d5",
+        glassStrong: "rgba(16,23,30,0.88)", glassBorder: "rgba(255,255,255,0.12)", hover: "rgba(229,237,244,0.08)",
+      },
+      light: {
+        bg: "#f6f9fc", scrim: "rgba(246,249,252,0.76)", container: "#e3ecf4", high: "#dae5ef", highest: "#cfdce8",
+        on: "#131c24", onVar: "#4f6070", outline: "rgba(19,28,36,0.12)", primary: "#0b6ea0", onPrimary: "#ffffff",
+        primaryCont: "#c8e9fb", onPrimaryCont: "#00344d", error: "#b3261e", errorCont: "#f9dedc", onErrorCont: "#410e0b",
+        glassStrong: "rgba(246,249,252,0.92)", glassBorder: "rgba(19,28,36,0.1)", hover: "rgba(19,28,36,0.06)",
+      },
+    },
+    sage: {
+      label: "Шалфей", swatch: "#3D7A5E", swatch2: "#8FC0A6",
+      dark: {
+        bg: "#0a0f0c", scrim: "rgba(10,15,12,0.72)", container: "#18211b", high: "#202b24", highest: "#29362e",
+        on: "#e6efe8", onVar: "#9cb0a1", outline: "rgba(156,176,161,0.18)", primary: "#8fd4ab", onPrimary: "#063822",
+        primaryCont: "#165037", onPrimaryCont: "#bcf2cf", error: "#f59b94", errorCont: "#5c1f1c", onErrorCont: "#ffd8d5",
+        glassStrong: "rgba(18,25,20,0.88)", glassBorder: "rgba(255,255,255,0.12)", hover: "rgba(230,239,232,0.08)",
+      },
+      light: {
+        bg: "#f5faf6", scrim: "rgba(245,250,246,0.76)", container: "#e1ece3", high: "#d8e6da", highest: "#cdded0",
+        on: "#141d17", onVar: "#4f6254", outline: "rgba(20,29,23,0.12)", primary: "#226b48", onPrimary: "#ffffff",
+        primaryCont: "#c2eed1", onPrimaryCont: "#043820", error: "#b3261e", errorCont: "#f9dedc", onErrorCont: "#410e0b",
+        glassStrong: "rgba(245,250,246,0.92)", glassBorder: "rgba(20,29,23,0.1)", hover: "rgba(20,29,23,0.06)",
+      },
+    },
+    terracotta: {
+      label: "Терракота", swatch: "#B85A3A", swatch2: "#E6A57E",
+      dark: {
+        bg: "#100c0a", scrim: "rgba(16,12,10,0.72)", container: "#241b17", high: "#2e231e", highest: "#392c26",
+        on: "#f3eae5", onVar: "#b5a096", outline: "rgba(181,160,150,0.18)", primary: "#f2ae8d", onPrimary: "#4d1d07",
+        primaryCont: "#6c3116", onPrimaryCont: "#ffd8c4", error: "#f59b94", errorCont: "#5c1f1c", onErrorCont: "#ffd8d5",
+        glassStrong: "rgba(26,20,17,0.88)", glassBorder: "rgba(255,255,255,0.12)", hover: "rgba(243,234,229,0.08)",
+      },
+      light: {
+        bg: "#fcf8f5", scrim: "rgba(252,248,245,0.76)", container: "#ece1d8", high: "#e5d7cc", highest: "#dccbc0",
+        on: "#221814", onVar: "#665249", outline: "rgba(34,24,20,0.12)", primary: "#9c4322", onPrimary: "#ffffff",
+        primaryCont: "#ffd9c7", onPrimaryCont: "#451805", error: "#b3261e", errorCont: "#f9dedc", onErrorCont: "#410e0b",
+        glassStrong: "rgba(252,248,245,0.92)", glassBorder: "rgba(34,24,20,0.1)", hover: "rgba(34,24,20,0.06)",
+      },
+    },
+    graphite: {
+      label: "Графит", swatch: "#525B66", swatch2: "#A6B0BA",
+      dark: {
+        bg: "#07080a", scrim: "rgba(7,8,10,0.72)", container: "#191d22", high: "#22272e", highest: "#2c323b",
+        on: "#eceff3", onVar: "#9ba3ad", outline: "rgba(155,163,173,0.18)", primary: "#d3dae2", onPrimary: "#181d22",
+        primaryCont: "#2f3740", onPrimaryCont: "#edf1f5", error: "#f59b94", errorCont: "#5c1f1c", onErrorCont: "#ffd8d5",
+        glassStrong: "rgba(18,21,25,0.88)", glassBorder: "rgba(255,255,255,0.12)", hover: "rgba(236,239,243,0.08)",
+      },
+      light: {
+        bg: "#f7f8fa", scrim: "rgba(247,248,250,0.76)", container: "#e3e6ea", high: "#dadde2", highest: "#cfd3da",
+        on: "#15181c", onVar: "#545c66", outline: "rgba(21,24,28,0.12)", primary: "#2b333c", onPrimary: "#ffffff",
+        primaryCont: "#dbe1e8", onPrimaryCont: "#14191f", error: "#b3261e", errorCont: "#f9dedc", onErrorCont: "#410e0b",
+        glassStrong: "rgba(247,248,250,0.92)", glassBorder: "rgba(21,24,28,0.1)", hover: "rgba(21,24,28,0.06)",
+      },
+    },
+  };
+
+  const GROUPS = [
+    {
+      date: "19 декабря", meta: "7 элементов",
+      items: [
+        { id: 1, s: 0, name: "IMG_4839.JPG", day: "2026-12-19", loc: true, rem: true, op: 0.58 },
+        { id: 2, s: 1, name: "IMG_4838.JPG", day: "2026-12-19", loc: true, rem: false, sel: true },
+        { id: 3, s: 2, name: "VID_0912.MP4", day: "2026-12-19", loc: true, rem: true, video: "ВИДЕО", sel: true },
+        { id: 4, s: 3, name: "IMG_4834.JPG", day: "2026-12-19", loc: false, rem: true, sel: true },
+        { id: 5, s: 15, name: "IMG_4831.JPG", day: "2026-12-19", loc: true, rem: false, op: 0.31, sel: true },
+        { id: 18, s: 9, name: "IMG_4829.JPG", day: "2026-12-19", loc: true, rem: true, sel: true },
+        { id: 19, s: 12, name: "IMG_4825.JPG", day: "2026-12-19", loc: false, rem: true, sel: true },
+      ],
+    },
+    {
+      date: "18 декабря", meta: "6 элементов",
+      items: [
+        { id: 6, s: 4, name: "IMG_4790.JPG", day: "2026-12-18", loc: true, rem: true, sel: true },
+        { id: 7, s: 5, name: "IMG_4788.JPG", day: "2026-12-18", loc: false, rem: true },
+        { id: 8, s: 6, name: "IMG_4782.JPG", day: "2026-12-18", loc: true, rem: true },
+        { id: 9, s: 7, name: "IMG_4776.JPG", day: "2026-12-18", loc: false, rem: true, video: "ВИДЕО" },
+        { id: 10, s: 8, name: "IMG_4770.JPG", day: "2026-12-18", loc: true, rem: true },
+        { id: 11, s: 11, name: "IMG_4765.JPG", day: "2026-12-18", loc: true, rem: false },
+      ],
+    },
+    {
+      date: "17 декабря", meta: "6 элементов",
+      items: [
+        { id: 12, s: 10, name: "IMG_4710.JPG", day: "2026-12-17", loc: false, rem: true },
+        { id: 13, s: 13, name: "IMG_4704.JPG", day: "2026-12-17", loc: true, rem: true },
+        { id: 14, s: 14, name: "IMG_4699.JPG", day: "2026-12-17", loc: true, rem: true, video: "ВИДЕО" },
+        { id: 15, s: 1, name: "IMG_4692.JPG", day: "2026-12-17", loc: false, rem: true },
+        { id: 20, s: 0, name: "IMG_4687.JPG", day: "2026-12-17", loc: true, rem: true },
+        { id: 21, s: 3, name: "IMG_4680.JPG", day: "2026-12-17", loc: true, rem: false },
+      ],
+    },
+  ];
+  const ALL_ITEMS = GROUPS.flatMap(g => g.items);
+
+  const ALBUMS = [
+    { id: "a1", name: "11.07.2024 Прогулка", origin: "cloud", count: "79", sub: "Сыров Вадим", s: 0 },
+    { id: "a2", name: "archive", origin: "phone", count: "5", sub: "…/archive-2023-08-04/archive", s: 1 },
+    { id: "a3", name: "Artwork", origin: "phone", count: "23", sub: "…/Linkin Park - Meteora (20th)", s: 5 },
+    { id: "a4", name: "AyuGram", origin: "phone", count: "3", sub: "Pictures/AyuGram", s: 10 },
+    { id: "a5", name: "Море 2026", origin: "cloud", count: "214", sub: "Общий альбом", s: 11 },
+    { id: "a6", name: "Закаты", origin: "cloud", count: "86", sub: "Личный альбом", s: 2 },
+  ];
+
+  const state = {
+    screen: "photos",
+    orient: "portrait",
+    theme: "dark",
+    palette: "ocean",
+    cols: 3,
+    transferring: true,
+    txError: false,
+    indexing: true,
+    scrolled: false,
+    selecting: false,
+    selExpanded: false,
+    hubOpen: false,
+    albumFilter: "all",
+    viewerIdx: 0,
+  };
+
+  function applyThemeVars() {
+    const p = PALETTES[state.palette][state.theme];
+    const el = document.getElementById("screen");
+    el.style.setProperty("--m3-bg", p.bg);
+    el.style.setProperty("--m3-bg-scrim", p.scrim);
+    el.style.setProperty("--m3-surface-container", p.container);
+    el.style.setProperty("--m3-surface-high", p.high);
+    el.style.setProperty("--m3-surface-highest", p.highest);
+    el.style.setProperty("--m3-on-surface", p.on);
+    el.style.setProperty("--m3-on-surface-variant", p.onVar);
+    el.style.setProperty("--m3-outline-variant", p.outline);
+    el.style.setProperty("--m3-primary", p.primary);
+    el.style.setProperty("--m3-on-primary", p.onPrimary);
+    el.style.setProperty("--m3-primary-container", p.primaryCont);
+    el.style.setProperty("--m3-on-primary-container", p.onPrimaryCont);
+    el.style.setProperty("--m3-error", p.error);
+    el.style.setProperty("--m3-error-container", p.errorCont);
+    el.style.setProperty("--m3-on-error-container", p.onErrorCont);
+    el.style.setProperty("--m3-glass-strong", p.glassStrong);
+    el.style.setProperty("--m3-glass-border", p.glassBorder);
+    el.style.setProperty("--m3-hover", p.hover);
+  }
+
+  function renderControls() {
+    document.getElementById("screen-group").innerHTML = [
+      ["photos", "Фото"], ["albums", "Альбомы"], ["transfers", "Передачи"], ["viewer", "Просмотр"],
+    ].map(([k, l]) => `<button class="ctrl-btn ${state.screen === k ? "active" : ""}" data-act="screen" data-val="${k}">${l}</button>`).join("");
+
+    document.getElementById("orient-group").innerHTML = `
+      <button class="ctrl-btn ${state.orient === "portrait" ? "active" : ""}" data-act="orient" data-val="portrait" title="Вертикальная">${I.portrait}</button>
+      <button class="ctrl-btn ${state.orient === "landscape" ? "active" : ""}" data-act="orient" data-val="landscape" title="Горизонтальная">${I.landscape}</button>`;
+
+    document.getElementById("theme-group").innerHTML = `
+      <button class="ctrl-btn ${state.theme === "dark" ? "active" : ""}" data-act="theme" data-val="dark" title="Тёмная">${I.moon}</button>
+      <button class="ctrl-btn ${state.theme === "light" ? "active" : ""}" data-act="theme" data-val="light" title="Светлая">${I.sun}</button>`;
+
+    document.getElementById("palette-group").innerHTML = Object.entries(PALETTES).map(([k, p]) =>
+      `<button class="ctrl-btn ${state.palette === k ? "active" : ""}" data-act="palette" data-val="${k}">
+        <span class="swatch-dot" style="background:linear-gradient(135deg,${p.swatch},${p.swatch2})"></span>${p.label}
+      </button>`).join("");
+
+    document.getElementById("cols-group").innerHTML = `<span class="ctrl-label">Жест:</span>` + [2, 3, 4, 5].map(c =>
+      `<button class="ctrl-btn ${state.cols === c ? "active" : ""}" data-act="cols" data-val="${c}">${c}</button>`).join("");
+
+    document.getElementById("state-group").innerHTML = `
+      <button class="ctrl-btn ${state.transferring ? "toggle-on" : ""}" data-act="toggle" data-val="transferring">Передача</button>
+      <button class="ctrl-btn ${state.txError ? "toggle-err" : ""}" data-act="toggle" data-val="txError">Ошибка</button>
+      <button class="ctrl-btn ${state.indexing ? "toggle-on" : ""}" data-act="toggle" data-val="indexing">Индексация</button>
+      <button class="ctrl-btn ${state.scrolled ? "toggle-on" : ""}" data-act="toggle" data-val="scrolled">Скролл</button>
+      <button class="ctrl-btn ${state.hubOpen ? "toggle-on" : ""}" data-act="toggle" data-val="hubOpen">Меню</button>
+      <button class="ctrl-btn ${state.selecting ? "toggle-on" : ""}" data-act="toggle" data-val="selecting">Выбор</button>`;
+  }
+
+  function statusBar(onPhoto = false, scrim = false) {
+    return `<div class="status-bar ${onPhoto ? "on-photo" : ""} ${scrim ? "scrim" : ""}">
+      <span>17:20</span>
+      <div class="status-icons">
+        <svg viewBox="0 0 16 16" fill="currentColor"><path d="M2 12h2V9H2zm4 0h2V6H6zm4 0h2V3h-2zm4 0h1v-9h-1z" opacity=".9"/></svg>
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M2 6a9 9 0 0 1 12 0M4.5 9a5.5 5.5 0 0 1 7 0"/><circle cx="8" cy="12" r="1.2" fill="currentColor" stroke="none"/></svg>
+        <svg viewBox="0 0 20 12" fill="currentColor"><rect x="1" y="1" width="15" height="10" rx="2" fill="none" stroke="currentColor" stroke-width="1.4"/><rect x="3" y="3" width="10" height="6" rx="1"/><rect x="17" y="4" width="2" height="4" rx=".8"/></svg>
+      </div>
+    </div>`;
+  }
+
+  function pageHeader() {
+    if (state.screen === "transfers") {
+      return `<div class="page-header subscreen">
+        <button class="icon-btn" data-act="screen" data-val="photos">${I.back}</button>
+        <span class="h-title" style="font-size:21px">Передачи</span>
+      </div>`;
+    }
+    return `<div class="page-header ${state.scrolled ? "hidden" : ""}">
+      <span class="h-title">${state.screen === "photos" ? "Фото" : "Альбомы"}</span>
+    </div>`;
+  }
+
+  function indexingBarHtml() {
+    if (!state.indexing || state.scrolled || state.screen === "transfers" || state.screen === "viewer") return "";
+    return `<div class="indexing-pill">
+      <strong>Индексация 1 400 / 10 443</strong>
+      <div class="indexing-track"><i style="width:14%"></i></div>
+      <span class="indexing-pct">14%</span>
+    </div>`;
+  }
+
+  function scrolledTopRowHtml() {
+    if (!state.scrolled || state.screen === "transfers" || state.screen === "viewer") return "";
+    const left = state.screen === "photos" ? `<span class="float-pill-sm">18 декабря</span>` : `<span></span>`;
+    const right = state.indexing
+      ? `<span class="float-pill-sm"><span>1 400 / 10 443</span><span class="mini-track"><i style="width:14%"></i></span></span>`
+      : "";
+    return `<div class="scrolled-top-row">${left}${right}</div>`;
+  }
+
+  function hubSheetHtml() {
+    if (!state.hubOpen) return "";
+    const busy = state.transferring || state.indexing;
+    return `<div class="hub-scrim" data-act="toggle" data-val="hubOpen"></div>
+    <div class="hub-sheet">
+      <div class="hub-head">
+        <div>
+          <strong>NextGallery</strong>
+          <span>${state.txError ? "Есть ошибка передачи" : state.transferring ? "Загрузка: 2 из 5 · 58%" : state.indexing ? "Индексация файлов телефона" : "cloud.example.com"}</span>
+        </div>
+        <button class="icon-btn" style="width:30px;height:30px" data-act="toggle" data-val="hubOpen">${I.close}</button>
+      </div>
+      <div class="hub-grid">
+        <button class="hub-tile primary-tile" data-act="screen" data-val="transfers">
+          <div class="hub-tile-top">${I.transfersSm}${state.txError ? `<span class="hub-pill-badge err">!</span>` : state.transferring ? `<span class="hub-pill-badge">2</span>` : ""}</div>
+          <div><strong>Передачи</strong><span>${state.txError ? "Требует внимания" : state.transferring ? "2 в работе" : "Очередь и история"}</span></div>
+        </button>
+        <button class="hub-tile" data-act="closeHub">
+          <div class="hub-tile-top">${I.cleanup}</div>
+          <div><strong>Освободить место</strong><span>Удалить локальные копии</span></div>
+        </button>
+        <button class="hub-tile" data-act="closeHub">
+          <div class="hub-tile-top">${I.refresh}</div>
+          <div><strong>Обновить</strong><span>Перечитать ленту</span></div>
+        </button>
+        <button class="hub-tile danger-tile" ${busy ? "disabled" : ""} data-act="closeHub">
+          <div class="hub-tile-top">${I.logout}</div>
+          <div><strong>Выйти</strong><span>${busy ? "Дождитесь операций" : "Сброс данных"}</span></div>
+        </button>
+      </div>
+    </div>`;
+  }
+
+  function contextualTxOrb() {
+    if (!state.transferring && !state.txError) return "";
+    const ringColor = state.txError ? "var(--m3-error)" : "var(--m3-primary)";
+    return `<button class="cap-tx-orb ${state.txError ? "has-error" : ""}" data-act="screen" data-val="transfers" title="Передачи">
+      ${I.ringWrap(state.txError ? 0.58 : 0.62, ringColor)}
+      ${I.transfers}
+      ${state.txError ? `<span class="err-dot"></span>` : ""}
+    </button>`;
+  }
+
+  function renderNav() {
+    if (state.screen === "transfers" || state.screen === "viewer" || state.selecting) return "";
+
+    if (state.orient === "landscape") {
+      return `<div class="rail-float">
+        <button class="${state.screen === "photos" ? "active" : ""}" data-act="screen" data-val="photos">${I.photos}<span>Фото</span></button>
+        <button class="${state.screen === "albums" ? "active" : ""}" data-act="screen" data-val="albums">${I.albums}<span>Альб.</span></button>
+        <div class="rail-sep"></div>
+        ${contextualTxOrb()}
+        <button class="${state.hubOpen ? "active" : ""}" data-act="toggle" data-val="hubOpen" title="Меню">${I.gridMenu}</button>
+      </div>`;
+    }
+
+    return `<div class="dock-center">
+      <div class="nav-island">
+        <button class="${state.screen === "photos" ? "active" : ""}" data-act="screen" data-val="photos">${I.photos}<span>Фото</span></button>
+        <button class="${state.screen === "albums" ? "active" : ""}" data-act="screen" data-val="albums">${I.albums}<span>Альбомы</span></button>
+      </div>
+      <div class="action-capsule">
+        ${contextualTxOrb()}
+        <button class="cap-btn ${state.hubOpen ? "open" : ""}" data-act="toggle" data-val="hubOpen" title="Меню">${I.gridMenu}</button>
+      </div>
+    </div>`;
+  }
+
+  function renderPhotos() {
+    const effectiveCols = state.orient === "landscape" ? state.cols + 3 : state.cols;
+    const groupsHtml = GROUPS.map(g => {
+      const tiles = g.items.map(item => {
+        const isSel = state.selecting && item.sel;
+        const copy = `${item.loc ? I.phone : ""}${item.rem ? I.cloud : ""}`;
+        return `<div class="tile ${isSel ? "selected" : ""}" data-act="openViewer" data-val="${item.id}">
+          <img src="${SCENES[item.s]}" alt="">
+          ${copy ? `<span class="tile-copy">${copy}</span>` : ""}
+          ${item.video ? `<span class="tile-video">${item.video}</span>` : ""}
+          ${state.selecting ? `<span class="tile-check">${I.check}</span>` : ""}
+          ${state.transferring && item.op ? `<span class="tile-op"><span class="tile-op-ring">${I.ringSmall(item.op, "#fff")}</span></span>` : ""}
+        </div>`;
+      }).join("");
+      return `<div class="date-hdr"><span>${g.date}</span><span class="meta">${g.meta}</span></div>
+        <div class="photo-grid" style="--cols:${effectiveCols}">${tiles}</div>`;
+    }).join("");
+
+    const selBar = state.selecting ? `<div class="sel-bar">
+      <div class="sel-bar-top">
+        <div class="sel-stack">${[1, 2, 15].map(s => `<img src="${SCENES[s]}" alt="">`).join("")}</div>
+        <strong>Выбрано: 7</strong>
+        <button class="sel-expand-btn" data-act="toggle" data-val="selExpanded">${state.selExpanded ? "Меньше" : "Ещё 2"}</button>
+        <button class="icon-btn" style="width:28px;height:28px" data-act="toggle" data-val="selecting">${I.close}</button>
+      </div>
+      <div class="sel-actions">
+        <button class="sel-act danger">${I.trash}<span>Удалить</span></button>
+        <button class="sel-act">${I.albumAdd}<span>В альбом</span></button>
+        <button class="sel-act primary" data-act="screen" data-val="transfers">${I.upload}<span>В облако</span></button>
+        ${state.selExpanded ? `
+          <button class="sel-act" data-act="screen" data-val="transfers">${I.download}<span>Скачать</span></button>
+          <button class="sel-act">${I.albumRem}<span>Убрать</span></button>
+          <div></div>
+        ` : ""}
+      </div>
+    </div>` : "";
+
+    return `<div class="scroll-area">
+      <div class="grid-wrap ${state.scrolled ? "scrolled" : ""}">
+        ${pageHeader()}
+        ${indexingBarHtml()}
+        ${groupsHtml}
+      </div>
+    </div>
+    ${state.scrolled ? `<div class="fast-scroll"><span class="fast-scroll-tip">18 декабря</span><span class="fast-scroll-thumb"></span></div>` : ""}
+    ${selBar}`;
+  }
+
+  function renderAlbums() {
+    const filtered = ALBUMS.filter(a => state.albumFilter === "all" || a.origin === state.albumFilter);
+    const chips = [
+      ["all", "Все"], ["cloud", "Nextcloud"], ["phone", "Телефон"],
+    ].map(([k, l]) => `<button class="chip ${state.albumFilter === k ? "active" : ""}" data-act="albumFilter" data-val="${k}">${l}</button>`).join("");
+    const cards = filtered.map(a => `<div class="album-card">
+      <div class="album-cover"><img src="${SCENES[a.s]}" alt=""><span class="album-origin">${a.origin === "phone" ? "Телефон" : "Nextcloud"}</span></div>
+      <div class="album-meta"><div class="album-title">${a.name}</div><div class="album-sub">${a.count} · ${a.sub}</div></div>
+    </div>`).join("");
+    return `<div class="scroll-area"><div class="albums-wrap ${state.scrolled ? "scrolled" : ""}">${pageHeader()}${indexingBarHtml()}<div class="chips-row">${chips}</div><div class="albums-grid">${cards}</div></div></div>`;
+  }
+
+  function renderTransfers() {
+    return `<div class="scroll-area">${pageHeader()}
+      <div class="transfers-wrap">
+        <div class="t-col">
+          <div>
+            <div class="t-sec-hdr"><span>Требует внимания · 1</span></div>
+            <div class="t-group"><div class="t-row">
+              <img class="t-thumb" src="${SCENES[2]}" alt="">
+              <div class="t-body"><div class="t-name-line"><span class="nm">IMG_4812.JPG</span><span class="t-size">3,8 МБ</span></div><div class="t-err">Ошибка: Соединение прервано</div><button class="t-retry">Повторить</button></div>
+              <span style="color:var(--m3-error)">${I.warn}</span>
+            </div></div>
+          </div>
+          <div>
+            <div class="t-sec-hdr"><span>Передаются</span></div>
+            <div class="t-group">
+              <div class="t-row">
+                <img class="t-thumb" src="${SCENES[0]}" alt="">
+                <div class="t-body"><div class="t-name-line"><span style="color:var(--m3-primary)">${I.upload}</span><span class="nm">IMG_4839.JPG</span><span class="t-dir">В облако</span></div><div class="t-prog-line"><div class="t-bar"><i style="width:58%"></i></div><span class="t-size">2,4 / 4,1 МБ</span></div></div>
+                <button class="icon-btn" style="width:28px;height:28px">${I.close}</button>
+              </div>
+              <div class="t-row">
+                <img class="t-thumb" src="${SCENES[15]}" alt="">
+                <div class="t-body"><div class="t-name-line"><span style="color:var(--m3-primary)">${I.upload}</span><span class="nm">VID_0912.MP4</span><span class="t-dir">В облако</span></div><div class="t-prog-line">${I.spinRing("var(--m3-primary)")}<span class="t-size">Сборка файла</span></div></div>
+                <button class="icon-btn" style="width:28px;height:28px">${I.close}</button>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="t-col">
+          <div>
+            <div class="t-sec-hdr"><span>В очереди · 2 · 18,4 МБ</span><button class="t-sec-action">Отменить все</button></div>
+            <div class="t-group">
+              <div class="t-row"><img class="t-thumb" src="${SCENES[3]}" alt=""><div class="t-body"><div class="t-name-line"><span style="color:var(--m3-primary)">${I.download}</span><span class="nm">IMG_4834.JPG</span><span class="t-size">6,2 МБ</span></div></div><button class="icon-btn" style="width:28px;height:28px">${I.close}</button></div>
+              <div class="t-row"><img class="t-thumb" src="${SCENES[5]}" alt=""><div class="t-body"><div class="t-name-line"><span style="color:var(--m3-primary)">${I.upload}</span><span class="nm">IMG_4788.JPG</span><span class="t-size">12,2 МБ</span></div></div><button class="icon-btn" style="width:28px;height:28px">${I.close}</button></div>
+            </div>
+          </div>
+          <div>
+            <div class="t-sec-hdr"><span>Готово · 2 · 7,2 МБ</span><button class="t-sec-action">Очистить</button></div>
+            <div class="t-group">
+              <div class="t-row"><img class="t-thumb" src="${SCENES[4]}" alt=""><div class="t-body"><div class="t-name-line"><span class="nm">IMG_4790.JPG</span><span class="t-size">4,1 МБ</span></div></div><span style="color:var(--m3-primary);display:inline-flex;width:28px;justify-content:center">${I.check}</span></div>
+              <div class="t-row"><img class="t-thumb" src="${SCENES[6]}" alt=""><div class="t-body"><div class="t-name-line"><span class="nm">IMG_4782.JPG</span><span class="t-size">3,1 МБ</span></div></div><span style="color:var(--m3-on-surface-variant);width:14px;height:14px;margin:0 7px">${I.cloud}</span></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>`;
+  }
+
+  function renderViewer() {
+    const item = ALL_ITEMS[state.viewerIdx] || ALL_ITEMS[0];
+    const strip = ALL_ITEMS.slice(0, 7).map((it, idx) =>
+      `<img src="${SCENES[it.s]}" class="${idx === state.viewerIdx ? "active" : ""}" data-act="viewerIdx" data-val="${idx}" alt="">`).join("");
+    return `<div class="viewer-screen">
+      <img class="viewer-img" src="${SCENES[item.s]}" alt="">
+      <div class="viewer-top"><div class="viewer-top-row">
+        <button class="icon-btn" data-act="screen" data-val="photos">${I.back}</button>
+        <div class="viewer-title-box"><div class="fn">${item.name}</div><div class="dt">${item.day}</div></div>
+        <button class="icon-btn" title="Сведения">${I.info}</button>
+      </div></div>
+      <div class="viewer-bottom">
+        <div class="filmstrip">${strip}</div>
+        <div class="viewer-actions">
+          <button class="viewer-act">${I.albumAdd}<span>В альбом</span></button>
+          <button class="viewer-act" data-act="screen" data-val="transfers">${I.upload}<span>В облако</span></button>
+          <button class="viewer-act" data-act="screen" data-val="transfers">${I.download}<span>Скачать</span></button>
+          <button class="viewer-act">${I.trash}<span>Удалить</span></button>
+        </div>
+      </div>
+    </div>`;
+  }
+
+  function render() {
+    applyThemeVars();
+    renderControls();
+    document.getElementById("phone").className = `phone ${state.orient}`;
+    document.getElementById("gesture-pill").className = `gesture-pill ${state.screen === "viewer" ? "on-photo" : ""}`;
+    const screenEl = document.getElementById("screen");
+    if (state.screen === "viewer") {
+      screenEl.innerHTML = `${statusBar(true)}${renderViewer()}`;
+    } else {
+      const body = state.screen === "photos" ? renderPhotos() : state.screen === "albums" ? renderAlbums() : renderTransfers();
+      screenEl.innerHTML = `${statusBar(false, state.scrolled)}${body}${scrolledTopRowHtml()}${renderNav()}${hubSheetHtml()}`;
+    }
+  }
+
+  document.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-act]");
+    if (!btn) return;
+    const { act, val } = btn.dataset;
+    if (act === "screen") {
+      state.screen = val; state.hubOpen = false;
+      if (val !== "photos") { state.selecting = false; state.selExpanded = false; }
+    } else if (act === "orient") state.orient = val;
+    else if (act === "theme") state.theme = val;
+    else if (act === "palette") state.palette = val;
+    else if (act === "cols") state.cols = Number(val);
+    else if (act === "albumFilter") state.albumFilter = val;
+    else if (act === "viewerIdx") state.viewerIdx = Number(val);
+    else if (act === "openViewer") {
+      if (state.selecting) {
+        const it = ALL_ITEMS.find(x => x.id === Number(val));
+        if (it) it.sel = !it.sel;
+      } else {
+        state.viewerIdx = Math.max(0, ALL_ITEMS.findIndex(x => x.id === Number(val)));
+        state.screen = "viewer";
+      }
+    } else if (act === "toggle") {
+      state[val] = !state[val];
+      if (val === "txError" && state.txError) state.transferring = true;
+      if (val === "transferring" && !state.transferring) state.txError = false;
+      if (val === "selecting" && state.selecting) { state.screen = "photos"; state.hubOpen = false; }
+      if (val === "selecting" && !state.selecting) state.selExpanded = false;
+      if (val === "hubOpen" && state.hubOpen) state.selecting = false;
+    } else if (act === "closeHub") state.hubOpen = false;
+    render();
+  });
+
+  render();
+})();
+</script>
+</body>
+</html>
