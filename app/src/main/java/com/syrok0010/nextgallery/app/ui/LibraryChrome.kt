@@ -332,7 +332,6 @@ internal fun LibraryHub(
     logoutEnabled: Boolean,
     hasTransferError: Boolean = false,
     hasTransferActivity: Boolean = false,
-    onFreeSpace: () -> Unit = {},
 ) {
     if (!visible) return
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.scrim.copy(alpha = .32f))) {
@@ -376,10 +375,12 @@ internal fun LibraryHub(
                     HubTile(
                         null,
                         stringResource(R.string.library_hub_free_space),
-                        stringResource(R.string.library_hub_free_space_subtitle),
+                        stringResource(R.string.library_hub_free_space_unavailable),
                         MaterialTheme.colorScheme.surfaceContainer,
                         MaterialTheme.colorScheme.onSurface,
-                        onFreeSpace,
+                        onClick = {},
+                        enabled = false,
+                        testTag = "library_hub_free_space",
                     )
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -416,6 +417,7 @@ private fun RowScope.HubTile(
     contentColor: androidx.compose.ui.graphics.Color,
     onClick: () -> Unit,
     enabled: Boolean = true,
+    testTag: String? = null,
 ) {
     Surface(
         onClick = onClick,
@@ -423,7 +425,9 @@ private fun RowScope.HubTile(
         shape = RoundedCornerShape(18.dp),
         color = color,
         contentColor = contentColor,
-        modifier = Modifier.weight(1f),
+        modifier = Modifier
+            .weight(1f)
+            .then(if (testTag == null) Modifier else Modifier.testTag(testTag)),
     ) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (icon != null) Icon(painterResource(icon), null, Modifier.size(20.dp))
