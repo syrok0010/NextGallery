@@ -67,7 +67,6 @@ internal fun AlbumScreen(
             onRefresh = viewModel::refresh,
             isSubscreen = true,
             title = album.title,
-            operations = operations,
         ) {
             Column(Modifier.fillMaxSize()) {
                 if (contents.items.isNotEmpty() && (contents.loading || contents.failed)) {
