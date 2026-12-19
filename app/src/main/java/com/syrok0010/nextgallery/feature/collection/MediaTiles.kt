@@ -345,16 +345,11 @@ private fun InteractiveMediaTile(
         }
 
         if (showBadges && item.isVideo) {
-            Text(
-                text = labels.videoBadge,
+            VideoPlayIndicator(
+                contentDescription = labels.videoBadge,
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .padding(6.dp)
-                    .background(
-                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.78f),
-                        shape = MaterialTheme.shapes.extraSmall,
-                    ).padding(horizontal = 6.dp, vertical = 3.dp),
-                style = MaterialTheme.typography.labelSmall,
+                    .padding(6.dp),
             )
         }
     }
@@ -374,6 +369,24 @@ private fun activityDescription(activity: MediaTileActivity): String {
     return activity.progress?.let {
         stringResource(R.string.media_activity_progress, operation, (it * 100).toInt())
     } ?: operation
+}
+
+@Composable
+private fun VideoPlayIndicator(contentDescription: String, modifier: Modifier = Modifier) {
+    Box(
+        modifier = modifier
+            .size(22.dp)
+            .background(Color.Black.copy(alpha = 0.48f), CircleShape)
+            .testTag("video-play-indicator"),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            painter = painterResource(R.drawable.ic_video_play),
+            contentDescription = contentDescription,
+            modifier = Modifier.size(14.dp),
+            tint = Color.White.copy(alpha = 0.94f),
+        )
+    }
 }
 
 @Composable
