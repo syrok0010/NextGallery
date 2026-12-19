@@ -26,7 +26,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -39,6 +38,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -192,6 +192,12 @@ private fun OperationKind.toTileOperation(): MediaTileOperation? =
 private fun OperationKind.icon(): Painter =
     toTileOperation()?.icon() ?: rememberVectorPainter(Icons.Default.Refresh)
 
+internal val LocalOperationStatus = staticCompositionLocalOf<OperationStatus?> { null }
+
+@Composable
+internal fun currentOperationStatus(): OperationStatus =
+    LocalOperationStatus.current ?: rememberOperationStatus()
+
 @Composable
 internal fun rememberOperationStatus(
     // Classic DSL collects bound sources only via getAll(); koinInject() needs a List definition.
@@ -210,6 +216,20 @@ internal fun rememberOperationStatus(
     return remember(sources) { OperationStatus(sources, snapshots) }
 }
 
+@Composable
+internal fun ViewerOperationStatus(
+    visible: Boolean,
+    operations: OperationStatus = currentOperationStatus(),
+) {
+    if (operations.active) {
+        OperationStatusPill(
+            status = operations,
+            visible = visible,
+            compact = true,
+        )
+    }
+}
+
 /**
  * A pill showing active work or unread results. Tapping it opens the list of all operations
  * right below it. Successful results go away after a few seconds on a visible screen; failures
@@ -221,13 +241,8 @@ internal fun OperationStatusPill(
     visible: Boolean,
     navigator: AppNavigator = koinInject(),
     modifier: Modifier = Modifier,
-    /** The viewer keeps the pill as wide as its text, so it covers less of the photo. */
-    fillWidth: Boolean = true,
-    /** Library screens show a full-width wavy bar under the single active status line. */
-    showWavyProgress: Boolean = false,
-    /** Shows extra context (such as the one-time initial indexing note) below the pill. */
-    showSingleDetails: Boolean = false,
-    elevated: Boolean = false,
+    /** The viewer uses a compact pill so it covers less of the photo. */
+    compact: Boolean = false,
 ) {
     val entries = status.entries()
     var expanded by remember { mutableStateOf(false) }
@@ -251,7 +266,7 @@ internal fun OperationStatusPill(
     listVisibility.targetState = expanded
     val displayEntries = shown.value
     val running = displayEntries.filter { it.running }
-    val singleDetails = if (showSingleDetails && displayEntries.size == 1) {
+    val singleDetails = if (!compact && displayEntries.size == 1) {
         displayEntries.single().details
     } else {
         emptyList()
@@ -261,21 +276,16 @@ internal fun OperationStatusPill(
             Surface(
                 onClick = { expanded = true },
                 shape = CircleShape,
-                color = if (elevated) {
-                    MaterialTheme.colorScheme.surfaceContainerHigh
-                } else {
-                    MaterialTheme.colorScheme.surfaceContainer
-                },
+                color = MaterialTheme.colorScheme.surfaceContainer,
                 border = BorderStroke(
                     1.dp,
                     MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
                 ),
-                shadowElevation = if (elevated) 4.dp else 0.dp,
                 modifier = Modifier
-                    .then(if (fillWidth) Modifier.fillMaxWidth() else Modifier)
+                    .then(if (compact) Modifier else Modifier.fillMaxWidth())
                     .testTag("operation_status"),
             ) {
-                if (showWavyProgress && running.isNotEmpty()) {
+                if (!compact && running.isNotEmpty()) {
                     ExpandedPillContent(displayEntries, running)
                 } else {
                     PillContent(displayEntries, modifier = Modifier.height(36.dp))
@@ -362,6 +372,18 @@ private fun StatusList(entries: List<OperationEntry>, onOpenTransfers: () -> Uni
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
+internal fun WavyProgressBar(progress: Float?, modifier: Modifier = Modifier) {
+    if (progress == null) {
+        LinearWavyProgressIndicator(modifier = modifier)
+    } else {
+        LinearWavyProgressIndicator(
+            progress = { progress.coerceIn(0f, 1f) },
+            modifier = modifier,
+        )
+    }
+}
+
+@Composable
 private fun ExpandedPillContent(entries: List<OperationEntry>, running: List<OperationEntry>) {
     val progress = running.singleOrNull()?.progress
     Column(
@@ -390,20 +412,12 @@ private fun ExpandedPillContent(entries: List<OperationEntry>, running: List<Ope
                 )
             }
         }
-        if (progress == null) {
-            LinearWavyProgressIndicator(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("operation_status_progress"),
-            )
-        } else {
-            LinearWavyProgressIndicator(
-                progress = { progress.coerceIn(0f, 1f) },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("operation_status_progress"),
-            )
-        }
+        WavyProgressBar(
+            progress = progress,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("operation_status_progress"),
+        )
     }
 }
 
@@ -472,7 +486,6 @@ private fun pillTitle(entries: List<OperationEntry>, running: List<OperationEntr
         else -> pluralStringResource(R.plurals.operations_done, entries.size, entries.size)
     }
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun OperationRow(entry: OperationEntry) {
     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -507,12 +520,10 @@ private fun OperationRow(entry: OperationEntry) {
                 )
             }
             if (entry.running) {
-                val bar = Modifier.fillMaxWidth().padding(top = 4.dp)
-                if (entry.progress == null) {
-                    LinearProgressIndicator(bar)
-                } else {
-                    LinearProgressIndicator(progress = { entry.progress }, modifier = bar)
-                }
+                WavyProgressBar(
+                    progress = entry.progress,
+                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                )
             }
         }
     }

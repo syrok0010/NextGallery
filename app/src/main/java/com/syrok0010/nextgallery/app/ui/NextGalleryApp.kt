@@ -224,6 +224,7 @@ private fun AuthenticatedApp(
     LocalMediaPermissionFlow(isSignedIn = true)
     CompositionLocalProvider(
         LocalLibraryRefreshRegistration provides { action -> refreshAction = action },
+        LocalOperationStatus provides operations,
     ) {
         Box(Modifier.fillMaxSize()) {
             NavDisplay(
