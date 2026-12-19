@@ -11,8 +11,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.media3.exoplayer.ExoPlayer
 import com.syrok0010.nextgallery.core.media.MediaItem
 import com.syrok0010.nextgallery.feature.viewer.playback.VideoPlayerFactory
@@ -65,17 +64,12 @@ internal fun rememberViewerPlaybackState(
     val fullscreen = state.current?.state?.isFullscreen == true
     BackHandler(enabled = fullscreen) { state.current?.dispatch(VideoPlaybackInput.ExitFullscreen) }
     VideoFullscreenEffect(fullscreen)
-    val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(state, item?.mediaId, item?.assetRef, item?.isVideo) {
         state.select(item)
         onDispose { state.close() }
     }
-    DisposableEffect(state, lifecycleOwner) {
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_STOP) state.pause()
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
+        state.pause()
     }
     return state
 }

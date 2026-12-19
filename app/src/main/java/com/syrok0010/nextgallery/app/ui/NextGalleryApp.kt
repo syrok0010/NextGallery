@@ -7,6 +7,7 @@ import com.syrok0010.nextgallery.router.normalizedBackStack
 import com.syrok0010.nextgallery.router.topLevelRouteFromContentKey
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import android.app.Activity
 import android.content.ContextWrapper
@@ -101,8 +102,8 @@ internal fun NextGalleryApp(
     graph: AuthenticatedGraph = koinInject(),
     navigator: AppNavigator = koinInject(),
 ) {
-    val session by sessionViewModel.session.collectAsState()
-    val logoutRefusal by sessionViewModel.logoutRefusal.collectAsState()
+    val session by sessionViewModel.session.collectAsStateWithLifecycle()
+    val logoutRefusal by sessionViewModel.logoutRefusal.collectAsStateWithLifecycle()
     logoutRefusal?.let { refusal ->
         AlertDialog(
             onDismissRequest = { sessionViewModel.logoutRefusal.value = null },
