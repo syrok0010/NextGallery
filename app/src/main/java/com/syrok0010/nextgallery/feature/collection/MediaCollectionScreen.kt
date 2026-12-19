@@ -7,6 +7,7 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -26,7 +27,6 @@ internal fun MediaCollectionScreen(
     onViewerRange: (IntRange) -> Unit = {},
     onViewerVisibilityChanged: (Boolean) -> Unit = {},
     onSelectionModeChanged: (Boolean) -> Unit = {},
-    onScrolledChanged: (Boolean) -> Unit = {},
     /** Owned by the caller so its actions can clear it; null disables selection mode. */
     selection: MediaSelection? = null,
     selectionActions: List<SelectionAction> = emptyList(),
@@ -34,10 +34,17 @@ internal fun MediaCollectionScreen(
     viewerStatus: @Composable (visible: Boolean) -> Unit = {},
     /** Running operations on a tile's object; reads snapshot state, see [MediaSlotTile]. */
     tileActivity: (MediaItem) -> MediaTileActivity? = { null },
-    scaffold: @Composable (viewerVisible: Boolean, content: @Composable () -> Unit) -> Unit,
+    scaffold: @Composable (
+        viewerVisible: Boolean,
+        scrolled: Boolean,
+        content: @Composable () -> Unit,
+    ) -> Unit,
 ) {
     val transition = rememberViewerTransitionCoordinator()
     val gridState = rememberLazyGridState()
+    val scrolled by remember(gridState) {
+        derivedStateOf { gridState.firstVisibleItemIndex > 0 }
+    }
     val sequence = rememberViewerSequence(slots)
     val index = remember(slots) { ViewerMediaIndex(slots) }
     // A restored viewer waits for its item. An open pager handles removal by showing
@@ -58,13 +65,12 @@ internal fun MediaCollectionScreen(
     }
     BackHandler(enabled = selectionActive) { selection?.clear() }
     Box(Modifier.fillMaxSize()) {
-        scaffold(viewerId != null) {
+        scaffold(viewerId != null, scrolled) {
             Box(Modifier.fillMaxSize().onGloballyPositioned { transition.onAppBoundsChanged(it.boundsInRoot()) }) {
                 MediaGridPanel(
                     slots = slots,
                     emptyContent = emptyContent,
                     onViewportObservation = onViewportObservation,
-                    onScrolledChanged = onScrolledChanged,
                     revealMediaId = transition.revealMediaId,
                     onMediaRevealed = transition::onTimelineMediaRevealed,
                     registerTimelineTile = transition::registerTimelineTile,

@@ -154,7 +154,7 @@ class ViewerActionsTest {
                         emptyContent = {},
                         onViewerVisibilityChanged = { visible.value = it },
                         viewerActions = actions,
-                        scaffold = { _, content -> content() },
+                        scaffold = { _, _, content -> content() },
                     )
                 }
             }
