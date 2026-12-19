@@ -1,15 +1,13 @@
 package com.syrok0010.nextgallery.app.ui
 
-import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createComposeRule
-import androidx.compose.ui.test.onNodeWithContentDescription
-import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.performClick
 import com.syrok0010.nextgallery.R
 import com.syrok0010.nextgallery.core.ui.theme.NextGalleryTheme
+import com.syrok0010.nextgallery.router.NextGalleryRoute
 import com.syrok0010.nextgallery.string
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 
@@ -79,7 +77,7 @@ class LibraryHubTest {
         rule.setContent {
             NextGalleryTheme {
                 LibraryIsland(
-                    page = com.syrok0010.nextgallery.router.NextGalleryRoute.Photos,
+                    page = NextGalleryRoute.Photos,
                     onPage = {},
                 )
             }
@@ -87,5 +85,39 @@ class LibraryHubTest {
 
         rule.onNodeWithTag("library_nav_island").assertIsDisplayed()
         rule.onNodeWithTag("library_action_capsule").assertIsDisplayed()
+        val icon = rule.onNodeWithTag("library_page_icon:Photos").fetchSemanticsNode().boundsInRoot
+        val label = rule
+            .onNodeWithText(
+                string(R.string.library_photos),
+            ).fetchSemanticsNode()
+            .boundsInRoot
+        assertTrue("The navigation icon must be above its label", icon.bottom <= label.top)
+    }
+
+    @Test fun hubTilesInEachRowHaveTheSameHeight() {
+        rule.setContent {
+            NextGalleryTheme {
+                LibraryHub(
+                    visible = true,
+                    onDismiss = {},
+                    onTransfers = {},
+                    onRefresh = {},
+                    onLogout = {},
+                    logoutEnabled = true,
+                )
+            }
+        }
+
+        val transfers = rule
+            .onNodeWithTag(
+                "library_hub_transfers",
+            ).fetchSemanticsNode()
+            .boundsInRoot
+        val freeSpace = rule
+            .onNodeWithTag(
+                "library_hub_free_space",
+            ).fetchSemanticsNode()
+            .boundsInRoot
+        assertEquals(transfers.height, freeSpace.height)
     }
 }

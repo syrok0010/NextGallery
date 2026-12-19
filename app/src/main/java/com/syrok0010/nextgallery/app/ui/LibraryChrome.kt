@@ -17,8 +17,10 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -290,12 +292,16 @@ private fun IslandTab(
                 Text(stringResource(item.titleRes), style = MaterialTheme.typography.labelSmall)
             }
         } else {
-            Row(
+            Column(
                 Modifier.height(46.dp).widthIn(min = 68.dp).padding(horizontal = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
-                Icon(painterResource(item.iconRes), null, Modifier.size(20.dp))
+                Icon(
+                    painterResource(item.iconRes),
+                    null,
+                    Modifier.size(20.dp).testTag("library_page_icon:${item}"),
+                )
                 Text(stringResource(item.titleRes), style = MaterialTheme.typography.labelSmall)
             }
         }
@@ -394,7 +400,10 @@ internal fun LibraryHub(
                     }
                     IconButton(onClick = onDismiss) { Icon(Icons.Default.Close, stringResource(R.string.action_back)) }
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    Modifier.fillMaxWidth().height(IntrinsicSize.Min),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                     HubTile(
                         icon = {
                             Icon(
@@ -410,6 +419,7 @@ internal fun LibraryHub(
                         color = MaterialTheme.colorScheme.primaryContainer,
                         contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                         onClick = onTransfers,
+                        testTag = "library_hub_transfers",
                     )
                     HubTile(
                         icon = {
@@ -428,7 +438,10 @@ internal fun LibraryHub(
                         testTag = "library_hub_free_space",
                     )
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    Modifier.fillMaxWidth().height(IntrinsicSize.Min),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                     HubTile(
                         icon = {
                             Icon(Icons.Default.Refresh, stringResource(R.string.action_refresh), Modifier.size(20.dp))
@@ -480,6 +493,7 @@ private fun RowScope.HubTile(
         contentColor = contentColor,
         modifier = Modifier
             .weight(1f)
+            .fillMaxHeight()
             .then(if (testTag == null) Modifier else Modifier.testTag(testTag)),
     ) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
