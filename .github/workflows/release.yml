@@ -89,9 +89,13 @@ jobs:
           "$build_tools/apksigner" sign --ks "$key" --ks-type PKCS12 --ks-key-alias nextgallery \
             --ks-pass env:RELEASE_KEY_PASSWORD --key-pass env:RELEASE_KEY_PASSWORD \
             --out "$apk" app/build/outputs/apk/release/app-release-unsigned.apk
-          certificates=$("$build_tools/apksigner" verify --print-certs "$apk" \
-            | sed -n 's/^Signer #[0-9]* certificate SHA-256 digest: //p')
+          verify_output=$("$build_tools/apksigner" verify --print-certs "$apk")
+          certificates=$(sed -n 's/^Signer #[0-9]* certificate SHA-256 digest: //p' <<< "$verify_output")
           if [[ "$certificates" != "$RELEASE_CERT" ]]; then
+            echo "build_tools: $build_tools"
+            echo "verify_output:"
+            printf '%s\n' "$verify_output"
+            echo "parsed certificates: [$certificates]"
             echo '::error::APK подписан неожиданным сертификатом'
             exit 1
           fi
