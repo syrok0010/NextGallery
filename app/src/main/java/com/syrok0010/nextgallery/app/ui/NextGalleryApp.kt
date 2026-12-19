@@ -176,7 +176,7 @@ private fun AuthenticatedApp(
     var hubOpen by remember { mutableStateOf(false) }
     var refreshAction by remember { mutableStateOf<() -> Unit>({}) }
     val operations = rememberOperationStatus()
-    val transferStatus = operations.rememberTransferDockStatus()
+    val transferStatus = operations.transferSummary()
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     val showDock = !selectionMode && page !is NextGalleryRoute.Album && page != NextGalleryRoute.Transfers
     LaunchedEffect(showDock, viewerVisible) {
@@ -342,11 +342,6 @@ private fun AuthenticatedApp(
                         isLandscape = landscape,
                         hubOpen = hubOpen,
                         onHub = { hubOpen = !hubOpen },
-                        onTransfers = {
-                            hubOpen = false
-                            navigator.open(NextGalleryRoute.Transfers)
-                        },
-                        transferStatus = transferStatus,
                     )
                 }
             }

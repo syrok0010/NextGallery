@@ -53,7 +53,7 @@ internal fun LibraryHub(
     onRefresh: () -> Unit,
     onLogout: () -> Unit,
     logoutEnabled: Boolean,
-    transferStatus: TransferDockStatus = TransferDockStatus(),
+    transferStatus: TransferStatusSummary = TransferStatusSummary(),
 ) {
     if (!visible) return
     BackHandler(enabled = true, onBack = onDismiss)

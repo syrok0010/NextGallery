@@ -1,6 +1,5 @@
 package com.syrok0010.nextgallery.app.ui
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -20,12 +19,15 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -40,6 +42,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.painter.Painter
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
@@ -59,7 +63,6 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import com.syrok0010.nextgallery.R
-import com.syrok0010.nextgallery.core.media.MediaId
 import com.syrok0010.nextgallery.core.media.MediaItem
 import com.syrok0010.nextgallery.core.operation.OperationKind
 import com.syrok0010.nextgallery.core.operation.OperationStatusSnapshot
@@ -78,18 +81,23 @@ import org.koin.compose.koinInject
 
 /** A running operation or a result the user has not seen yet. */
 internal data class OperationEntry(
-    val operation: MediaTileOperation,
+    val kind: OperationKind,
     val title: String,
     val details: List<String> = emptyList(),
     val running: Boolean = false,
     /** In 0..1 while running; null when the operation cannot tell. */
     val progress: Float? = null,
     val failed: Boolean = false,
+    val blocksLogout: Boolean = true,
 )
 
+/** Summary of upload/download work displayed as a subtle status hint in the hub sheet. */
+internal data class TransferStatusSummary(val active: Boolean = false, val error: Boolean = false)
+
 /**
- * Operations of the whole app, shown in the library header and on the tiles they change. The
- * modules keep the state, so it outlives the screen that started an operation.
+ * Operations of the whole app, shown in the library status pill, expandable panel, and on the
+ * tiles they change. The modules keep the state, so it outlives the screen that started an
+ * operation.
  */
 internal class OperationStatus(
     private val sources: List<OperationStatusSource>,
@@ -99,7 +107,7 @@ internal class OperationStatus(
         snapshots.value
             .sortedByDescending { it.kind.priority }
             .flatMap { snapshot ->
-                val operation = snapshot.kind.toTileOperation()
+                val operation = snapshot.kind.toTileOperation() ?: return@flatMap emptyList()
                 snapshot.media.map { it.mediaId to MediaTileActivity(operation, it.progress) }
             }.toMap()
     }
@@ -111,23 +119,33 @@ internal class OperationStatus(
     fun entries(): List<OperationEntry> =
         currentSnapshots().map { snapshot ->
             OperationEntry(
-                operation = snapshot.kind.toTileOperation(),
+                kind = snapshot.kind,
                 title = snapshot.title.asString(),
                 details = snapshot.details.map { it.asString() },
                 running = snapshot.running,
                 progress = snapshot.progress,
                 failed = snapshot.failed,
+                blocksLogout = snapshot.blocksLogout,
             )
         }
+
+    @Composable
+    fun transferSummary(): TransferStatusSummary {
+        val transfers = entries().filter { it.kind.isTransfer }
+        return TransferStatusSummary(
+            active = transfers.any { it.running },
+            error = transfers.any { it.failed },
+        )
+    }
 
     /** Successful results go away on their own; failures wait until the list is opened. */
     fun consumeSucceeded() {
         sources.forEach(OperationStatusSource::consumeSucceeded)
     }
 
-    /** Any in-flight operation, including queued work, blocks logout. */
+    /** In-flight work that refuses logout (for example queued uploads or deletions). */
     val running: Boolean
-        get() = currentSnapshots().any { it.running }
+        get() = currentSnapshots().any { it.running && it.blocksLogout }
 
     /** Re-read the aggregated snapshots immediately before logout. */
     fun tryLogout(onLogout: () -> Unit): Boolean {
@@ -147,6 +165,9 @@ internal class OperationStatus(
     private fun currentSnapshots() = snapshots.value
 }
 
+private val OperationKind.isTransfer: Boolean
+    get() = this == OperationKind.Upload || this == OperationKind.Download
+
 private val OperationKind.priority: Int
     get() = when (this) {
         OperationKind.Delete -> 0
@@ -154,16 +175,22 @@ private val OperationKind.priority: Int
         OperationKind.Download -> 2
         OperationKind.AddToAlbum -> 3
         OperationKind.RemoveFromAlbum -> 4
+        OperationKind.LocalIndexing -> 5
     }
 
-private fun OperationKind.toTileOperation(): MediaTileOperation =
+private fun OperationKind.toTileOperation(): MediaTileOperation? =
     when (this) {
         OperationKind.Upload -> MediaTileOperation.Upload
         OperationKind.Download -> MediaTileOperation.Download
         OperationKind.AddToAlbum -> MediaTileOperation.AddToAlbum
         OperationKind.RemoveFromAlbum -> MediaTileOperation.RemoveFromAlbum
         OperationKind.Delete -> MediaTileOperation.Delete
+        OperationKind.LocalIndexing -> null
     }
+
+@Composable
+private fun OperationKind.icon(): Painter =
+    toTileOperation()?.icon() ?: rememberVectorPainter(Icons.Default.Refresh)
 
 @Composable
 internal fun rememberOperationStatus(
@@ -184,9 +211,9 @@ internal fun rememberOperationStatus(
 }
 
 /**
- * A pill in the header: what is running, or the result once everything is done. Tapping it opens
- * the list of operations right below it. Successful results go away after a few seconds on a
- * visible screen; failures stay until the list has been opened.
+ * A pill showing active work or unread results. Tapping it opens the list of all operations
+ * right below it. Successful results go away after a few seconds on a visible screen; failures
+ * stay until the list has been opened.
  */
 @Composable
 internal fun OperationStatusPill(
@@ -196,6 +223,11 @@ internal fun OperationStatusPill(
     modifier: Modifier = Modifier,
     /** The viewer keeps the pill as wide as its text, so it covers less of the photo. */
     fillWidth: Boolean = true,
+    /** Library screens show a full-width wavy bar under the single active status line. */
+    showWavyProgress: Boolean = false,
+    /** Shows extra context (such as the one-time initial indexing note) below the pill. */
+    showSingleDetails: Boolean = false,
+    elevated: Boolean = false,
 ) {
     val entries = status.entries()
     var expanded by remember { mutableStateOf(false) }
@@ -209,46 +241,77 @@ internal fun OperationStatusPill(
             status.consumeSucceeded()
         }
     }
-    // Logging out clears everything while the list may be open.
+    // Logging out or finishing the last running operation closes the popup.
     if (entries.isEmpty()) expanded = false
-    // Keeps the last entries while the header fades back to the app name.
+    // Keeps the last entries while the pill fades out.
     val shown = remember { mutableStateOf(entries) }
     if (entries.isNotEmpty()) shown.value = entries
     // Kept composed while the list fades out after closing.
     val listVisibility = remember { MutableTransitionState(false) }
     listVisibility.targetState = expanded
-    Box(modifier) {
-        Surface(
-            onClick = { expanded = true },
-            shape = CircleShape,
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            modifier = Modifier
-                .then(if (fillWidth) Modifier.fillMaxWidth() else Modifier)
-                .height(36.dp)
-                .testTag("operation_status"),
-        ) {
-            PillContent(shown.value)
-        }
-        if (listVisibility.currentState || listVisibility.targetState) {
-            Popup(
-                popupPositionProvider = StatusListPosition,
-                onDismissRequest = {
-                    expanded = false
-                    status.consumeAll()
+    val displayEntries = shown.value
+    val running = displayEntries.filter { it.running }
+    val singleDetails = if (showSingleDetails && displayEntries.size == 1) {
+        displayEntries.single().details
+    } else {
+        emptyList()
+    }
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Box {
+            Surface(
+                onClick = { expanded = true },
+                shape = CircleShape,
+                color = if (elevated) {
+                    MaterialTheme.colorScheme.surfaceContainerHigh
+                } else {
+                    MaterialTheme.colorScheme.surfaceContainer
                 },
-                properties = PopupProperties(focusable = true),
+                border = BorderStroke(
+                    1.dp,
+                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+                ),
+                shadowElevation = if (elevated) 4.dp else 0.dp,
+                modifier = Modifier
+                    .then(if (fillWidth) Modifier.fillMaxWidth() else Modifier)
+                    .testTag("operation_status"),
             ) {
-                AnimatedVisibility(
-                    visibleState = listVisibility,
-                    enter = fadeIn() + expandVertically(expandFrom = Alignment.Top),
-                    exit = fadeOut(),
-                ) {
-                    StatusList(entries) {
+                if (showWavyProgress && running.isNotEmpty()) {
+                    ExpandedPillContent(displayEntries, running)
+                } else {
+                    PillContent(displayEntries, modifier = Modifier.height(36.dp))
+                }
+            }
+            if (listVisibility.currentState || listVisibility.targetState) {
+                Popup(
+                    popupPositionProvider = StatusListPosition,
+                    onDismissRequest = {
                         expanded = false
-                        navigator.open(NextGalleryRoute.Transfers)
+                        status.consumeAll()
+                    },
+                    properties = PopupProperties(focusable = true),
+                ) {
+                    androidx.compose.animation.AnimatedVisibility(
+                        visibleState = listVisibility,
+                        enter = fadeIn() + expandVertically(expandFrom = Alignment.Top),
+                        exit = fadeOut(),
+                    ) {
+                        StatusList(displayEntries) {
+                            expanded = false
+                            navigator.open(NextGalleryRoute.Transfers)
+                        }
                     }
                 }
             }
+        }
+        singleDetails.forEach { detail ->
+            Text(
+                detail,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = 18.dp),
+            )
         }
     }
 }
@@ -274,14 +337,15 @@ private fun StatusList(entries: List<OperationEntry>, onOpenTransfers: () -> Uni
         modifier = Modifier
             .padding(8.dp)
             .widthIn(max = 480.dp)
-            .fillMaxWidth(),
+            .fillMaxWidth()
+            .testTag("operation_status_list"),
     ) {
         Column(
             Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             entries.forEach { entry -> OperationRow(entry) }
-            if (entries.any { it.operation == MediaTileOperation.Upload || it.operation == MediaTileOperation.Download }) {
+            if (entries.any { it.kind.isTransfer }) {
                 FilledTonalButton(onClick = onOpenTransfers, modifier = Modifier.fillMaxWidth()) {
                     Icon(
                         painterResource(R.drawable.ic_transfers),
@@ -296,12 +360,59 @@ private fun StatusList(entries: List<OperationEntry>, onOpenTransfers: () -> Uni
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun PillContent(entries: List<OperationEntry>) {
+private fun ExpandedPillContent(entries: List<OperationEntry>, running: List<OperationEntry>) {
+    val progress = running.singleOrNull()?.progress
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 18.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                pillTitle(entries, running),
+                style = MaterialTheme.typography.labelMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            if (progress != null) {
+                Text(
+                    "${(progress.coerceIn(0f, 1f) * 100).toInt()}%",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        if (progress == null) {
+            LinearWavyProgressIndicator(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("operation_status_progress"),
+            )
+        } else {
+            LinearWavyProgressIndicator(
+                progress = { progress.coerceIn(0f, 1f) },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("operation_status_progress"),
+            )
+        }
+    }
+}
+
+@Composable
+private fun PillContent(entries: List<OperationEntry>, modifier: Modifier = Modifier) {
     val running = entries.filter { it.running }
     val failed = running.isEmpty() && entries.any { it.failed }
     Row(
-        Modifier.padding(horizontal = 14.dp),
+        modifier.padding(horizontal = 14.dp),
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -337,17 +448,7 @@ private fun PillContent(entries: List<OperationEntry>) {
         }
         Spacer(Modifier.width(8.dp))
         Text(
-            when {
-                // A running operation matters more than results waiting next to it.
-                running.size == 1 -> running.single().title
-
-                running.isNotEmpty() ->
-                    pluralStringResource(R.plurals.operations_running, running.size, running.size)
-
-                entries.size == 1 -> entries.single().title
-
-                else -> pluralStringResource(R.plurals.operations_done, entries.size, entries.size)
-            },
+            pillTitle(entries, running),
             style = MaterialTheme.typography.labelLarge,
             color = if (failed) MaterialTheme.colorScheme.error else Color.Unspecified,
             maxLines = 1,
@@ -357,6 +458,21 @@ private fun PillContent(entries: List<OperationEntry>) {
     }
 }
 
+@Composable
+private fun pillTitle(entries: List<OperationEntry>, running: List<OperationEntry>): String =
+    when {
+        // A running operation matters more than results waiting next to it.
+        running.size == 1 -> running.single().title
+
+        running.isNotEmpty() ->
+            pluralStringResource(R.plurals.operations_running, running.size, running.size)
+
+        entries.size == 1 -> entries.single().title
+
+        else -> pluralStringResource(R.plurals.operations_done, entries.size, entries.size)
+    }
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun OperationRow(entry: OperationEntry) {
     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -371,7 +487,7 @@ private fun OperationRow(entry: OperationEntry) {
         ) {
             Box(contentAlignment = Alignment.Center) {
                 Icon(
-                    entry.operation.icon(),
+                    entry.kind.icon(),
                     contentDescription = null,
                     modifier = Modifier.size(18.dp),
                 )

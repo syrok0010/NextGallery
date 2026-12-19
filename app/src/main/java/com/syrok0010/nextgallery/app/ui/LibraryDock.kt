@@ -1,16 +1,7 @@
 package com.syrok0010.nextgallery.app.ui
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandHorizontally
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkHorizontally
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,7 +15,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -42,7 +32,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.syrok0010.nextgallery.R
-import com.syrok0010.nextgallery.feature.collection.MediaTileOperation
 import com.syrok0010.nextgallery.router.NextGalleryRoute
 
 /** Shared geometry for the floating dock, landscape rail, hub sheet, and content clearance. */
@@ -59,27 +48,6 @@ internal object LibraryChromeMetrics {
     val HubLandscapeStart = RailStartMargin + RailWidth + 12.dp
 }
 
-/** Upload/download status summarized once for the floating dock and hub sheet. */
-internal data class TransferDockStatus(
-    val active: Boolean = false,
-    val error: Boolean = false,
-    /** 0..1 while running with known progress; null for indeterminate or idle. */
-    val progress: Float? = null,
-)
-
-@Composable
-internal fun OperationStatus.rememberTransferDockStatus(): TransferDockStatus {
-    val transfers = entries().filter {
-        it.operation == MediaTileOperation.Upload || it.operation == MediaTileOperation.Download
-    }
-    val running = transfers.filter { it.running }
-    return TransferDockStatus(
-        active = running.isNotEmpty(),
-        error = transfers.any { it.failed },
-        progress = running.firstNotNullOfOrNull { it.progress },
-    )
-}
-
 @Composable
 internal fun LibraryIsland(
     page: NextGalleryRoute,
@@ -88,10 +56,7 @@ internal fun LibraryIsland(
     isLandscape: Boolean = false,
     hubOpen: Boolean = false,
     onHub: () -> Unit = {},
-    onTransfers: () -> Unit = {},
-    transferStatus: TransferDockStatus = TransferDockStatus(),
 ) {
-    val showTransfer = transferStatus.active || transferStatus.error
     Box(modifier.testTag("library_island")) {
         if (isLandscape) {
             DockSurface(modifier = Modifier.testTag("library_nav_rail")) {
@@ -104,13 +69,6 @@ internal fun LibraryIsland(
                         IslandTab(item, page, onPage, vertical = true)
                     }
                     IslandSeparator()
-                    AnimatedVisibility(
-                        visible = showTransfer,
-                        enter = fadeIn(tween(180)) + expandVertically(tween(180)),
-                        exit = fadeOut(tween(140)) + shrinkVertically(tween(140)),
-                    ) {
-                        TransferOrb(transferStatus, onTransfers)
-                    }
                     HubButton(hubOpen, onHub)
                 }
             }
@@ -131,18 +89,7 @@ internal fun LibraryIsland(
                     }
                 }
                 DockSurface(modifier = Modifier.testTag("library_action_capsule")) {
-                    Row(
-                        Modifier.padding(LibraryChromeMetrics.DockOuterPadding),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        AnimatedVisibility(
-                            visible = showTransfer,
-                            enter = fadeIn(tween(180)) + expandHorizontally(tween(180)),
-                            exit = fadeOut(tween(140)) + shrinkHorizontally(tween(140)),
-                        ) {
-                            TransferOrb(transferStatus, onTransfers)
-                        }
+                    Box(Modifier.padding(LibraryChromeMetrics.DockOuterPadding)) {
                         HubButton(hubOpen, onHub)
                     }
                 }
@@ -229,84 +176,6 @@ private fun IslandSeparator() {
             .size(width = 28.dp, height = 1.dp)
             .background(MaterialTheme.colorScheme.outlineVariant),
     )
-}
-
-@Composable
-private fun TransferOrb(status: TransferDockStatus, onClick: () -> Unit) {
-    val isError = status.error
-    val containerColor = if (isError) {
-        MaterialTheme.colorScheme.errorContainer
-    } else {
-        MaterialTheme.colorScheme.primaryContainer
-    }
-    val contentColor = if (isError) {
-        MaterialTheme.colorScheme.onErrorContainer
-    } else {
-        MaterialTheme.colorScheme.onPrimaryContainer
-    }
-    val ringColor = if (isError) {
-        MaterialTheme.colorScheme.error
-    } else {
-        MaterialTheme.colorScheme.primary
-    }
-    Box(
-        Modifier.size(LibraryChromeMetrics.DockItemHeight),
-        contentAlignment = Alignment.Center,
-    ) {
-        Surface(
-            onClick = onClick,
-            shape = CircleShape,
-            color = containerColor,
-            contentColor = contentColor,
-            modifier = Modifier
-                .size(LibraryChromeMetrics.DockItemHeight)
-                .testTag("library_transfer_orb"),
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                when {
-                    isError -> CircularProgressIndicator(
-                        progress = { 1f },
-                        modifier = Modifier.size(40.dp),
-                        color = ringColor,
-                        trackColor = Color.Transparent,
-                        strokeWidth = 2.dp,
-                        gapSize = 0.dp,
-                    )
-
-                    status.progress != null -> CircularProgressIndicator(
-                        progress = { status.progress.coerceIn(0f, 1f) },
-                        modifier = Modifier.size(40.dp),
-                        color = ringColor,
-                        trackColor = contentColor.copy(alpha = 0.2f),
-                        strokeWidth = 2.5.dp,
-                        gapSize = 0.dp,
-                    )
-
-                    else -> CircularProgressIndicator(
-                        modifier = Modifier.size(40.dp),
-                        color = ringColor,
-                        trackColor = contentColor.copy(alpha = 0.2f),
-                        strokeWidth = 2.5.dp,
-                    )
-                }
-                Icon(
-                    painterResource(R.drawable.ic_transfers),
-                    stringResource(R.string.transfers_title),
-                    Modifier.size(19.dp),
-                )
-            }
-        }
-        if (isError) {
-            Box(
-                Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(top = 4.dp, end = 4.dp)
-                    .size(9.dp)
-                    .background(MaterialTheme.colorScheme.error, CircleShape)
-                    .border(1.5.dp, containerColor, CircleShape),
-            )
-        }
-    }
 }
 
 @Composable
