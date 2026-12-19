@@ -147,7 +147,7 @@ internal fun FreeSpaceScreen(
                     ),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    items(candidates, key = MediaItem::mediaId) { item ->
+                    items(candidates, key = { it.mediaId.value }) { item ->
                         FreeSpaceRow(
                             item = item,
                             selected = item.mediaId.value in selectedIds,
