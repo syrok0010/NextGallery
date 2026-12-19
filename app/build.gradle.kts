@@ -15,7 +15,11 @@ val previewLabel = providers.gradleProperty("nextgalleryPreviewLabel").getOrElse
 
 android {
     namespace = "com.syrok0010.nextgallery"
-    compileSdk = 37
+    compileSdk {
+        version = release(37) {
+            minorApiLevel = 2
+        }
+    }
 
     defaultConfig {
         applicationId = "com.syrok0010.nextgallery"
