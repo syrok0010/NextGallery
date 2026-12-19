@@ -23,7 +23,7 @@ internal fun AlbumScreen(
 ) {
     val contents by viewModel.state.collectAsStateWithLifecycle()
     val slots = remember(contents.items) { contents.items.toMediaSlots() }
-    val operations = currentOperationStatus()
+    val operations = LocalOperationStatus.current
     val tileActivity = remember(operations) { operations::tileActivity }
     val selection = rememberMediaSelection()
     val removing by viewModel.removing.collectAsStateWithLifecycle()
@@ -51,9 +51,7 @@ internal fun AlbumScreen(
         selection = selection.takeIf { actions.selectionActions.isNotEmpty() },
         selectionActions = actions.selectionActions,
         viewerActions = actions.viewerActions,
-        viewerStatus = { visible ->
-            ViewerOperationStatus(visible = visible, operations = operations)
-        },
+        viewerStatus = { visible -> ViewerOperationStatus(visible = visible) },
     ) { viewerVisible, content ->
         LibraryScreenScaffold(
             TopLevelDestination.Albums,
@@ -61,7 +59,6 @@ internal fun AlbumScreen(
             onRefresh = viewModel::refresh,
             isSubscreen = true,
             title = album.title,
-            operations = operations,
         ) {
             Column(Modifier.fillMaxSize()) {
                 if (contents.items.isNotEmpty() && (contents.loading || contents.failed)) {

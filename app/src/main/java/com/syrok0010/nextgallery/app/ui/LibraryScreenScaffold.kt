@@ -23,9 +23,9 @@ internal fun LibraryScreenScaffold(
     isSubscreen: Boolean = false,
     title: String? = null,
     scrolled: Boolean = false,
-    operations: OperationStatus = currentOperationStatus(),
     content: @Composable BoxScope.() -> Unit,
 ) {
+    val operations = LocalOperationStatus.current
     val registerRefresh = LocalLibraryRefreshRegistration.current
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     val railClearance = if (!isSubscreen && landscape) LibraryChromeMetrics.RailClearance else 0.dp
