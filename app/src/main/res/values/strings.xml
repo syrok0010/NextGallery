@@ -77,6 +77,16 @@
     <string name="library_photos">Photos</string>
     <string name="library_albums">Albums</string>
     <string name="library_menu">Library menu</string>
+    <string name="library_hub">Library actions</string>
+    <string name="library_hub_ready">Your library is up to date</string>
+    <string name="library_hub_transfer_active">Transfers are in progress</string>
+    <string name="library_hub_transfer_error">A transfer needs attention</string>
+    <string name="library_hub_queue">Queue and history</string>
+    <string name="library_hub_needs_attention">Needs attention</string>
+    <string name="library_hub_free_space">Free up space</string>
+    <string name="library_hub_free_space_subtitle">Remove local copies</string>
+    <string name="library_hub_refresh_subtitle">Reload the library</string>
+    <string name="library_hub_logout_subtitle">Reset app data</string>
     <string name="albums_all">All</string>
     <string name="albums_cloud">Nextcloud</string>
     <string name="albums_phone">Phone</string>

@@ -26,6 +26,7 @@ internal fun MediaCollectionScreen(
     onViewerRange: (IntRange) -> Unit = {},
     onViewerVisibilityChanged: (Boolean) -> Unit = {},
     onSelectionModeChanged: (Boolean) -> Unit = {},
+    onScrollChanged: (scrolled: Boolean, dayId: Int?) -> Unit = { _, _ -> },
     /** Owned by the caller so its actions can clear it; null disables selection mode. */
     selection: MediaSelection? = null,
     selectionActions: List<SelectionAction> = emptyList(),
@@ -63,6 +64,7 @@ internal fun MediaCollectionScreen(
                     slots = slots,
                     emptyContent = emptyContent,
                     onViewportObservation = onViewportObservation,
+                    onScrollChanged = onScrollChanged,
                     revealMediaId = transition.revealMediaId,
                     onMediaRevealed = transition::onTimelineMediaRevealed,
                     registerTimelineTile = transition::registerTimelineTile,
