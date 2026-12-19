@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
@@ -26,8 +27,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.selected
-import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -132,7 +132,6 @@ private fun IslandTab(
             .widthIn(min = 76.dp)
     }
     Surface(
-        onClick = { onPage(item) },
         shape = CircleShape,
         color = if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
         contentColor = if (selected) {
@@ -141,8 +140,11 @@ private fun IslandTab(
             MaterialTheme.colorScheme.onSurfaceVariant
         },
         modifier = sizeModifier
-            .testTag("library_page:$item")
-            .semantics { this.selected = selected },
+            .selectable(
+                selected = selected,
+                role = Role.Tab,
+                onClick = { onPage(item) },
+            ).testTag("library_page:$item"),
     ) {
         Column(
             modifier = Modifier
