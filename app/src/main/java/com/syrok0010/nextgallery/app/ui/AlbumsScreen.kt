@@ -3,6 +3,7 @@ package com.syrok0010.nextgallery.app.ui
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.syrok0010.nextgallery.feature.albums.AlbumOrigin
 import com.syrok0010.nextgallery.feature.albums.AlbumsPanel
 import com.syrok0010.nextgallery.feature.albums.AlbumsViewModel
@@ -16,7 +17,7 @@ internal fun AlbumsScreen(
     navigator: AppNavigator = koinInject(),
     viewModel: AlbumsViewModel = koinViewModel(),
 ) {
-    val state by viewModel.state.collectAsState()
+    val state by viewModel.state.collectAsStateWithLifecycle()
     val listState = rememberLazyListState()
     var filter by rememberSaveable { mutableStateOf<AlbumOrigin?>(null) }
     LibraryScreenScaffold(TopLevelDestination.Albums, onRefresh = viewModel::refresh) {
