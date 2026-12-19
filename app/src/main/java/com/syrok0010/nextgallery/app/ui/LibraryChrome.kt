@@ -42,6 +42,7 @@ internal fun LibraryHeader(
     logoutEnabled: Boolean = true,
     reindexing: Boolean = false,
     status: @Composable () -> Unit = {},
+    titleAction: @Composable (() -> Unit)? = null,
 ) {
     var menu by remember { mutableStateOf(false) }
     Column(Modifier.padding(horizontal = 18.dp)) {
@@ -150,6 +151,7 @@ internal fun LibraryHeader(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f, fill = false),
             )
+            titleAction?.invoke()
             if (reindexing) {
                 CircularProgressIndicator(
                     modifier = Modifier

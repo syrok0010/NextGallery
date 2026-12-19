@@ -12,16 +12,25 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
@@ -48,12 +57,18 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.syrok0010.nextgallery.R
 import com.syrok0010.nextgallery.core.media.MediaItem
@@ -70,6 +85,7 @@ import com.syrok0010.nextgallery.feature.images.MediaAssetImage
 import com.syrok0010.nextgallery.feature.images.MediaImagePurpose
 import com.syrok0010.nextgallery.feature.library.MediaLibraryIndex
 import java.time.Instant
+import java.time.YearMonth
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -96,6 +112,20 @@ internal fun FreeSpaceScreen(
         candidates.filter { it.mediaId.value in selectedIds }
     }
     val selected = remember(selectedItems) { FreeSpaceSelection(selectedItems) }
+    val monthFormatter = remember { DateTimeFormatter.ofPattern("LLLL yyyy", Locale.getDefault()) }
+    val monthGroups = remember(candidates, sort) {
+        candidates.groupBy { item ->
+            val date = item.freeSpaceDateEpochSeconds()?.let {
+                Instant.ofEpochSecond(it).atZone(ZoneId.systemDefault()).toLocalDate()
+            }
+            date?.let(YearMonth::from)
+        }.entries.map { (month, grouped) ->
+            FreeSpaceMonthGroup(
+                label = month?.atDay(1)?.format(monthFormatter) ?: "—",
+                items = grouped,
+            )
+        }
+    }
     val delete = rememberFreeSpaceDeleteAction(
         deletion = deletion,
         onConfirmed = { ids -> selectedIds = selectedIds - ids },
@@ -108,67 +138,93 @@ internal fun FreeSpaceScreen(
         title = stringResource(R.string.free_space_title),
         onRefresh = onRefresh,
         operations = operations,
-    ) {
-        Column(Modifier.fillMaxSize()) {
-            FreeSpaceSummary(candidates, selected)
-            FreeSpaceToolbar(
-                sort = sort,
-                count = candidates.size,
-                allSelected = candidates.isNotEmpty() && candidates.all {
-                    it.mediaId.value in selectedIds
-                },
-                onSort = { sortName = it.name },
-                onSelectAll = {
-                    selectedIds = if (candidates.isNotEmpty() && candidates.all {
-                            it.mediaId.value in selectedIds
+        titleAction = if (candidates.isNotEmpty()) {
+            {
+                TextButton(
+                    onClick = {
+                        selectedIds = if (selectedIds.size == candidates.size) {
+                            emptyList()
+                        } else {
+                            candidates.map { it.mediaId.value }
                         }
-                    ) {
-                        emptyList()
-                    } else {
-                        candidates.map { it.mediaId.value }
-                    }
-                },
-            )
-            if (candidates.isEmpty()) {
-                Box(
-                    Modifier
-                        .weight(1f)
-                        .fillMaxWidth(),
-                    contentAlignment = Alignment.Center,
+                    },
+                    contentPadding = PaddingValues(horizontal = 8.dp),
                 ) {
-                    Text(stringResource(R.string.free_space_empty))
-                }
-            } else {
-                LazyColumn(
-                    modifier = Modifier.weight(1f),
-                    contentPadding = androidx.compose.foundation.layout.PaddingValues(
-                        horizontal = 18.dp,
-                        vertical = 4.dp,
-                    ),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    items(candidates, key = { it.mediaId.value }) { item ->
-                        FreeSpaceRow(
-                            item = item,
-                            selected = item.mediaId.value in selectedIds,
-                            dateFormatter = dateFormatter,
-                            onClick = {
-                                selectedIds = selectedIds.toggle(item.mediaId.value)
+                    Text(
+                        stringResource(
+                            if (selectedIds.size == candidates.size) {
+                                R.string.free_space_clear_all
+                            } else {
+                                R.string.free_space_select_all
                             },
-                        )
+                        ),
+                    )
+                }
+            }
+        } else {
+            null
+        },
+    ) {
+        Box(Modifier.fillMaxSize()) {
+            Column(
+                Modifier
+                    .fillMaxSize()
+                    .padding(bottom = if (selected.count > 0) 126.dp else 0.dp),
+            ) {
+                if (candidates.isNotEmpty()) {
+                    FreeSpaceSummary(candidates)
+                    FreeSpaceSortChips(sort = sort, onSort = { sortName = it.name })
+                }
+                if (candidates.isEmpty()) {
+                    FreeSpaceEmptyState()
+                } else {
+                    LazyVerticalGrid(
+                        columns = GridCells.Fixed(3),
+                        modifier = Modifier.weight(1f),
+                        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(3.dp),
+                        verticalArrangement = Arrangement.spacedBy(3.dp),
+                    ) {
+                        if (sort == FreeSpaceSort.SizeDescending) {
+                            items(candidates, key = { it.mediaId.value }) { item ->
+                                FreeSpaceTile(
+                                    item = item,
+                                    selected = item.mediaId.value in selectedIds,
+                                    dateFormatter = dateFormatter,
+                                    onClick = { selectedIds = selectedIds.toggle(item.mediaId.value) },
+                                )
+                            }
+                        } else {
+                            monthGroups.forEach { group ->
+                                item(
+                                    key = "month:${group.label}",
+                                    span = { GridItemSpan(maxLineSpan) },
+                                ) {
+                                    Text(
+                                        group.label,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        modifier = Modifier.padding(top = 10.dp, bottom = 4.dp),
+                                    )
+                                }
+                                items(group.items, key = { it.mediaId.value }) { item ->
+                                    FreeSpaceTile(
+                                        item = item,
+                                        selected = item.mediaId.value in selectedIds,
+                                        dateFormatter = dateFormatter,
+                                        onClick = { selectedIds = selectedIds.toggle(item.mediaId.value) },
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
-            Button(
-                onClick = { confirm = true },
-                enabled = selected.count > 0,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 18.dp, vertical = 12.dp),
-            ) {
-                Icon(Icons.Default.Delete, contentDescription = null)
-                Spacer(Modifier.size(8.dp))
-                Text(stringResource(R.string.free_space_action, selected.sizeBytes.formatBytes()))
+            if (selected.count > 0) {
+                FreeSpaceSelectionBar(
+                    selected = selected.items,
+                    sizeBytes = selected.sizeBytes,
+                    onClick = { confirm = true },
+                )
             }
         }
     }
@@ -202,21 +258,106 @@ internal fun FreeSpaceScreen(
 }
 
 @Composable
-private fun FreeSpaceSummary(
-    candidates: List<MediaItem>,
-    selected: FreeSpaceSelection,
-) {
+private fun FreeSpaceSummary(candidates: List<MediaItem>) {
     val total = candidates.sumOf { it.localCopy?.sizeBytes ?: 0L }.formatBytes()
-    val chosen = selected.sizeBytes.formatBytes()
-    Column(
-        Modifier.padding(horizontal = 18.dp, vertical = 4.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp, vertical = 4.dp),
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
     ) {
-        Text(stringResource(R.string.free_space_summary, candidates.size, total))
-        if (selected.count > 0) {
+        Row(
+            Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                painterResource(R.drawable.ic_cloud_done),
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(16.dp),
+            )
+            Spacer(Modifier.size(5.dp))
             Text(
-                stringResource(R.string.free_space_selected_summary, selected.count, chosen),
+                stringResource(R.string.free_space_cloud_copy),
+                style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.primary,
+            )
+            Spacer(Modifier.weight(1f))
+            Text(
+                text = "${stringResource(R.string.free_space_available)}: $total (${candidates.size})",
+                style = MaterialTheme.typography.bodyMedium,
+            )
+        }
+    }
+}
+
+@Composable
+private fun FreeSpaceSortChips(
+    sort: FreeSpaceSort,
+    onSort: (FreeSpaceSort) -> Unit,
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp, vertical = 2.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        FreeSpaceSort.entries.forEach { option ->
+            Surface(
+                onClick = { onSort(option) },
+                shape = RoundedCornerShape(8.dp),
+                color = if (option == sort) {
+                    MaterialTheme.colorScheme.secondaryContainer
+                } else {
+                    Color.Transparent
+                },
+                contentColor = if (option == sort) {
+                    MaterialTheme.colorScheme.onSecondaryContainer
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            ) {
+                Row(
+                    Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (option == sort) {
+                        Icon(Icons.Default.Check, null, Modifier.size(13.dp))
+                        Spacer(Modifier.size(3.dp))
+                    }
+                    Text(stringResource(option.label), style = MaterialTheme.typography.labelMedium)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FreeSpaceEmptyState() {
+    Box(
+        Modifier
+            .fillMaxSize()
+            .padding(24.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Icon(
+                Icons.Default.Check,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(34.dp),
+            )
+            Spacer(Modifier.size(10.dp))
+            Text(
+                stringResource(R.string.free_space_empty_title),
+                style = MaterialTheme.typography.titleMedium,
+            )
+            Spacer(Modifier.size(4.dp))
+            Text(
+                stringResource(R.string.free_space_empty_message),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
                 style = MaterialTheme.typography.bodyMedium,
             )
         }
@@ -266,47 +407,154 @@ internal fun FreeSpaceToolbar(
 }
 
 @Composable
-private fun FreeSpaceRow(
+private fun FreeSpaceTile(
     item: MediaItem,
     selected: Boolean,
     dateFormatter: DateTimeFormatter,
     onClick: () -> Unit,
 ) {
     val local = requireNotNull(item.localCopy)
-    Surface(
-        onClick = onClick,
-        tonalElevation = 2.dp,
-        shape = MaterialTheme.shapes.medium,
+    val tileShape = RoundedCornerShape(4.dp)
+    Box(
+        modifier = Modifier
+            .aspectRatio(1f)
+            .clip(tileShape)
+            .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+            .clickable(onClick = onClick),
     ) {
-        Row(
+        MediaAssetImage(
+            item = item,
+            purpose = MediaImagePurpose.TimelineThumbnail,
+            contentDescription = item.displayName,
+            modifier = Modifier
+                .fillMaxSize()
+                .then(if (selected) Modifier.padding(7.dp) else Modifier)
+                .clip(if (selected) RoundedCornerShape(10.dp) else tileShape),
+            contentScale = ContentScale.Crop,
+        )
+        Box(
             Modifier
+                .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .padding(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
+                .height(52.dp)
+                .background(
+                    Brush.verticalGradient(
+                        listOf(Color.Transparent, Color.Black.copy(alpha = .8f)),
+                    ),
+                )
+                .padding(start = 6.dp, end = 6.dp, bottom = 5.dp),
+            contentAlignment = Alignment.BottomStart,
         ) {
-            Checkbox(checked = selected, onCheckedChange = { onClick() })
+            Column {
+                Text(
+                    local.sizeBytes.formatBytes(),
+                    color = Color.White,
+                    style = MaterialTheme.typography.labelMedium,
+                )
+                Text(
+                    item.freeSpaceDateEpochSeconds().formatDate(dateFormatter),
+                    color = Color.White.copy(alpha = .9f),
+                    style = MaterialTheme.typography.labelSmall,
+                )
+            }
+        }
+        if (item.isVideo) {
+            Surface(
+                Modifier
+                    .align(Alignment.TopStart)
+                    .padding(5.dp),
+                shape = CircleShape,
+                color = Color.Black.copy(alpha = .62f),
+                contentColor = Color.White,
+            ) {
+                Text(
+                    text = "▶ ${item.videoDurationSeconds.formatDuration()}",
+                    style = MaterialTheme.typography.labelSmall,
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                )
+            }
+        }
+        Surface(
+            Modifier
+                .align(Alignment.TopEnd)
+                .padding(5.dp)
+                .size(21.dp),
+            shape = CircleShape,
+            color = if (selected) MaterialTheme.colorScheme.primary else Color.Black.copy(alpha = .28f),
+            contentColor = if (selected) MaterialTheme.colorScheme.onPrimary else Color.White,
+            border = if (selected) null else BorderStroke(2.dp, Color.White.copy(alpha = .9f)),
+        ) {
+            if (selected) {
+                Icon(Icons.Default.Check, null, Modifier.padding(4.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun BoxScope.FreeSpaceSelectionBar(
+    selected: List<MediaItem>,
+    sizeBytes: Long,
+    onClick: () -> Unit,
+) {
+    Surface(
+        Modifier
+            .align(Alignment.BottomCenter)
+            .padding(horizontal = 12.dp, vertical = 12.dp)
+            .fillMaxWidth(),
+        shape = RoundedCornerShape(22.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = .5f)),
+        tonalElevation = 6.dp,
+        shadowElevation = 8.dp,
+    ) {
+        Column(
+            Modifier.padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                FreeSpacePreviewStack(selected.take(3))
+                Spacer(Modifier.size(8.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        stringResource(R.string.free_space_selected_count, selected.size),
+                        style = MaterialTheme.typography.titleSmall,
+                    )
+                    Text(
+                        stringResource(R.string.free_space_cloud_originals),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            Button(
+                onClick = onClick,
+                modifier = Modifier.fillMaxWidth(),
+                shape = CircleShape,
+                contentPadding = PaddingValues(vertical = 10.dp),
+            ) {
+                Icon(Icons.Default.Delete, null, Modifier.size(16.dp))
+                Spacer(Modifier.size(6.dp))
+                Text(stringResource(R.string.free_space_action, sizeBytes.formatBytes()))
+            }
+        }
+    }
+}
+
+@Composable
+private fun FreeSpacePreviewStack(items: List<MediaItem>) {
+    Row(horizontalArrangement = Arrangement.spacedBy((-8).dp)) {
+        items.forEach { item ->
             MediaAssetImage(
                 item = item,
                 purpose = MediaImagePurpose.TimelineThumbnail,
-                contentDescription = item.displayName,
+                contentDescription = null,
                 modifier = Modifier
-                    .size(64.dp)
-                    .clip(MaterialTheme.shapes.small),
+                    .size(28.dp)
+                    .clip(RoundedCornerShape(7.dp))
+                    .background(MaterialTheme.colorScheme.surfaceContainerHigh),
                 contentScale = ContentScale.Crop,
             )
-            Column(
-                Modifier
-                    .weight(1f)
-                    .padding(horizontal = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                Text(item.displayName, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(
-                    "${local.sizeBytes.formatBytes()} · ${item.freeSpaceDateEpochSeconds().formatDate(dateFormatter)}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
         }
     }
 }
@@ -320,6 +568,16 @@ private val FreeSpaceSort.label: Int
 
 private fun List<String>.toggle(id: String): List<String> =
     toMutableList().also { if (!it.remove(id)) it += id }
+
+private data class FreeSpaceMonthGroup(
+    val label: String,
+    val items: List<MediaItem>,
+)
+
+private fun Long?.formatDuration(): String {
+    val seconds = this ?: return "—"
+    return "%02d:%02d".format(seconds / 60, seconds % 60)
+}
 
 private fun Long?.formatDate(formatter: DateTimeFormatter): String =
     this?.let {

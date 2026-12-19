@@ -79,6 +79,12 @@
     <string name="library_menu">Меню медиатеки</string>
     <string name="free_space_title">Освободить место</string>
     <string name="free_space_summary">Можно освободить %2$s в %1$d объектах</string>
+    <string name="free_space_cloud_copy">В Nextcloud</string>
+    <string name="free_space_available">Доступно</string>
+    <string name="free_space_empty_title">Место освобождено</string>
+    <string name="free_space_empty_message">На телефоне не осталось локальных копий с подтверждённой облачной копией.</string>
+    <string name="free_space_selected_count">Выбрано: %1$d объектов</string>
+    <string name="free_space_cloud_originals">Оригиналы останутся в облаке</string>
     <string name="free_space_selected_summary">Выбрано: %1$d · %2$s</string>
     <string name="free_space_empty">Нет локальных копий с подтверждённой облачной копией</string>
     <string name="free_space_action">Освободить %1$s</string>

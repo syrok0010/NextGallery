@@ -79,6 +79,12 @@
     <string name="library_menu">Library menu</string>
     <string name="free_space_title">Free up space</string>
     <string name="free_space_summary">%1$d items can free %2$s</string>
+    <string name="free_space_cloud_copy">In Nextcloud</string>
+    <string name="free_space_available">Available</string>
+    <string name="free_space_empty_title">Space freed</string>
+    <string name="free_space_empty_message">There are no local copies with a confirmed cloud copy.</string>
+    <string name="free_space_selected_count">Selected: %1$d items</string>
+    <string name="free_space_cloud_originals">Originals remain in the cloud</string>
     <string name="free_space_selected_summary">Selected: %1$d · %2$s</string>
     <string name="free_space_empty">There are no local copies with a confirmed cloud copy</string>
     <string name="free_space_action">Free %1$s</string>

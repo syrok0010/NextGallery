@@ -28,6 +28,7 @@ internal fun LibraryScreenScaffold(
     title: String? = null,
     libraryIndex: MediaLibraryIndex = koinInject(),
     operations: OperationStatus = rememberOperationStatus(),
+    titleAction: @Composable (() -> Unit)? = null,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val context = LocalContext.current
@@ -65,6 +66,7 @@ internal fun LibraryScreenScaffold(
                         visible = true,
                     )
                 },
+                titleAction = titleAction,
             )
         }
         if (showLocalStatus && localStatus.initial) {
