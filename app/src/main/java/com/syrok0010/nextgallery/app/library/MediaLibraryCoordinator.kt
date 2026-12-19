@@ -17,6 +17,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -27,6 +28,8 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.transformLatest
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 
 /** Owns a session's indexers and publishes their reconciled canonical media identities. */
@@ -49,6 +52,27 @@ internal class MediaLibraryCoordinator(
             coroutineScope {
                 val remote = TimelineWorkflow(credentials, remoteSource, this)
                 remoteIndexer = remote
+                launch {
+                    val operationVisible = index.localStatus
+                        .map { it.operationVisibility() }
+                        .distinctUntilChanged()
+                        .transformLatest { visibility ->
+                            when (visibility) {
+                                LocalOperationVisibility.Hidden -> emit(false)
+
+                                LocalOperationVisibility.Immediate -> emit(true)
+
+                                LocalOperationVisibility.Delayed -> {
+                                    emit(false)
+                                    delay(REINDEX_PILL_DELAY_MILLIS)
+                                    emit(true)
+                                }
+                            }
+                        }
+                    combine(index.localStatus, operationVisible) { status, visible ->
+                        status.takeIf { visible }
+                    }.collect(index::publishLocalOperation)
+                }
                 val remoteSnapshots = remote.state
                     .map { it.snapshot }
                     .distinctUntilChanged { a, b -> a === b }
@@ -125,6 +149,17 @@ private fun LocalMediaIndexState.toLibraryStatus(): LocalLibraryStatus =
             failed = failure,
         )
     }
+
+private enum class LocalOperationVisibility { Hidden, Immediate, Delayed }
+
+private fun LocalLibraryStatus.operationVisibility(): LocalOperationVisibility =
+    when {
+        !hasAccess || !loading -> LocalOperationVisibility.Hidden
+        initial -> LocalOperationVisibility.Immediate
+        else -> LocalOperationVisibility.Delayed
+    }
+
+private const val REINDEX_PILL_DELAY_MILLIS = 600L
 
 internal data class LibraryPublication(
     val remote: TimelineWorkflowState = TimelineWorkflowState(),

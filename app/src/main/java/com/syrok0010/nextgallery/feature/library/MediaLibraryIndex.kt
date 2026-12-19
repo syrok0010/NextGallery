@@ -79,7 +79,10 @@ internal class MediaLibraryIndex : OperationStatusSource {
 
     internal fun publishLocalStatus(status: LocalLibraryStatus) {
         mutableLocalStatus.value = status
-        mutableOperations.value = status.toOperationSnapshots()
+    }
+
+    internal fun publishLocalOperation(status: LocalLibraryStatus?) {
+        mutableOperations.value = status?.toOperationSnapshots().orEmpty()
     }
 
     override fun consumeSucceeded() {}
