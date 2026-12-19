@@ -64,4 +64,15 @@ class MediaLibraryIndexTest {
         assertEquals(local.assetRef, index[remote.mediaId]?.assetRef)
         assertNull(index.findByRemoteFileId(42L))
     }
+
+    @Test fun `forgetLocal removes local copy but keeps confirmed cloud copy`() {
+        val index = MediaLibraryIndex()
+        index.publish(listOf(local))
+        index.observeRemote(listOf(remote))
+
+        index.forgetLocalCopies(setOf("content://media/external/images/media/7"))
+
+        assertEquals(remote.assetRef, index[remote.mediaId]?.assetRef)
+        assertEquals(remote.remoteFileId, index[remote.mediaId]?.remoteFileId)
+    }
 }

@@ -45,6 +45,7 @@ internal object MediaGridMetrics {
 }
 
 internal enum class MediaGridGrouping {
+    None,
     Days,
     Months,
 }
@@ -123,6 +124,7 @@ internal class MediaGridZoomState(
     private val slotsProvider: () -> List<MediaSlot>,
     private val measured: () -> List<MeasuredGridItem>,
     private val scrollToGridItem: suspend (index: Int, offsetPx: Int) -> Unit,
+    private val groupingOverrideProvider: () -> MediaGridGrouping? = { null },
     initialLevel: MediaGridZoomLevel = MediaGridZoomLevel.Default,
 ) {
     var rawZ by mutableFloatStateOf(initialLevel.ordinal.toFloat())
@@ -134,7 +136,13 @@ internal class MediaGridZoomState(
     var settledLevel by mutableStateOf(initialLevel)
         private set
 
-    private val settledGrouping by derivedStateOf { settledLevel.grouping }
+    private val settledGrouping by derivedStateOf { groupingFor(settledLevel) }
+
+    internal fun groupingFor(level: MediaGridZoomLevel): MediaGridGrouping =
+        groupingOverrideProvider() ?: level.grouping
+
+    internal val groupingOverride: MediaGridGrouping?
+        get() = groupingOverrideProvider()
 
     /**
      * Current grid layout derived from the latest slots and [settledLevel]'s grouping.
@@ -274,13 +282,16 @@ internal class MediaGridZoomState(
 internal fun rememberMediaGridZoomState(
     slots: List<MediaSlot>,
     gridState: LazyGridState,
+    groupingOverride: MediaGridGrouping? = null,
 ): MediaGridZoomState {
     val scope = rememberCoroutineScope()
     val slotsState = rememberUpdatedState(slots)
+    val groupingOverrideState = rememberUpdatedState(groupingOverride)
     return remember(scope, gridState) {
         MediaGridZoomState(
             scope = scope,
             slotsProvider = { slotsState.value },
+            groupingOverrideProvider = { groupingOverrideState.value },
             measured = { gridState.measuredItems() },
             scrollToGridItem = { index, offsetPx -> gridState.scrollToItem(index, offsetPx) },
         )

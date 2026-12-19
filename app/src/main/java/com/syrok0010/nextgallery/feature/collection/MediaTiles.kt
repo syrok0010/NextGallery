@@ -133,6 +133,7 @@ internal fun MediaSlotTile(
     selectionActive: Boolean,
     /** Reads snapshot state, so only tiles whose activity changed recompose. */
     tileActivity: (MediaItem) -> MediaTileActivity? = { null },
+    tileStyle: MediaGridTileStyle = TimelineMediaGridTileStyle,
     showBadges: Boolean = true,
     dense: Boolean = false,
     deferUncachedImage: Boolean = false,
@@ -150,6 +151,7 @@ internal fun MediaSlotTile(
             imagePurpose = imagePurpose,
             requestFactory = requestFactory,
             deferUncachedImage = deferUncachedImage,
+            tileStyle = tileStyle,
             onClick = { onSelect(item) },
         )
     } else {
@@ -171,6 +173,7 @@ internal fun MediaSlotTile(
             selected = selected,
             selectionActive = selectionActive,
             activity = activity,
+            tileStyle = tileStyle,
             showBadges = showBadges,
             imagePurpose = imagePurpose,
             onClick = {
@@ -205,6 +208,7 @@ private fun DenseMediaTile(
     imagePurpose: MediaImagePurpose,
     requestFactory: MediaImageRequestFactory,
     deferUncachedImage: Boolean,
+    tileStyle: MediaGridTileStyle,
     onClick: () -> Unit,
 ) {
     val currentOnClick by rememberUpdatedState(onClick)
@@ -228,6 +232,13 @@ private fun DenseMediaTile(
                 requestFactory = requestFactory,
             )
         }
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .fillMaxWidth(),
+        ) {
+            tileStyle.Footer(item)
+        }
     }
 }
 
@@ -240,6 +251,7 @@ private fun InteractiveMediaTile(
     selected: Boolean,
     selectionActive: Boolean,
     activity: MediaTileActivity?,
+    tileStyle: MediaGridTileStyle,
     showBadges: Boolean,
     imagePurpose: MediaImagePurpose,
     onClick: () -> Unit,
@@ -293,6 +305,14 @@ private fun InteractiveMediaTile(
             contentScale = ContentScale.Crop,
             requestFactory = requestFactory,
         )
+
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .fillMaxWidth(),
+        ) {
+            tileStyle.Footer(item)
+        }
 
         if (activity != null) {
             MediaTileActivityIndicator(

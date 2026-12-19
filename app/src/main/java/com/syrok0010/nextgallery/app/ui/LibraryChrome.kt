@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.automirrored.filled.ExitToApp
@@ -41,6 +42,7 @@ internal fun LibraryHeader(
     logoutEnabled: Boolean = true,
     reindexing: Boolean = false,
     status: @Composable () -> Unit = {},
+    titleAction: @Composable (() -> Unit)? = null,
 ) {
     var menu by remember { mutableStateOf(false) }
     Column(Modifier.padding(horizontal = 18.dp)) {
@@ -104,6 +106,14 @@ internal fun LibraryHeader(
                         },
                     )
                     DropdownMenuItem(
+                        leadingIcon = { Icon(Icons.Default.Delete, contentDescription = null) },
+                        text = { Text(stringResource(R.string.free_space_title)) },
+                        onClick = {
+                            menu = false
+                            navigator.open(NextGalleryRoute.FreeSpace)
+                        },
+                    )
+                    DropdownMenuItem(
                         leadingIcon = {
                             Icon(
                                 Icons.AutoMirrored.Filled.ExitToApp,
@@ -136,11 +146,16 @@ internal fun LibraryHeader(
         ) {
             Text(
                 title ?: stringResource(destination.titleRes),
-                style = MaterialTheme.typography.headlineLarge,
-                maxLines = 2,
+                style = if (titleAction == null) {
+                    MaterialTheme.typography.headlineLarge
+                } else {
+                    MaterialTheme.typography.titleLarge
+                },
+                maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f, fill = false),
             )
+            titleAction?.invoke()
             if (reindexing) {
                 CircularProgressIndicator(
                     modifier = Modifier

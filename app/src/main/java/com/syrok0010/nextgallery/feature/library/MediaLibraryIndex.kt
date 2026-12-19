@@ -109,6 +109,37 @@ internal class MediaLibraryIndex {
         }
     }
 
+    /** Removes confirmed local copies while retaining their confirmed cloud copies. */
+    internal fun forgetLocalCopies(contentUris: Set<String>) {
+        if (contentUris.isEmpty()) return
+        update {
+            fun withoutLocal(item: MediaItem): MediaItem? = when (item.assetRef) {
+                is MediaAssetRef.LocalContent -> null
+                is MediaAssetRef.LocalFirst -> {
+                    val localFirst = item.assetRef as MediaAssetRef.LocalFirst
+                    item.copy(assetRef = localFirst.remote)
+                }
+                is MediaAssetRef.MemoriesFile -> item
+            }
+            copy(
+                published = published.mapNotNull { (id, item) ->
+                    if (item.localCopy?.contentUri in contentUris) {
+                        withoutLocal(item)?.let { id to it }
+                    } else {
+                        id to item
+                    }
+                }.toMap(),
+                observedRemote = observedRemote.mapNotNull { (id, item) ->
+                    if (item.localCopy?.contentUri in contentUris) {
+                        withoutLocal(item)?.let { id to it }
+                    } else {
+                        id to item
+                    }
+                }.toMap(),
+            )
+        }
+    }
+
     internal fun clear() {
         update { Snapshot() }
         mutableLocalStatus.value = LocalLibraryStatus()

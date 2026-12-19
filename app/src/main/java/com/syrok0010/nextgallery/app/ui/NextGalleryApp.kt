@@ -1,14 +1,5 @@
 package com.syrok0010.nextgallery.app.ui
 
-import com.syrok0010.nextgallery.router.AppNavigator
-import com.syrok0010.nextgallery.router.NextGalleryRoute
-import com.syrok0010.nextgallery.router.applyNavigationCommand
-import com.syrok0010.nextgallery.router.normalizedBackStack
-import com.syrok0010.nextgallery.router.topLevelRouteFromContentKey
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.compose.LocalLifecycleOwner
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.repeatOnLifecycle
 import android.app.Activity
 import android.content.ContextWrapper
 import androidx.compose.animation.AnimatedContentTransitionScope
@@ -36,6 +27,10 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.navigation3.rememberViewModelStoreNavEntryDecorator
 import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.runtime.rememberNavBackStack
@@ -43,14 +38,20 @@ import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
 import androidx.navigation3.ui.NavDisplay
 import com.syrok0010.nextgallery.R
 import com.syrok0010.nextgallery.app.library.LibraryPublicationStore
-import com.syrok0010.nextgallery.feature.library.MediaLibraryIndex
+import com.syrok0010.nextgallery.app.library.MediaLibraryCoordinator
 import com.syrok0010.nextgallery.core.session.SessionUiState
 import com.syrok0010.nextgallery.core.ui.theme.NextGalleryTheme
 import com.syrok0010.nextgallery.di.AuthenticatedGraph
 import com.syrok0010.nextgallery.feature.auth.LoginScreen
 import com.syrok0010.nextgallery.feature.images.LocalThumbnailPrewarmer
+import com.syrok0010.nextgallery.feature.library.MediaLibraryIndex
 import com.syrok0010.nextgallery.feature.timeline.LocalMediaPermissionFlow
 import com.syrok0010.nextgallery.feature.upload.LogoutRefusal
+import com.syrok0010.nextgallery.router.AppNavigator
+import com.syrok0010.nextgallery.router.NextGalleryRoute
+import com.syrok0010.nextgallery.router.applyNavigationCommand
+import com.syrok0010.nextgallery.router.normalizedBackStack
+import com.syrok0010.nextgallery.router.topLevelRouteFromContentKey
 import kotlinx.coroutines.flow.map
 import org.koin.androidx.compose.koinViewModel
 import org.koin.compose.koinInject
@@ -242,6 +243,14 @@ private fun AuthenticatedApp(navigator: AppNavigator, onLogout: () -> Unit) {
                     ) {
                         TransfersScreen()
                     }
+                    entry<NextGalleryRoute.FreeSpace>(
+                        clazzContentKey = { it.navContentKey() },
+                        metadata = subscreenTransitions,
+                    ) {
+                        FreeSpaceScreen(
+                            onRefresh = koinInject<MediaLibraryCoordinator>()::refreshLocal,
+                        )
+                    }
                     entry<NextGalleryRoute.Photos>(
                         clazzContentKey = { it.navContentKey() },
                     ) {
@@ -267,7 +276,11 @@ private fun AuthenticatedApp(navigator: AppNavigator, onLogout: () -> Unit) {
                     }
                 },
             )
-            if (!selectionMode && page !is NextGalleryRoute.Album && page != NextGalleryRoute.Transfers) {
+            if (!selectionMode &&
+                page !is NextGalleryRoute.Album &&
+                page != NextGalleryRoute.Transfers &&
+                page != NextGalleryRoute.FreeSpace
+            ) {
                 // It floats over the pages and so over the viewer too: it steps down out of
                 // the way while the viewer opens, and comes back once it has closed.
                 AnimatedVisibility(
