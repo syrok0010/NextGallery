@@ -118,7 +118,9 @@ class PhotosAlbumsDavClient(
             ).header("Depth", "1")
                 .build()
             val members = strictClient.newCall(request).awaitUse { response ->
-                if (response.code != 207) throw DavHttpException(response.code, PROPFIND)
+                if (response.code != 207) {
+                    throw DavHttpException(response.code, PROPFIND, response.headers["Retry-After"])
+                }
                 response.body.byteStream().use { body ->
                     withMultistatusResponses(body) { responses ->
                         extractMemberUrls(root, responses)

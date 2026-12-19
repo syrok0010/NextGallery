@@ -31,7 +31,7 @@ internal fun uploadEntries(rows: List<UploadJob>, progress: TransferProgress?): 
             TransferState.Running -> UploadPhase.Uploading
             TransferState.Accepted -> if (row.receipt?.created == true) UploadPhase.Uploaded else UploadPhase.Existing
             TransferState.Conflict -> UploadPhase.NameConflict
-            TransferState.Attention -> UploadPhase.NeedsAttention
+            TransferState.Attention, TransferState.Stopped -> UploadPhase.NeedsAttention
             TransferState.Cancelled -> UploadPhase.Cancelled
         }
         val current = progress?.takeIf { it.id == row.id && phase == UploadPhase.Uploading }

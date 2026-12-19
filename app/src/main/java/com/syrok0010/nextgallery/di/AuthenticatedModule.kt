@@ -63,8 +63,8 @@ import com.syrok0010.nextgallery.feature.upload.UploadFollowUps
 import com.syrok0010.nextgallery.feature.upload.UploadJournal
 import com.syrok0010.nextgallery.feature.upload.UploadQueue
 import com.syrok0010.nextgallery.feature.upload.UploadQueueDatabase
+import com.syrok0010.nextgallery.feature.upload.UploadScheduler
 import com.syrok0010.nextgallery.feature.upload.UploadSource
-import com.syrok0010.nextgallery.feature.upload.UploadWorker
 import com.syrok0010.nextgallery.feature.upload.UploadedCopiesFollowUp
 import com.syrok0010.nextgallery.feature.viewer.VideoFramesFactory
 import com.syrok0010.nextgallery.feature.viewer.ViewerDetailsLoader
@@ -248,8 +248,9 @@ private fun uploadQueue(
             AlbumUploadFollowUp(albums),
         ),
         refreshLibrary = { scope.launch { coordinator.refreshRemote() } },
-        schedule = { UploadWorker.schedule(context) },
-        restart = { UploadWorker.schedule(context, now = true) },
+        schedule = { UploadScheduler.scheduleBackground(context) },
+        scheduleManual = { UploadScheduler.scheduleManual(context) },
+        restart = { UploadScheduler.restartManual(context) },
     )
 
 private fun mediaDeletion(

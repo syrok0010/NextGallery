@@ -9,7 +9,7 @@ import com.syrok0010.nextgallery.core.network.NextcloudTransport
 import com.syrok0010.nextgallery.core.network.memories.MemoriesApiClient
 import com.syrok0010.nextgallery.core.transfer.TransferNotificationConfig
 import com.syrok0010.nextgallery.core.transfer.TransferNotifications
-import com.syrok0010.nextgallery.core.transfer.runTransferPass
+import com.syrok0010.nextgallery.core.transfer.executeTransferPass
 import com.syrok0010.nextgallery.core.transfer.scheduleTransferWork
 
 /**
@@ -32,19 +32,35 @@ internal class UploadWorker(
         val memories = memories ?: return Result.success()
         val transfer =
             UploadTransfer(applicationContext.contentResolver, transport, memories, queue)
-        return runTransferPass(
+        val pass = executeTransferPass(
             tag = "UploadWorker",
             notifications = notifications,
             activity = queue.activity,
-            drain = { queue.drain(transfer::upload) },
+            drain = { queue.drainResult(transfer::upload) },
             result = { queue.unseenResult()?.let { it.title() to it.details() } },
+            prepare = {
+                try {
+                    setForeground(notifications.foregroundInfo())
+                    true
+                } catch (_: IllegalStateException) {
+                    false
+                }
+            },
         )
+        return if (pass.retryAfterMillis != null) {
+            schedule(context = applicationContext, delayMillis = pass.retryAfterMillis)
+            Result.success()
+        } else if (pass.retry) {
+            Result.retry()
+        } else {
+            Result.success()
+        }
     }
 
     override suspend fun getForegroundInfo(): ForegroundInfo = notifications.foregroundInfo()
 
     companion object {
-        private const val WORK_NAME = "uploads"
+        internal const val WORK_NAME = "uploads"
 
         /**
          * Makes sure a worker takes the waiting jobs. A run is appended to the existing one rather
@@ -54,8 +70,13 @@ internal class UploadWorker(
          * [now] replaces the work instead, for exactly that early retry: the user asks for it
          * while a worker waits out its backoff and none is transferring.
          */
-        suspend fun schedule(context: Context, now: Boolean = false) =
-            scheduleTransferWork<UploadWorker>(context, WORK_NAME, replace = now)
+        suspend fun schedule(context: Context, now: Boolean = false, delayMillis: Long = 0L) =
+            scheduleTransferWork<UploadWorker>(
+                context,
+                WORK_NAME,
+                replace = now,
+                initialDelayMillis = delayMillis,
+            )
     }
 }
 

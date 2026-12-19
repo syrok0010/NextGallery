@@ -64,14 +64,22 @@ internal class UploadTransfer(
                 // The server default, for one that does not publish it.
                 ?: DEFAULT_PART_SIZE
         } catch (error: HttpException) {
-            throw UploadException(UploadProblem.Http, error.code())
+            throw UploadException(
+                UploadProblem.Http,
+                error.code(),
+                error.response()?.headers()?.get("Retry-After"),
+            )
         }.also { partSize = it }
 
     private suspend fun timelineDirectory(): String {
         val config = try {
             memories.config()
         } catch (error: HttpException) {
-            throw UploadException(UploadProblem.Memories, error.code())
+            throw UploadException(
+                UploadProblem.Memories,
+                error.code(),
+                error.response()?.headers()?.get("Retry-After"),
+            )
         }
         return uploadDestination(config.timelinePath) ?: throw UploadException(UploadProblem.Timeline)
     }
@@ -124,7 +132,7 @@ internal class UploadTransfer(
             placeUpload(dav, path, selection, length, create, openLocal)
         } catch (error: DavHttpException) {
             val problem = if (error.code == 404 || error.code == 409) UploadProblem.Directory else UploadProblem.Http
-            throw UploadException(problem, error.code)
+            throw UploadException(problem, error.code, error.retryAfter)
         }
     }
 
