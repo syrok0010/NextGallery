@@ -9,8 +9,10 @@ import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.syrok0010.nextgallery.R
 import com.syrok0010.nextgallery.app.ui.*
+import com.syrok0010.nextgallery.core.operation.OperationKind
 import com.syrok0010.nextgallery.core.ui.theme.NextGalleryTheme
 import com.syrok0010.nextgallery.feature.library.LocalLibraryStatus
+import com.syrok0010.nextgallery.feature.library.MediaLibraryIndex
 import com.syrok0010.nextgallery.feature.library.local.LocalMediaIndexProgress
 import com.syrok0010.nextgallery.router.AppNavigator
 import com.syrok0010.nextgallery.string
@@ -60,38 +62,41 @@ class AlbumCatalogUiTest {
         rule.runOnIdle { assertEquals(albums[1], opened) }
     }
 
-    @Test fun initialIndexingShowsProgressAndOneTimeNoteWhileReindexShowsSpinnerOnly() {
-        var reindexing by mutableStateOf(false)
+    @Test fun initialIndexingRendersThroughOperationStatusPillAndOpensPanel() {
+        val library = MediaLibraryIndex()
+        library.publishLocalStatus(
+            LocalLibraryStatus(
+                hasAccess = true,
+                loading = true,
+                initial = true,
+                progress = LocalMediaIndexProgress(
+                    indexedCount = 200,
+                    totalCount = 1_000,
+                ),
+            ),
+        )
         rule.setContent {
             NextGalleryTheme {
-                Column {
-                    LibraryHeader(
-                        navigator = AppNavigator(),
-                        destination = TopLevelDestination.Photos,
-                        reindexing = reindexing,
-                    )
-                    if (!reindexing) {
-                        LocalIndexingBanner(
-                            LocalLibraryStatus(
-                                loading = true,
-                                initial = true,
-                                progress = LocalMediaIndexProgress(
-                                    indexedCount = 200,
-                                    totalCount = 1_000,
-                                ),
-                            ),
-                        )
-                    }
-                }
+                val operations = rememberOperationStatus(sources = listOf(library))
+                OperationStatusPill(
+                    status = operations,
+                    visible = true,
+                    navigator = AppNavigator(),
+                    fillWidth = true,
+                    showWavyProgress = true,
+                    showSingleDetails = true,
+                )
             }
         }
-        rule.onNodeWithTag("local_indexing_banner").assertIsDisplayed()
-        rule.onNodeWithTag("local_indexing_progress").assertIsDisplayed()
+        rule.onNodeWithTag("operation_status").assertIsDisplayed()
+        rule.onNodeWithTag("operation_status_progress").assertIsDisplayed()
         rule.onNodeWithText(string(R.string.local_indexing_one_time_note)).assertIsDisplayed()
-        rule.onNodeWithTag("local_indexing_spinner").assertDoesNotExist()
 
-        rule.runOnIdle { reindexing = true }
-        rule.onNodeWithTag("local_indexing_spinner").assertIsDisplayed()
-        rule.onNodeWithTag("local_indexing_banner").assertDoesNotExist()
+        rule.onNodeWithTag("operation_status").performClick()
+        rule.onNodeWithTag("operation_status_list").assertIsDisplayed()
+
+        val snapshot = library.operations.value.single()
+        assertEquals(OperationKind.LocalIndexing, snapshot.kind)
+        assertFalse(snapshot.blocksLogout)
     }
 }

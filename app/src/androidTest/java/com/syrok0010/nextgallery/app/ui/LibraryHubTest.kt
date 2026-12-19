@@ -108,20 +108,6 @@ class LibraryHubTest {
         assertEquals("Tab icon and label must be vertically centered", topGap, bottomGap, 2f)
     }
 
-    @Test fun transferOrbAppearsForActiveOrFailedTransfers() {
-        rule.setContent {
-            NextGalleryTheme {
-                LibraryIsland(
-                    page = NextGalleryRoute.Photos,
-                    onPage = {},
-                    transferStatus = TransferDockStatus(active = true, progress = null),
-                )
-            }
-        }
-
-        rule.onNodeWithTag("library_transfer_orb").assertIsDisplayed()
-    }
-
     @Test fun hubTilesInEachRowHaveTheSameHeight() {
         rule.setContent {
             NextGalleryTheme {
