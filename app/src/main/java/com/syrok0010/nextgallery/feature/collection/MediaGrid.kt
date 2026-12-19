@@ -28,6 +28,7 @@ internal fun MediaGrid(
     onSelect: (MediaItem) -> Unit,
     selection: MediaSelection? = null,
     tileActivity: (MediaItem) -> MediaTileActivity? = { null },
+    tileOverlay: @Composable (MediaItem) -> Unit = {},
     zoomLevel: MediaGridZoomLevel,
     deferUncachedImages: Boolean = false,
     requestFactory: MediaImageRequestFactory = koinInject(),
@@ -91,6 +92,7 @@ internal fun MediaGrid(
                     selection = selection,
                     selectionActive = selectionActive,
                     tileActivity = tileActivity,
+                    tileOverlay = tileOverlay,
                     showBadges = zoomLevel.showBadges,
                     dense = !zoomLevel.opensViewerOnTap,
                     deferUncachedImage = deferUncachedImages &&

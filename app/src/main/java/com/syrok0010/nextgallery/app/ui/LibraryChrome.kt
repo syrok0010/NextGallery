@@ -146,8 +146,12 @@ internal fun LibraryHeader(
         ) {
             Text(
                 title ?: stringResource(destination.titleRes),
-                style = MaterialTheme.typography.headlineLarge,
-                maxLines = 2,
+                style = if (titleAction == null) {
+                    MaterialTheme.typography.headlineLarge
+                } else {
+                    MaterialTheme.typography.titleLarge
+                },
+                maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f, fill = false),
             )

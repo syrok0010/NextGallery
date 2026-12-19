@@ -29,6 +29,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.navigation3.rememberViewModelStoreNavEntryDecorator
 import androidx.navigation3.runtime.entryProvider
@@ -37,7 +38,6 @@ import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
 import androidx.navigation3.ui.NavDisplay
 import com.syrok0010.nextgallery.R
 import com.syrok0010.nextgallery.app.library.LibraryPublicationStore
-import com.syrok0010.nextgallery.app.library.MediaLibraryCoordinator
 import com.syrok0010.nextgallery.app.library.MediaLibraryCoordinator
 import com.syrok0010.nextgallery.core.session.SessionUiState
 import com.syrok0010.nextgallery.core.ui.theme.NextGalleryTheme
@@ -103,8 +103,8 @@ internal fun NextGalleryApp(
     graph: AuthenticatedGraph = koinInject(),
     navigator: AppNavigator = koinInject(),
 ) {
-    val session by sessionViewModel.session.collectAsState()
-    val logoutRefusal by sessionViewModel.logoutRefusal.collectAsState()
+    val session by sessionViewModel.session.collectAsStateWithLifecycle()
+    val logoutRefusal by sessionViewModel.logoutRefusal.collectAsStateWithLifecycle()
     logoutRefusal?.let { refusal ->
         AlertDialog(
             onDismissRequest = { sessionViewModel.logoutRefusal.value = null },
@@ -242,14 +242,6 @@ private fun AuthenticatedApp(navigator: AppNavigator, onLogout: () -> Unit) {
                         metadata = subscreenTransitions,
                     ) {
                         TransfersScreen()
-                    }
-                    entry<NextGalleryRoute.FreeSpace>(
-                        clazzContentKey = { it.navContentKey() },
-                        metadata = subscreenTransitions,
-                    ) {
-                        FreeSpaceScreen(
-                            onRefresh = koinInject<MediaLibraryCoordinator>()::refreshLocal,
-                        )
                     }
                     entry<NextGalleryRoute.FreeSpace>(
                         clazzContentKey = { it.navContentKey() },

@@ -27,6 +27,7 @@ internal fun MediaGridPanel(
     onSelect: (MediaItem) -> Unit,
     selection: MediaSelection? = null,
     tileActivity: (MediaItem) -> MediaTileActivity? = { null },
+    tileOverlay: @Composable (MediaItem) -> Unit = {},
     gridState: LazyGridState = rememberLazyGridState(),
 ) {
     val zoomState = rememberMediaGridZoomState(slots = slots, gridState = gridState)
@@ -112,6 +113,7 @@ internal fun MediaGridPanel(
                         },
                         selection = selection,
                         tileActivity = tileActivity,
+                        tileOverlay = tileOverlay,
                         zoomLevel = settledLevel,
                         deferUncachedImages = scrollIndicator.isDragging || fastFling.value,
                     )

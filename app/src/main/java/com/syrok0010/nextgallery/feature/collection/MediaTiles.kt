@@ -133,6 +133,7 @@ internal fun MediaSlotTile(
     selectionActive: Boolean,
     /** Reads snapshot state, so only tiles whose activity changed recompose. */
     tileActivity: (MediaItem) -> MediaTileActivity? = { null },
+    tileOverlay: @Composable (MediaItem) -> Unit = {},
     showBadges: Boolean = true,
     dense: Boolean = false,
     deferUncachedImage: Boolean = false,
@@ -171,6 +172,7 @@ internal fun MediaSlotTile(
             selected = selected,
             selectionActive = selectionActive,
             activity = activity,
+            tileOverlay = tileOverlay,
             showBadges = showBadges,
             imagePurpose = imagePurpose,
             onClick = {
@@ -244,6 +246,7 @@ private fun InteractiveMediaTile(
     imagePurpose: MediaImagePurpose,
     onClick: () -> Unit,
     onLongPress: (() -> Unit)?,
+    tileOverlay: @Composable (MediaItem) -> Unit,
 ) {
     val coordinatesHolder = remember(item.mediaId) {
         TimelineTileCoordinates()
@@ -293,6 +296,14 @@ private fun InteractiveMediaTile(
             contentScale = ContentScale.Crop,
             requestFactory = requestFactory,
         )
+
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .fillMaxWidth(),
+        ) {
+            tileOverlay(item)
+        }
 
         if (activity != null) {
             MediaTileActivityIndicator(
