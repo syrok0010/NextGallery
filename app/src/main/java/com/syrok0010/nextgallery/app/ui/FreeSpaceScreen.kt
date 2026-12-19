@@ -326,9 +326,9 @@ private fun Long?.formatDate(formatter: DateTimeFormatter): String =
         Instant.ofEpochSecond(it).atZone(ZoneId.systemDefault()).toLocalDate().format(formatter)
     } ?: "—"
 
-private fun Long.formatBytes(): String {
+internal fun Long.formatBytes(): String {
     if (this < 1_000L) return "$this B"
-    val units = arrayOf("KB", "MB", "GB", "TB")
+    val units = arrayOf("B", "KB", "MB", "GB", "TB")
     var value = toDouble()
     var unit = 0
     while (value >= 1_000 && unit < units.lastIndex) {
