@@ -1,6 +1,6 @@
 [versions]
 spotless = "8.10.2"
-agp = "9.2.1"
+agp = "9.4.1"
 coreKtx = "1.20.0"
 exifinterface = "1.4.2"
 junit = "4.13.2"
