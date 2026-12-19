@@ -33,8 +33,8 @@ class LibraryHubTest {
             .onNodeWithText(string(R.string.library_hub_free_space_subtitle))
             .assertIsDisplayed()
         rule.onNodeWithTag("library_hub_free_space").assertIsNotEnabled()
-        rule.onNodeWithContentDescription(string(R.string.action_refresh)).assertIsDisplayed()
-        rule.onNodeWithContentDescription(string(R.string.action_logout)).assertIsDisplayed()
+        rule.onNodeWithText(string(R.string.action_refresh)).assertIsDisplayed()
+        rule.onNodeWithText(string(R.string.action_logout)).assertIsDisplayed()
     }
 
     @Test fun freeSpaceSubtitleKeepsTheDesignedActionDescription() {
@@ -73,7 +73,7 @@ class LibraryHubTest {
         rule.runOnIdle { check(refreshes == 1) }
     }
 
-    @Test fun portraitDockKeepsNavigationAndHubInSeparateCapsules() {
+    @Test fun portraitDockKeepsNavigationAndHubAlignedAndStacked() {
         rule.setContent {
             NextGalleryTheme {
                 LibraryIsland(
@@ -83,15 +83,43 @@ class LibraryHubTest {
             }
         }
 
-        rule.onNodeWithTag("library_nav_island").assertIsDisplayed()
-        rule.onNodeWithTag("library_action_capsule").assertIsDisplayed()
+        val nav = rule
+            .onNodeWithTag("library_nav_island")
+            .assertIsDisplayed()
+            .fetchSemanticsNode()
+            .boundsInRoot
+        val capsule = rule
+            .onNodeWithTag("library_action_capsule")
+            .assertIsDisplayed()
+            .fetchSemanticsNode()
+            .boundsInRoot
+        assertEquals("Dock capsules must share the same height", nav.height, capsule.height, 0.5f)
+        assertEquals("Dock capsules must share the same top edge", nav.top, capsule.top, 0.5f)
+
+        val tab = rule.onNodeWithTag("library_page:Photos").fetchSemanticsNode().boundsInRoot
         val icon = rule.onNodeWithTag("library_page_icon:Photos").fetchSemanticsNode().boundsInRoot
         val label = rule
-            .onNodeWithText(
-                string(R.string.library_photos),
-            ).fetchSemanticsNode()
+            .onNodeWithText(string(R.string.library_photos))
+            .fetchSemanticsNode()
             .boundsInRoot
         assertTrue("The navigation icon must be above its label", icon.bottom <= label.top)
+        val topGap = icon.top - tab.top
+        val bottomGap = tab.bottom - label.bottom
+        assertEquals("Tab icon and label must be vertically centered", topGap, bottomGap, 2f)
+    }
+
+    @Test fun transferOrbAppearsForActiveOrFailedTransfers() {
+        rule.setContent {
+            NextGalleryTheme {
+                LibraryIsland(
+                    page = NextGalleryRoute.Photos,
+                    onPage = {},
+                    transferStatus = TransferDockStatus(active = true, progress = null),
+                )
+            }
+        }
+
+        rule.onNodeWithTag("library_transfer_orb").assertIsDisplayed()
     }
 
     @Test fun hubTilesInEachRowHaveTheSameHeight() {
@@ -109,15 +137,13 @@ class LibraryHubTest {
         }
 
         val transfers = rule
-            .onNodeWithTag(
-                "library_hub_transfers",
-            ).fetchSemanticsNode()
+            .onNodeWithTag("library_hub_transfers")
+            .fetchSemanticsNode()
             .boundsInRoot
         val freeSpace = rule
-            .onNodeWithTag(
-                "library_hub_free_space",
-            ).fetchSemanticsNode()
+            .onNodeWithTag("library_hub_free_space")
+            .fetchSemanticsNode()
             .boundsInRoot
-        assertEquals(transfers.height, freeSpace.height)
+        assertEquals(transfers.height, freeSpace.height, 0.5f)
     }
 }

@@ -68,8 +68,6 @@ class AlbumCatalogUiTest {
                     LibraryHeader(
                         navigator = AppNavigator(),
                         destination = TopLevelDestination.Photos,
-                        onRefresh = {},
-                        onLogout = {},
                         reindexing = reindexing,
                     )
                     if (!reindexing) {
