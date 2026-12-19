@@ -82,9 +82,6 @@ class AlbumCatalogUiTest {
                     status = operations,
                     visible = true,
                     navigator = AppNavigator(),
-                    fillWidth = true,
-                    showWavyProgress = true,
-                    showSingleDetails = true,
                 )
             }
         }

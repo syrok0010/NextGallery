@@ -35,7 +35,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -466,15 +465,12 @@ private fun TransferProgress(entry: TransferEntry) {
             LoadingIndicator(Modifier.size(24.dp))
             SizeText(stringResource(R.string.uploads_saving))
         } else {
-            val bar = Modifier.weight(1f)
-            if (size == null || bytes == null) {
-                LinearProgressIndicator(bar)
+            val progress = if (size == null || bytes == null) {
+                null
             } else {
-                LinearProgressIndicator(
-                    { bytes.toFloat() / size.coerceAtLeast(1L) },
-                    bar,
-                )
+                bytes.toFloat() / size.coerceAtLeast(1L)
             }
+            WavyProgressBar(progress = progress, modifier = Modifier.weight(1f))
             SizeText(
                 if (size == null || bytes == null) {
                     (bytes ?: size)?.let { fileSize(it) }.orEmpty()
