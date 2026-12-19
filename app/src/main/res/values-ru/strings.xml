@@ -84,7 +84,7 @@
     <string name="library_hub_queue">Очередь и история</string>
     <string name="library_hub_needs_attention">Требует внимания</string>
     <string name="library_hub_free_space">Освободить место</string>
-    <string name="library_hub_free_space_unavailable">Будет доступно в будущем обновлении</string>
+    <string name="library_hub_free_space_subtitle">Удалить локальные копии</string>
     <string name="library_hub_refresh_subtitle">Перечитать медиатеку</string>
     <string name="library_hub_logout_subtitle">Сбросить данные приложения</string>
     <string name="albums_all">Все</string>

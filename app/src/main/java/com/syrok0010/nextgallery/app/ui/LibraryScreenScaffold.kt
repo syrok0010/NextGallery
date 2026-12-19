@@ -20,6 +20,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -53,8 +54,13 @@ internal fun LibraryScreenScaffold(
 ) {
     val context = LocalContext.current
     val logout = LocalSessionLogout.current
+    val registerRefresh = LocalLibraryRefreshRegistration.current
     val localStatus by libraryIndex.localStatus.collectAsStateWithLifecycle()
     val showLocalStatus = !isSubscreen && localStatus.loading
+    DisposableEffect(onRefresh) {
+        registerRefresh(onRefresh)
+        onDispose { registerRefresh({}) }
+    }
     Column(Modifier.fillMaxSize().safeDrawingPadding()) {
         Box(if (viewerVisible) Modifier.clearAndSetSemantics {} else Modifier) {
             LibraryHeader(
