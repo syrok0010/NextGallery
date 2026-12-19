@@ -25,7 +25,6 @@ internal fun MediaGridPanel(
     onMediaRevealed: () -> Unit,
     registerTimelineTile: (mediaId: MediaId, boundsProvider: () -> Rect?) -> () -> Unit,
     onSelect: (MediaItem) -> Unit,
-    onScrolledChanged: (Boolean) -> Unit = {},
     selection: MediaSelection? = null,
     tileActivity: (MediaItem) -> MediaTileActivity? = { null },
     gridState: LazyGridState = rememberLazyGridState(),
@@ -38,11 +37,6 @@ internal fun MediaGridPanel(
         gridState = gridState,
         columns = settledLevel.columns,
     )
-
-    LaunchedEffect(gridState) {
-        snapshotFlow { gridState.firstVisibleItemIndex > 0 }
-            .collect(onScrolledChanged)
-    }
     val pinchZoomEnabled = remember(scrollIndicator) {
         derivedStateOf { !scrollIndicator.isDragging }
     }

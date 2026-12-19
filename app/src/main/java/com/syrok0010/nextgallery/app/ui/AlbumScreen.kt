@@ -52,7 +52,7 @@ internal fun AlbumScreen(
         selectionActions = actions.selectionActions,
         viewerActions = actions.viewerActions,
         viewerStatus = { visible -> ViewerOperationStatus(visible = visible) },
-    ) { viewerVisible, content ->
+    ) { viewerVisible, _, content ->
         LibraryScreenScaffold(
             TopLevelDestination.Albums,
             viewerVisible = viewerVisible,

@@ -21,7 +21,6 @@ internal fun PhotosScreen(
     coordinator: MediaLibraryCoordinator = koinInject(),
 ) {
     val state by timeline.state.collectAsStateWithLifecycle()
-    var scrolled by remember { mutableStateOf(false) }
     val operations = LocalOperationStatus.current
     val tileActivity = remember(operations) { operations::tileActivity }
     val selection = rememberMediaSelection()
@@ -46,13 +45,12 @@ internal fun PhotosScreen(
         },
         onViewerVisibilityChanged = onViewerVisibilityChanged,
         onSelectionModeChanged = onSelectionModeChanged,
-        onScrolledChanged = { scrolled = it },
         selection = selection,
         selectionActions = actions.selectionActions,
         viewerActions = actions.viewerActions,
         viewerStatus = { visible -> ViewerOperationStatus(visible = visible) },
         tileActivity = tileActivity,
-    ) { viewerVisible, content ->
+    ) { viewerVisible, scrolled, content ->
         LibraryScreenScaffold(
             TopLevelDestination.Photos,
             onRefresh = coordinator::refreshAll,

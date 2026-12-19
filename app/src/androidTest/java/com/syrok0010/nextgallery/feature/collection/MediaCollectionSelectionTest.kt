@@ -81,7 +81,7 @@ class MediaCollectionSelectionTest {
                                 perform = perform,
                             ),
                         ),
-                        scaffold = { _, content -> content() },
+                        scaffold = { _, _, content -> content() },
                     )
                 }
             }

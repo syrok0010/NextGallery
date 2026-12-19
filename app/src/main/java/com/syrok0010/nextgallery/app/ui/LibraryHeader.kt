@@ -1,7 +1,6 @@
 package com.syrok0010.nextgallery.app.ui
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -38,7 +37,6 @@ internal fun LibraryHeader(
         visible = visible,
         enter = expandVertically(tween(180)) + fadeIn(tween(160)),
         exit = shrinkVertically(tween(160)) + fadeOut(tween(120)),
-        modifier = Modifier.animateContentSize(),
     ) {
         Row(
             modifier = Modifier
