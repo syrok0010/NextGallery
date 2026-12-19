@@ -20,7 +20,10 @@ internal fun AlbumsScreen(
     val state by viewModel.state.collectAsStateWithLifecycle()
     val listState = rememberLazyListState()
     var filter by rememberSaveable { mutableStateOf<AlbumOrigin?>(null) }
-    LibraryScreenScaffold(TopLevelDestination.Albums, onRefresh = viewModel::refresh) {
+    val scrolled by remember {
+        derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 24 }
+    }
+    LibraryScreenScaffold(TopLevelDestination.Albums, onRefresh = viewModel::refresh, scrolled = scrolled) {
         AlbumsPanel(state, listState, filter, {
             filter = it
         }, viewModel::refresh, { album ->

@@ -77,6 +77,16 @@
     <string name="library_photos">Фото</string>
     <string name="library_albums">Альбомы</string>
     <string name="library_menu">Меню медиатеки</string>
+    <string name="library_hub">Действия медиатеки</string>
+    <string name="library_hub_ready">Медиатека актуальна</string>
+    <string name="library_hub_transfer_active">Идут передачи</string>
+    <string name="library_hub_transfer_error">Передача требует внимания</string>
+    <string name="library_hub_queue">Очередь и история</string>
+    <string name="library_hub_needs_attention">Требует внимания</string>
+    <string name="library_hub_free_space">Освободить место</string>
+    <string name="library_hub_free_space_subtitle">Удалить локальные копии</string>
+    <string name="library_hub_refresh_subtitle">Перечитать медиатеку</string>
+    <string name="library_hub_logout_subtitle">Сбросить данные приложения</string>
     <string name="albums_all">Все</string>
     <string name="albums_cloud">Nextcloud</string>
     <string name="albums_phone">Телефон</string>

@@ -11,6 +11,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -23,6 +24,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyItemScope
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -37,6 +40,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -146,10 +150,34 @@ internal fun TransfersScreen(
                 Modifier.animateItem(placementSpec = moveSpec),
             )
         }
-        LazyColumn(
-            Modifier.fillMaxSize().padding(padding),
-            contentPadding = PaddingValues(bottom = 16.dp),
-        ) {
+        BoxWithConstraints(Modifier.fillMaxSize().padding(padding)) {
+            if (maxWidth >= 600.dp) {
+                Row(
+                    Modifier.fillMaxSize().padding(horizontal = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    TransferSectionColumn(
+                        Modifier.weight(1f),
+                        listOf("attention" to attention, "transferring" to transferring),
+                        moves,
+                        uploads,
+                        downloads,
+                        paused,
+                    )
+                    TransferSectionColumn(
+                        Modifier.weight(1f),
+                        listOf("waiting" to waiting, "done" to done),
+                        moves,
+                        uploads,
+                        downloads,
+                        paused,
+                    )
+                }
+            } else {
+                LazyColumn(
+                    Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(bottom = 16.dp),
+                ) {
             if (attention.isNotEmpty()) {
                 item(key = "attention") {
                     SectionHeader(
@@ -191,7 +219,65 @@ internal fun TransfersScreen(
                 }
                 items(done, key = { it.key }) { row(it) }
             }
+                }
+            }
         }
+    }
+}
+
+@Composable
+private fun TransferSectionColumn(
+    modifier: Modifier,
+    sections: List<Pair<String, List<TransferEntry>>>,
+    moves: RowMoves,
+    uploads: UploadQueue,
+    downloads: MediaDownloadSource,
+    paused: Boolean,
+) {
+    Column(
+        modifier.verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        sections.forEach { (key, entries) ->
+            if (entries.isEmpty()) return@forEach
+            val title = when (key) {
+                "attention" -> sectionTitle(R.string.uploads_section_attention, entries)
+                "transferring" -> stringResource(R.string.transfers_active)
+                "waiting" -> sectionTitle(R.string.uploads_section_waiting, entries)
+                else -> sectionTitle(R.string.uploads_section_done, entries)
+            }
+            SectionHeader(
+                title = title,
+                action = when (key) {
+                    "waiting" -> stringResource(R.string.uploads_cancel_all)
+                    "done" -> stringResource(R.string.uploads_clear)
+                    else -> null
+                },
+                onAction = {
+                    if (key == "waiting") {
+                        uploads.cancelAll(); downloads.cancelAll()
+                    } else {
+                        uploads.clearFinished(); downloads.clearFinished()
+                    }
+                },
+                retry = uploads::retryNow.takeIf { key == "waiting" && paused },
+            )
+            entries.forEach { entry ->
+                TransferRow(
+                    entry = entry,
+                    onCancel = {
+                        if (entry.direction == TransferDirection.ToCloud) uploads.cancel(entry.id)
+                        else downloads.cancel(entry.id)
+                    },
+                    onRetry = {
+                        if (entry.direction == TransferDirection.ToCloud) uploads.retry(entry.id)
+                        else downloads.retry(entry.id)
+                    },
+                    lifted = entry.key in moves.moving,
+                )
+            }
+        }
+        Box(Modifier.padding(bottom = 16.dp))
     }
 }
 
@@ -301,10 +387,12 @@ private fun TransferRow(
         modifier
             .zIndex(if (lifted) 1f else 0f)
             .fillMaxWidth()
-            .shadow(elevation)
-            .background(background)
+            .padding(horizontal = 10.dp, vertical = 4.dp)
+            .shadow(elevation, RoundedCornerShape(18.dp))
+            .clip(RoundedCornerShape(18.dp))
+            .background(if (lifted) colors.surfaceContainerHighest else colors.surfaceContainer)
             .heightIn(min = 56.dp)
-            .padding(start = 16.dp, end = 4.dp)
+            .padding(start = 12.dp, end = 4.dp)
             .alpha(alpha),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -346,10 +434,18 @@ private fun TransferRow(
                 )
             }
             error?.retryLabel?.let { retryLabel ->
-                TextButton(
+                Surface(
                     onClick = onRetry,
-                    contentPadding = PaddingValues(horizontal = 0.dp),
-                ) { Text(stringResource(retryLabel)) }
+                    shape = RoundedCornerShape(50),
+                    color = colors.errorContainer,
+                    contentColor = colors.onErrorContainer,
+                ) {
+                    Text(
+                        stringResource(retryLabel),
+                        style = MaterialTheme.typography.labelMedium,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                    )
+                }
             }
         }
         // While the file is on the wire its size is part of the progress line.

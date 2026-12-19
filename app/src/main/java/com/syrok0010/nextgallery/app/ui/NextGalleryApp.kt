@@ -10,6 +10,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import android.app.Activity
+import android.content.res.Configuration
 import android.content.ContextWrapper
 import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.animation.AnimatedVisibility
@@ -33,6 +34,7 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
@@ -125,7 +127,7 @@ internal fun NextGalleryApp(
         )
     }
     val signedIn = session is SessionUiState.SignedIn
-    NextGalleryTheme(darkTheme = signedIn || isSystemInDarkTheme(), dynamicColor = !signedIn) {
+    NextGalleryTheme(darkTheme = isSystemInDarkTheme(), dynamicColor = true) {
         CompositionLocalProvider(
             LocalContentColor provides MaterialTheme.colorScheme.onBackground,
         ) {
@@ -162,6 +164,9 @@ private fun AuthenticatedApp(navigator: AppNavigator, onLogout: () -> Unit) {
     val page = routes.last()
     var viewerVisible by remember { mutableStateOf(false) }
     var selectionMode by remember { mutableStateOf(false) }
+    var hubOpen by remember { mutableStateOf(false) }
+    val operations = rememberOperationStatus()
+    val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     val screenStates = rememberSaveableStateHolder()
     LaunchedEffect(routes) {
         if (backStack.toList() != routes) {
@@ -281,16 +286,49 @@ private fun AuthenticatedApp(navigator: AppNavigator, onLogout: () -> Unit) {
                     ) { it } +
                         fadeOut(tween(IslandMoveMillis)),
                     modifier = Modifier
-                        .align(Alignment.BottomCenter)
+                        .align(if (landscape) Alignment.CenterStart else Alignment.BottomCenter)
                         .safeDrawingPadding()
-                        .padding(bottom = 16.dp),
+                        .padding(
+                            start = if (landscape) 12.dp else 0.dp,
+                            bottom = if (landscape) 0.dp else 16.dp,
+                        ),
                 ) {
                     LibraryIsland(
                         page,
                         { destination -> navigator.select(destination.route) },
+                        isLandscape = landscape,
+                        hubOpen = hubOpen,
+                        onHub = { hubOpen = !hubOpen },
+                        onTransfers = {
+                            hubOpen = false
+                            navigator.open(NextGalleryRoute.Transfers)
+                        },
+                        operations = operations,
                     )
                 }
             }
+            LibraryHub(
+                visible = hubOpen && !viewerVisible && !selectionMode,
+                onDismiss = { hubOpen = false },
+                onTransfers = {
+                    hubOpen = false
+                    navigator.open(NextGalleryRoute.Transfers)
+                },
+                onRefresh = { hubOpen = false },
+                onLogout = {
+                    hubOpen = false
+                    operations.tryLogout(onLogout)
+                },
+                logoutEnabled = !operations.running,
+                hasTransferError = operations.entries().any {
+                    (it.operation == com.syrok0010.nextgallery.feature.collection.MediaTileOperation.Upload ||
+                        it.operation == com.syrok0010.nextgallery.feature.collection.MediaTileOperation.Download) && it.failed
+                },
+                hasTransferActivity = operations.entries().any {
+                    (it.operation == com.syrok0010.nextgallery.feature.collection.MediaTileOperation.Upload ||
+                        it.operation == com.syrok0010.nextgallery.feature.collection.MediaTileOperation.Download) && it.running
+                },
+            )
         }
     }
 }

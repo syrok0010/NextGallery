@@ -10,6 +10,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
@@ -25,6 +26,7 @@ internal fun MediaGridPanel(
     onMediaRevealed: () -> Unit,
     registerTimelineTile: (mediaId: MediaId, boundsProvider: () -> Rect?) -> () -> Unit,
     onSelect: (MediaItem) -> Unit,
+    onScrollChanged: (scrolled: Boolean, dayId: Int?) -> Unit = { _, _ -> },
     selection: MediaSelection? = null,
     tileActivity: (MediaItem) -> MediaTileActivity? = { null },
     gridState: LazyGridState = rememberLazyGridState(),
@@ -37,6 +39,13 @@ internal fun MediaGridPanel(
         gridState = gridState,
         columns = settledLevel.columns,
     )
+
+    LaunchedEffect(layout, gridState) {
+        snapshotFlow { layout.scrollPosition().dayId to gridState.firstVisibleItemIndex }
+            .collect { (dayId, firstIndex) ->
+                onScrollChanged(firstIndex > 0, dayId)
+            }
+    }
     val pinchZoomEnabled = remember(scrollIndicator) {
         derivedStateOf { !scrollIndicator.isDragging }
     }
