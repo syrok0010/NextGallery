@@ -10,7 +10,7 @@ espressoCore = "3.7.0"
 lifecycleRuntimeKtx = "2.11.1"
 lifecycleViewmodelNavigation3 = "2.11.1"
 activityCompose = "1.13.0"
-kotlin = "2.4.21"
+kotlin = "2.5.0"
 composeBom = "2026.09.00"
 # Material 3 is pinned explicitly because this project uses the 1.5 expressive APIs.
 material3 = "1.5.0"
