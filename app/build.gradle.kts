@@ -159,7 +159,7 @@ dependencies {
 }
 
 // Package boundaries are checked until individual features justify separate Gradle projects.
-val verifyFeatureBoundaries by tasks.registering {
+val verifyFeatureBoundaries = tasks.register("verifyFeatureBoundaries") {
     group = "verification"
     description = "Checks ownership of core, feature and app dependencies."
     val sources = fileTree("src/main/java") { include("**/*.kt") }
