@@ -26,6 +26,10 @@ internal fun List<MediaSlot>.toMediaGridItems(
     if (isEmpty()) return emptyList()
     val indexed = withIndex()
     return when (grouping) {
+        MediaGridGrouping.None -> indexed.map { (slotIndex, slot) ->
+            MediaGridItem.Slot(slotIndex = slotIndex, slot = slot)
+        }
+
         MediaGridGrouping.Days -> buildList {
             indexed.groupBy { it.value.dayId }.forEach { (dayId, daySlots) ->
                 add(MediaGridItem.DayHeader(dayId))

@@ -53,6 +53,9 @@ import com.syrok0010.nextgallery.core.media.MediaId
 import com.syrok0010.nextgallery.core.media.MediaItem
 import com.syrok0010.nextgallery.core.media.localCopy
 import com.syrok0010.nextgallery.feature.collection.MediaGridPanel
+import com.syrok0010.nextgallery.feature.collection.MediaGridGrouping
+import com.syrok0010.nextgallery.feature.collection.MediaGridTileStyle
+import com.syrok0010.nextgallery.feature.collection.MediaGridZoomLevel
 import com.syrok0010.nextgallery.feature.collection.MediaSlot
 import com.syrok0010.nextgallery.feature.collection.MediaSlotKey
 import com.syrok0010.nextgallery.feature.collection.SelectionAction
@@ -104,6 +107,12 @@ internal fun FreeSpaceScreen(
         isDestructive = true,
     ) { selectedForDelete, _ -> delete(selectedForDelete) }
     val dateFormatter = rememberDateFormatter(R.string.free_space_date_pattern)
+    val tileStyle = remember(dateFormatter) { FreeSpaceTileStyle(dateFormatter) }
+    val grouping = if (sort == FreeSpaceSort.SizeDescending) {
+        MediaGridGrouping.None
+    } else {
+        MediaGridGrouping.Days
+    }
     val allSelected = candidates.isNotEmpty() && candidates.all { selection.isSelected(it.mediaId) }
 
     LibraryScreenScaffold(
@@ -150,9 +159,8 @@ internal fun FreeSpaceScreen(
                         registerTimelineTile = { _, _ -> {} },
                         onSelect = { selection.select(it.mediaId) },
                         selection = selection,
-                        tileOverlay = { item ->
-                            FreeSpaceTileOverlay(item, dateFormatter)
-                        },
+                        tileStyle = tileStyle,
+                        groupingOverride = grouping,
                     )
                 }
             }
@@ -266,8 +274,17 @@ private fun FreeSpaceEmptyState() {
     }
 }
 
+private class FreeSpaceTileStyle(
+    private val dateFormatter: DateTimeFormatter,
+) : MediaGridTileStyle {
+    override fun showBadges(zoomLevel: MediaGridZoomLevel): Boolean = false
+
+    @Composable
+    override fun Footer(item: MediaItem) = FreeSpaceTileFooter(item, dateFormatter)
+}
+
 @Composable
-private fun FreeSpaceTileOverlay(item: MediaItem, dateFormatter: DateTimeFormatter) {
+private fun FreeSpaceTileFooter(item: MediaItem, dateFormatter: DateTimeFormatter) {
     val local = item.localCopy ?: return
     Column(
         Modifier
