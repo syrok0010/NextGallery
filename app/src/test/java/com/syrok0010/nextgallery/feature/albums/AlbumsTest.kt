@@ -321,6 +321,21 @@ class AlbumsTest {
         assertTrue(albums.prepareAddition(listOf(first.mediaId)) != null)
     }
 
+    @Test fun `cached membership follows the canonical identity and metadata by file id`() = scenario { harness, scope ->
+        val library = MediaLibraryStore()
+        val albums = harness.albums(
+            scope,
+            library = library,
+            remoteContents = { flowOf(AlbumContentsBatch(listOf(first), 1)) },
+        )
+        val contents = albums.observeContents(album)
+        assertEquals(first, contents.first { !it.loading }.items.single())
+        val linked = first.copy(mediaId = MediaId("canonical"), isFavorite = true)
+        library.seed(listOf(linked))
+        assertEquals(linked, contents.first { !it.loading }.items.single())
+        assertTrue(albums.prepareAddition(listOf(linked.mediaId)) != null)
+    }
+
     @Test fun `completed read with mismatched total succeeds without failing`() = scenario { harness, scope ->
         val albums = harness.albums(
             scope,
@@ -568,7 +583,7 @@ class AlbumsTest {
                     remove(album, fileIds)
             }
             return Albums(
-                credentials, remote, library, scope, enqueue, observeCopies, refreshLocal,
+                credentials, remote, library, scope, enqueue, library.albumFiles(observeCopies), refreshLocal,
             )
         }
     }

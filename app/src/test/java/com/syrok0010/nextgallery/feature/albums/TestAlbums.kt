@@ -5,6 +5,7 @@ import com.syrok0010.nextgallery.core.media.MediaId
 import com.syrok0010.nextgallery.core.media.MediaItem
 import com.syrok0010.nextgallery.core.network.NextcloudFixture
 import com.syrok0010.nextgallery.core.transfer.EnqueueResult
+import com.syrok0010.nextgallery.feature.library.AlbumFiles
 import com.syrok0010.nextgallery.feature.library.LocalLibraryStatus
 import com.syrok0010.nextgallery.feature.library.seed
 import com.syrok0010.nextgallery.feature.upload.UploadAlbum
@@ -38,11 +39,19 @@ internal fun NextcloudFixture.albums(
         library,
         scope,
         enqueue,
-        library::observeAlbumForTest,
+        library.albumFiles(),
         refreshLocal,
     )
 }
 
 internal fun MediaLibraryStore.observeAlbumForTest(items: List<MediaItem>) {
     seed((current.byId + items.associateBy { it.mediaId }).values.toList())
+}
+
+internal fun MediaLibraryStore.albumFiles(
+    observe: (List<MediaItem>) -> Unit = this::observeAlbumForTest,
+) = object : AlbumFiles {
+    override fun observeAlbum(items: List<MediaItem>) = observe(items)
+
+    override fun retainAlbumFiles(fileIds: Set<Long>) = fileIds.intersect(current.byFileId.keys)
 }
