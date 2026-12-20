@@ -23,6 +23,7 @@ import com.syrok0010.nextgallery.feature.deletion.MediaDeletionRepository
 import com.syrok0010.nextgallery.feature.download.MediaDownloadRepository
 import com.syrok0010.nextgallery.feature.images.MediaImageRequestFactory
 import com.syrok0010.nextgallery.feature.images.ThumbnailBatchLoader
+import com.syrok0010.nextgallery.app.library.MediaLibraryStore
 import com.syrok0010.nextgallery.feature.library.MediaLibraryIndex
 import com.syrok0010.nextgallery.feature.upload.UploadJournal
 import com.syrok0010.nextgallery.feature.upload.UploadQueue
@@ -91,6 +92,7 @@ class AppCompositionTest {
                     assertTrue(sources.any { it === scope.get<MediaDownloadRepository>() })
                     assertTrue(sources.any { it === scope.get<Albums>() })
                     assertTrue(sources.any { it === scope.get<MediaDeletionRepository>() })
+                    assertSame(scope.get<MediaLibraryStore>(), scope.get<MediaLibraryIndex>())
                     assertTrue(sources.any { it === scope.get<MediaLibraryIndex>() })
 
                     assertNull(graph.koin.getOrNull<UploadJournal>())

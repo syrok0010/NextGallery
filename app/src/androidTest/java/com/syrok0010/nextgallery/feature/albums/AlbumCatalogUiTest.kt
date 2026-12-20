@@ -8,11 +8,11 @@ import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.syrok0010.nextgallery.R
+import com.syrok0010.nextgallery.app.library.MediaLibraryStore
 import com.syrok0010.nextgallery.app.ui.*
 import com.syrok0010.nextgallery.core.operation.OperationKind
 import com.syrok0010.nextgallery.core.ui.theme.NextGalleryTheme
 import com.syrok0010.nextgallery.feature.library.LocalLibraryStatus
-import com.syrok0010.nextgallery.feature.library.MediaLibraryIndex
 import com.syrok0010.nextgallery.feature.library.local.LocalMediaIndexProgress
 import com.syrok0010.nextgallery.router.AppNavigator
 import com.syrok0010.nextgallery.string
@@ -63,7 +63,7 @@ class AlbumCatalogUiTest {
     }
 
     @Test fun initialIndexingRendersThroughOperationStatusPillAndOpensPanel() {
-        val library = MediaLibraryIndex()
+        val library = MediaLibraryStore()
         library.publishLocalOperation(
             LocalLibraryStatus(
                 hasAccess = true,

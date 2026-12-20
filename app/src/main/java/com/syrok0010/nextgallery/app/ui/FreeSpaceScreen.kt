@@ -59,9 +59,9 @@ internal fun FreeSpaceScreen(
     library: MediaLibraryIndex = koinInject(),
     deletion: MediaDeletionRepository = koinInject(),
 ) {
-    val items by library.state.collectAsStateWithLifecycle()
+    val catalog by library.changes.collectAsStateWithLifecycle(library.current)
     var sort by rememberSaveable { mutableStateOf(FreeSpaceSort.SizeDescending) }
-    val candidates = remember(items, sort) { sortFreeSpaceCandidates(items.values, sort) }
+    val candidates = remember(catalog, sort) { sortFreeSpaceCandidates(catalog.byId.values, sort) }
     val totalBytes = remember(candidates) { candidates.sumOf { it.localCopy?.sizeBytes ?: 0L } }
     val slots = remember(candidates) { candidates.toFreeSpaceSlots() }
     val selection = rememberMediaSelection()

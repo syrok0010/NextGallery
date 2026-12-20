@@ -1,5 +1,6 @@
 package com.syrok0010.nextgallery.feature.deletion
 
+import com.syrok0010.nextgallery.app.library.MediaLibraryStore
 import com.syrok0010.nextgallery.core.network.NextcloudFixture
 import com.syrok0010.nextgallery.core.network.Recorded
 import com.syrok0010.nextgallery.core.media.MediaAssetRef
@@ -11,7 +12,6 @@ import com.syrok0010.nextgallery.core.media.MediaItem
 import com.syrok0010.nextgallery.core.session.AccountCredentials
 import com.syrok0010.nextgallery.core.session.CredentialsStore
 import com.syrok0010.nextgallery.core.session.SessionStore
-import com.syrok0010.nextgallery.feature.library.MediaLibraryIndex
 import com.syrok0010.nextgallery.feature.library.seed
 import com.syrok0010.nextgallery.feature.library.projectMediaLibrary
 import com.syrok0010.nextgallery.feature.timeline.remote.InMemoryMediaIdentityRegistry
@@ -35,7 +35,7 @@ class MediaDeletionTest {
     @Test fun `each local duplicate prepares only its own URI after library projection`() = runBlocking {
         val duplicates = listOf(item("first", local(1)), item("second", local(2)))
             .map { it.copy(auid = "same", buid = "same") }
-        val index = MediaLibraryIndex()
+        val index = MediaLibraryStore()
         index.seed(projectMediaLibrary(duplicates, emptyList()).items)
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         try {
@@ -145,7 +145,7 @@ class MediaDeletionTest {
 
     @Test fun `repository skips objects gone from the library and keeps the prepared copies stable`() {
         NextcloudFixture(::server).use { fixture ->
-            val index = MediaLibraryIndex()
+            val index = MediaLibraryStore()
             index.seed(listOf(item("both", MediaAssetRef.LocalFirst(local(2), MediaAssetRef.MemoriesFile(20)))))
             val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
             try {
@@ -222,7 +222,7 @@ class MediaDeletionTest {
                 val sessions = SessionStore(FixedCredentials(fixture.credentials))
                 val repository = MediaDeletionRepository(
                     sessions.requireCredentials(),
-                    MediaLibraryIndex(),
+                    MediaLibraryStore(),
                     CloudTrash { _, fileId -> fileId != 3L },
                     InMemoryMediaIdentityRegistry(),
                     { it.drop(1) },
@@ -274,7 +274,7 @@ class MediaDeletionTest {
                 SessionStore(
                     FixedCredentials(AccountCredentials("https://cloud.example", "anna", "password", "anna")),
                 ).requireCredentials(),
-                MediaLibraryIndex(),
+                MediaLibraryStore(),
                 CloudTrash { _, fileId -> fileId != 3L },
                 identities,
                 // Phone copy 7 did not move to the trash.
@@ -339,7 +339,7 @@ class MediaDeletionTest {
             try {
                 val repository = MediaDeletionRepository(
                     SessionStore(FixedCredentials(fixture.credentials)).requireCredentials(),
-                    MediaLibraryIndex(),
+                    MediaLibraryStore(),
                     CloudTrash { _, fileId ->
                         release.await()
                         fileId != 3L
@@ -385,7 +385,7 @@ class MediaDeletionTest {
             val calls = AtomicInteger()
             val repository = MediaDeletionRepository(
                 SessionStore(FixedCredentials(AccountCredentials("https://cloud.example", "anna", "password", "anna"))).requireCredentials(),
-                MediaLibraryIndex(),
+                MediaLibraryStore(),
                 // Each request waits for its own gate, so the second is queued while the first runs.
                 CloudTrash { _, _ ->
                     gates[calls.getAndIncrement()].await()
@@ -418,7 +418,7 @@ class MediaDeletionTest {
         try {
             val repository = MediaDeletionRepository(
                 SessionStore(FixedCredentials(AccountCredentials("https://cloud.example", "anna", "password", "anna"))).requireCredentials(),
-                MediaLibraryIndex(),
+                MediaLibraryStore(),
                 CloudTrash { _, _ -> error("no cloud copy to delete") },
                 InMemoryMediaIdentityRegistry(),
                 { uris ->
@@ -453,7 +453,7 @@ class MediaDeletionTest {
             val updates = RecordingUpdates()
             val repository = MediaDeletionRepository(
                 SessionStore(FixedCredentials(AccountCredentials("https://cloud.example", "anna", "password", "anna"))).requireCredentials(),
-                MediaLibraryIndex(),
+                MediaLibraryStore(),
                 CloudTrash { _, _ -> error("no cloud copy to delete") },
                 InMemoryMediaIdentityRegistry(),
                 { error("permanent deletion does not check the trash") },
@@ -488,7 +488,7 @@ class MediaDeletionTest {
             val updates = RecordingUpdates()
             val repository = MediaDeletionRepository(
                 SessionStore(FixedCredentials(AccountCredentials("https://cloud.example", "anna", "password", "anna"))).requireCredentials(),
-                MediaLibraryIndex(),
+                MediaLibraryStore(),
                 CloudTrash { _, _ -> true },
                 InMemoryMediaIdentityRegistry(),
                 { error("MediaStore did not answer") },
@@ -518,7 +518,7 @@ class MediaDeletionTest {
             val updates = RecordingUpdates()
             val repository = MediaDeletionRepository(
                 SessionStore(FixedCredentials(AccountCredentials("https://cloud.example", "anna", "password", "anna"))).requireCredentials(),
-                MediaLibraryIndex(),
+                MediaLibraryStore(),
                 CloudTrash { _, fileId -> fileId == 1L },
                 InMemoryMediaIdentityRegistry(),
                 { it },

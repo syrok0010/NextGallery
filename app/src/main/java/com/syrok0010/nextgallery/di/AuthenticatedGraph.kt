@@ -1,6 +1,5 @@
 package com.syrok0010.nextgallery.di
 
-import com.syrok0010.nextgallery.app.library.LibraryPublicationStore
 import com.syrok0010.nextgallery.app.library.MediaLibraryCoordinator
 import com.syrok0010.nextgallery.core.session.AccountCredentials
 import com.syrok0010.nextgallery.core.session.AuthenticatedSession
@@ -29,8 +28,7 @@ internal class AuthenticatedGraph(private val koin: Koin) : AutoCloseable {
         try {
             scope.get<UploadQueue>()
             val coordinator = scope.get<MediaLibraryCoordinator>()
-            val publication = scope.get<LibraryPublicationStore>()
-            scope.get<CoroutineScope>().launch { coordinator.run(publication::publish) }
+            scope.get<CoroutineScope>().launch { coordinator.run() }
             current = scope
         } catch (error: Throwable) {
             scope.close()

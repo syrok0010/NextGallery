@@ -1,5 +1,6 @@
 package com.syrok0010.nextgallery.feature.upload
 
+import com.syrok0010.nextgallery.app.library.MediaLibraryStore
 import com.syrok0010.nextgallery.core.transfer.EnqueueResult
 
 import com.syrok0010.nextgallery.core.media.TransferProgress
@@ -10,7 +11,6 @@ import com.syrok0010.nextgallery.core.network.dav.DavFilePath
 import com.syrok0010.nextgallery.core.network.dav.DavHttpException
 import java.io.IOException
 import com.syrok0010.nextgallery.core.session.*
-import com.syrok0010.nextgallery.feature.library.MediaLibraryIndex
 import com.syrok0010.nextgallery.feature.library.seed
 import java.util.UUID
 import kotlinx.coroutines.*
@@ -27,7 +27,7 @@ class UploadQueueRuntimeTest {
     private lateinit var scope: CoroutineScope
     private lateinit var sessions: SessionStore
     private lateinit var queue: UploadQueue
-    private val library = MediaLibraryIndex()
+    private val library = MediaLibraryStore()
     private var stamp: SourceStamp? = SourceStamp(5, 10, 20)
     private var links = 0
     private val albums = mutableListOf<String>()

@@ -213,7 +213,7 @@ internal class MediaDeletionRepository(
      * library since they were selected are already gone and are skipped; null if none is left.
      */
     fun prepare(mediaIds: Collection<MediaId>): DeletionPreparation? {
-        val library = library.state.value
+        val library = library.current.byId
         return DeletionPreparation.of(mediaIds.distinct().mapNotNull { library[it] })
     }
 

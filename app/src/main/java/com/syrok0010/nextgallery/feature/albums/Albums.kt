@@ -81,12 +81,12 @@ internal class Albums(
             catalogRefreshes.collectLatest { loadRemoteCatalog() }
         }
         scope.launch {
-            combine(library.state, library.localStatus) { known, status ->
+            combine(library.changes, library.localStatus) { known, status ->
                 val local = if (!status.hasAccess) {
                     AlbumSourceState()
                 } else {
                     AlbumSourceState(
-                        items = localAlbumSummaries(known.values),
+                        items = localAlbumSummaries(known.byId.values),
                         loading = status.loading,
                         failed = status.failed,
                     )
@@ -100,13 +100,13 @@ internal class Albums(
     fun observeContents(location: AlbumLocation): Flow<AlbumContentsState> =
         when (location) {
             is AlbumLocation.Folder -> combine(
-                library.state,
+                library.changes,
                 library.localStatus,
             ) { known, status ->
                 if (!status.hasAccess) {
                     AlbumContentsState(permissionRequired = true)
                 } else {
-                    val items = folderItems(known.values, location)
+                    val items = folderItems(known.byId.values, location)
                     AlbumContentsState(
                         items = items,
                         total = items.size,
@@ -123,10 +123,12 @@ internal class Albums(
                     load(location, entry)
                 }
                 emitAll(
-                    combine(entry.state, library.state) { current, known ->
+                    combine(entry.state, library.changes) { current, known ->
                         // An album page can arrive before its copies are available to selection actions.
                         val members = current.items.mapNotNull { member ->
-                            known[member.mediaId]?.takeIf { it.remoteFileId == member.remoteFileId }
+                            known.byId[member.mediaId]?.takeIf {
+                                it.remoteFileId == member.remoteFileId
+                            }
                         }
                         current.copy(
                             items = members.distinctBy { it.mediaId }.sortedWith(albumItemOrder),
@@ -339,7 +341,7 @@ internal class Albums(
         }
         entry.job?.cancel()
         entry.generation++
-        val known = (library.state.value.values + entry.state.value.items)
+        val known = (library.current.byId.values + entry.state.value.items)
             .mapNotNull { item -> item.remoteFileId?.let { it to item } }
             .toMap()
         val resolved = ids.mapNotNull { known[it] }

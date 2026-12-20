@@ -91,10 +91,10 @@ internal fun TransfersScreen(
 ) {
     val jobs by downloads.entries.collectAsStateWithLifecycle()
     val activity by downloads.activity.collectAsStateWithLifecycle()
-    val catalog by library.state.collectAsStateWithLifecycle()
+    val catalog by library.changes.collectAsStateWithLifecycle(library.current)
     val mode by permissions.mode.collectAsStateWithLifecycle()
     val incoming = remember(jobs, activity, catalog, mode) {
-        jobs.map { it.asTransfer(activity, catalog, mode == LocalMediaPermissionMode.Full) }
+        jobs.map { it.asTransfer(activity, catalog.byId, mode == LocalMediaPermissionMode.Full) }
     }
     val outgoing by uploads.entries.collectAsStateWithLifecycle()
     val paused by uploads.paused.collectAsStateWithLifecycle()
