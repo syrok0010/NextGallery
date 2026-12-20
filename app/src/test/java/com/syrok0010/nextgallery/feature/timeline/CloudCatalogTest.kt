@@ -12,6 +12,19 @@ import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class CloudCatalogTest {
+    @Test fun `confirmed album addition retains only existing ids without replacing their metadata`() = runTest {
+        val source = Source()
+        val catalog = workflow(source)
+        runCurrent()
+        val original = catalog.state.value.files.getValue(1L)
+        assertEquals(setOf(1L), catalog.retainAlbumFiles(setOf(1L, 2L)))
+        source.details = emptyList()
+        catalog.refresh()
+        runCurrent()
+        assertSame(original, catalog.state.value.outsideTimeline().single())
+        assertEquals(setOf(1L), catalog.state.value.files.keys)
+    }
+
     @Test fun `album and upload references retain one authoritative file after its slot leaves`() = runTest {
         val source = Source()
         val catalog = workflow(source)

@@ -122,7 +122,7 @@ internal fun authenticatedModule() =
                 Albums(
                     credentials = get(),
                     remote = get(),
-                    observeCopies = get<CloudCatalog>()::observeAlbum,
+                    files = get<CloudCatalog>(),
                     library = get(),
                     scope = get(),
                     enqueueUploads = { ids, album -> get<UploadQueue>().submit(ids, album) },

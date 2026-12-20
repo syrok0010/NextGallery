@@ -3,6 +3,7 @@ package com.syrok0010.nextgallery.feature.timeline
 import com.syrok0010.nextgallery.core.media.MediaAssetRef
 import com.syrok0010.nextgallery.core.media.MediaItem
 import com.syrok0010.nextgallery.core.session.AccountCredentials
+import com.syrok0010.nextgallery.feature.library.AlbumFiles
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -15,6 +16,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
 
 /** Owns the partially loaded Memories timeline and copies known outside its slots. */
@@ -24,7 +26,7 @@ internal class CloudCatalog(
     private val source: RemoteTimelineSource,
     private val scope: CoroutineScope,
     private val debounceMillis: Long = 450,
-) {
+) : AlbumFiles {
     private val mutableState = MutableStateFlow(CloudCatalogState())
     val state = mutableState.asStateFlow()
     private var refreshJob: Job? = null
@@ -52,9 +54,14 @@ internal class CloudCatalog(
         refresh()
     }
 
-    fun observeAlbum(items: List<MediaItem>) {
+    override fun observeAlbum(items: List<MediaItem>) {
         if (items.isEmpty()) return
         mutableState.update { it.observe(items) }
+    }
+
+    override fun retainAlbumFiles(fileIds: Set<Long>): Set<Long> {
+        val retained = mutableState.updateAndGet { it.retain(fileIds) }
+        return fileIds.intersect(retained.files.keys)
     }
 
     /** The receipt supplies an exact link but must never replace server metadata. */

@@ -28,6 +28,9 @@ internal data class CloudCatalogState(
     fun outsideTimeline(): List<MediaItem> =
         retainedIds.filterNot { it in timeline?.membership.orEmpty() }.map(files::getValue)
 
+    fun retain(ids: Set<Long>): CloudCatalogState =
+        copy(retainedIds = retainedIds + ids.filter(files::containsKey))
+
     fun observe(items: List<MediaItem>): CloudCatalogState {
         val incoming = items.associateBy { requireNotNull(it.remoteFileId) }
         val additions = incoming.filterKeys { it !in timeline?.membership.orEmpty() }
