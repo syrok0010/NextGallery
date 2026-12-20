@@ -48,7 +48,7 @@
 
 Раздельные LRU-бюджеты гарантируют, что локальный скролл и разовый преворм никогда не вытеснят скачанные по сети облачные миниатюры, при этом код хранения и eviction — единый.
 
-На старте cached local projection и cached Memories metadata публикуются без ожидания refresh. MediaStore reconciliation и Memories refresh независимо обновляют `MediaLibraryCoordinator`, который публикует `MediaLibraryIndex` и `TimelineProjectionStore` (ADR 0002).
+На старте cached local projection и cached Memories metadata публикуются без ожидания refresh. Сверка MediaStore и обновление Memories выполняются независимо. `MediaLibraryCoordinator` объединяет их результаты в общем снимке медиатеки (ADR 0002).
 
 Offline remote timeline включает только materialized objects с достаточными metadata. Index-only slots скрываются; отсутствие cached thumbnail оставляет объект в timeline как placeholder.
 
