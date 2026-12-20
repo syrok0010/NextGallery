@@ -412,10 +412,16 @@ internal class Albums(
         val stream = remote.loadContents(location)
         entry.job = scope.launch {
             try {
+                val beforeLoad = library.state.value
                 var latest: AlbumContentsBatch? = null
                 stream.collect { batch ->
                     if (entry.generation != generation) return@collect
-                    library.observeRemote(batch.items)
+                    // Pages repeat earlier items. Keep newer copies already published during this load.
+                    val known = library.state.value
+                    library.observeRemote(batch.items.filter { item ->
+                        val current = known[item.mediaId]
+                        current?.remoteFileId != item.remoteFileId || current === beforeLoad[item.mediaId]
+                    })
                     latest = batch
                     if (!hadItems) {
                         entry.state.value = entry.state.value.copy(

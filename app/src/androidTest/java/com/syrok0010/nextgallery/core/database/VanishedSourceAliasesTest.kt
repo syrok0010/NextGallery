@@ -15,8 +15,6 @@ import com.syrok0010.nextgallery.core.media.MediaSourceKind
 import com.syrok0010.nextgallery.core.network.NextcloudTransport
 import com.syrok0010.nextgallery.core.network.memories.MemoriesApiClient
 import com.syrok0010.nextgallery.core.session.AccountCredentials
-import com.syrok0010.nextgallery.feature.library.FavoriteChanges
-import com.syrok0010.nextgallery.feature.library.MediaLibraryIndex
 import com.syrok0010.nextgallery.feature.library.local.LocalMediaBatch
 import com.syrok0010.nextgallery.feature.library.local.LocalMediaChangeObserver
 import com.syrok0010.nextgallery.feature.library.local.LocalMediaIndexProgress
@@ -317,7 +315,6 @@ class VanishedSourceAliasesTest {
             val onlineCredentials = credentials.copy(serverUrl = server.origin)
             val transport = NextcloudTransport(Json { ignoreUnknownKeys = true })
             val repository = MemoriesRepository(
-                FavoriteChanges(MediaLibraryIndex(), cloudCache::updateFavorites),
                 MemoriesApiClient(transport) { onlineCredentials }, cloudCache, registry,
             )
 

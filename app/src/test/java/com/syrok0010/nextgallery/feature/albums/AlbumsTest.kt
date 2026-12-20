@@ -106,6 +106,28 @@ class AlbumsTest {
         assertEquals(listOf(MediaId("pic-1")), folderReady.items.map { it.mediaId })
     }
 
+    @Test fun `a later album page cannot undo a confirmed change to an earlier item`() = scenario { harness, scope ->
+        val nextPage = CompletableDeferred<Unit>()
+        val library = MediaLibraryIndex()
+        val albums = harness.albums(
+            scope,
+            library = library,
+            remoteContents = {
+                flow {
+                    emit(AlbumContentsBatch(listOf(first), 2))
+                    nextPage.await()
+                    emit(AlbumContentsBatch(listOf(first, second), 2))
+                }
+            },
+        )
+        val contents = albums.observeContents(album)
+        contents.first { it.loaded == 1 }
+        library.updateFavorites(setOf(1L), true)
+        nextPage.complete(Unit)
+        val loaded = contents.first { it.loaded == 2 }
+        assertTrue(loaded.items.single { it.mediaId == first.mediaId }.isFavorite)
+    }
+
     @Test fun `partial addition applies only confirmed ids and cancels an older in-flight read`() = scenario { harness, scope ->
         val started = CompletableDeferred<Unit>()
         val cancelled = CompletableDeferred<Unit>()

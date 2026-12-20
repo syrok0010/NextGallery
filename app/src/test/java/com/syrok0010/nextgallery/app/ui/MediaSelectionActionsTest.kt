@@ -165,7 +165,7 @@ class MediaSelectionActionsTest {
         downloading: Set<MediaId> = emptySet(),
     ) = buildMediaActions(
         context = context,
-        favorites = FavoriteActions(icon, icon, "Favorite", "Unfavorite", emptySet()) { _, _ -> true },
+        favorites = FavoriteActions(icon, icon, "Favorite", "Unfavorite", "Saving", emptySet()) { _, _ -> true },
         transfers = TransferActions(
             context, mode, upload, download,
             ViewerAction(icon, "Uploading"),

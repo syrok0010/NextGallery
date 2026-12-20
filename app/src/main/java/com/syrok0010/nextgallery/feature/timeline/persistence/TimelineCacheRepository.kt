@@ -80,11 +80,9 @@ class TimelineCacheRepository(
     }
 
     /** An album-only copy must never create a timeline row. */
-    suspend fun updateFavorites(values: Map<Long, Boolean>) {
+    suspend fun updateFavorites(fileIds: Set<Long>, favorite: Boolean) {
         database.withTransaction {
-            values.keys.groupBy { values.getValue(it) }.forEach { (favorite, ids) ->
-                ids.chunked(500).forEach { timelineDao.updateFavorites(it, favorite) }
-            }
+            fileIds.chunked(500).forEach { timelineDao.updateFavorites(it, favorite) }
         }
     }
 

@@ -4,8 +4,6 @@ import com.syrok0010.nextgallery.core.network.NextcloudFixture
 import com.syrok0010.nextgallery.core.network.dav.DavFilePath
 import com.syrok0010.nextgallery.core.network.dav.PhotosAlbumsDavClient
 import com.syrok0010.nextgallery.core.network.memories.MemoriesApiClient
-import com.syrok0010.nextgallery.feature.library.FavoriteChanges
-import com.syrok0010.nextgallery.feature.library.MediaLibraryIndex
 import com.syrok0010.nextgallery.feature.timeline.remote.InMemoryMediaIdentityRegistry
 import java.net.URLDecoder
 import java.util.concurrent.CountDownLatch
@@ -187,7 +185,6 @@ internal val NextcloudFixture.writer: MemoriesAlbums
         PhotosAlbumsDavClient(transport) { credentials },
         dav,
         InMemoryMediaIdentityRegistry(),
-        FavoriteChanges(MediaLibraryIndex()) {},
     )
 
 /** DAV SEARCH multistatus listing each file id at its encoded path under `files/anna`. */

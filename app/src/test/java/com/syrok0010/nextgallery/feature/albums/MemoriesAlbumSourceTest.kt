@@ -5,8 +5,6 @@ import com.syrok0010.nextgallery.core.network.dav.FilesDavClient
 import com.syrok0010.nextgallery.core.network.dav.PhotosAlbumsDavClient
 import com.syrok0010.nextgallery.core.network.memories.MemoriesApiClient
 import com.syrok0010.nextgallery.core.session.AccountCredentials
-import com.syrok0010.nextgallery.feature.library.FavoriteChanges
-import com.syrok0010.nextgallery.feature.library.MediaLibraryIndex
 import com.syrok0010.nextgallery.feature.timeline.remote.InMemoryMediaIdentityRegistry
 import kotlinx.coroutines.runBlocking
 import okhttp3.Credentials
@@ -76,7 +74,6 @@ class MemoriesAlbumSourceTest {
                 PhotosAlbumsDavClient(server.transport) { credentials },
                 FilesDavClient(server.transport) { credentials },
                 InMemoryMediaIdentityRegistry(),
-                FavoriteChanges(MediaLibraryIndex()) {},
             ).loadCatalog()
 
         override fun close() {

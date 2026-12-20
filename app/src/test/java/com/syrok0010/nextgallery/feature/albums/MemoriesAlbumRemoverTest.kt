@@ -5,8 +5,6 @@ import com.syrok0010.nextgallery.core.network.dav.FilesDavClient
 import com.syrok0010.nextgallery.core.network.dav.PhotosAlbumsDavClient
 import com.syrok0010.nextgallery.core.network.memories.MemoriesApiClient
 import com.syrok0010.nextgallery.core.session.AccountCredentials
-import com.syrok0010.nextgallery.feature.library.FavoriteChanges
-import com.syrok0010.nextgallery.feature.library.MediaLibraryIndex
 import com.syrok0010.nextgallery.feature.timeline.remote.InMemoryMediaIdentityRegistry
 import java.io.IOException
 import kotlinx.coroutines.runBlocking
@@ -61,7 +59,6 @@ class MemoriesAlbumRemoverTest {
                 PhotosAlbumsDavClient(fixture.transport) { credentials },
                 FilesDavClient(fixture.transport) { credentials },
                 InMemoryMediaIdentityRegistry(),
-                FavoriteChanges(MediaLibraryIndex()) {},
             )
             assertEquals(
                 AlbumRemovalResult(1, 0),

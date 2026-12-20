@@ -1,124 +1,75 @@
 package com.syrok0010.nextgallery.feature.favorites
 
-import com.syrok0010.nextgallery.core.media.MediaAssetRef
-import com.syrok0010.nextgallery.core.media.MediaId
-import com.syrok0010.nextgallery.core.network.memories.MemoriesPhotoDto
-import com.syrok0010.nextgallery.feature.library.CanonicalMediaLibrary
-import com.syrok0010.nextgallery.feature.library.FavoriteChanges
-import com.syrok0010.nextgallery.feature.library.MediaLibraryIndex
-import com.syrok0010.nextgallery.feature.library.toMemoriesMediaItem
 import java.io.IOException
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.*
 import org.junit.Test
 
-@OptIn(ExperimentalCoroutinesApi::class)
 class CloudFavoritesTest {
-    private val library = MediaLibraryIndex()
+    private val published = mutableMapOf<Long, Boolean>()
     private val cached = mutableMapOf<Long, Boolean>()
-    private val changes = FavoriteChanges(library) { cached.putAll(it) }
-    private val cloud = MemoriesPhotoDto(1, 10).toMemoriesMediaItem(MediaId("cloud"))
-    private val phone = MediaAssetRef.LocalContent("content://phone", null, 1)
-    private val local = cloud.copy(mediaId = MediaId("local"), assetRef = phone)
-    private val merged = cloud.copy(
-        mediaId = MediaId("merged"),
-        assetRef = MediaAssetRef.LocalFirst(phone, MediaAssetRef.MemoriesFile(2)),
-    )
-    private val items = listOf(cloud, local, merged)
 
-    @Test fun `optimistic batch skips phone and duplicates and only rolls back failed files`() =
+    private fun favorites(writer: FavoriteWriter) =
+        CloudFavorites(
+            writer,
+            publish = { ids, value -> published.putAll(ids.associateWith { value }) },
+            cache = { ids, value -> cached.putAll(ids.associateWith { value }) },
+        )
+
+    @Test fun onlyConfirmedFilesReachLibraryAndCache() =
         runTest {
-            library.publish(items)
+            val started = CompletableDeferred<Unit>()
             val reply = CompletableDeferred<Unit>()
-            val sent = mutableListOf<Long>()
-            val writer = FavoriteWriter { id, favorite ->
+            val favorites = favorites { id, favorite ->
                 assertTrue(favorite)
-                sent.add(id)
+                started.complete(Unit)
                 reply.await()
                 if (id == 2L) throw IOException()
             }
-            val favorites = CloudFavorites(library, changes, writer, backgroundScope)
-            assertFalse(favorites.set(listOf(local), true))
-            assertTrue(favorites.set(items + merged, true))
-            runCurrent()
-            assertFalse(favorites.set(items, false))
-            assertEquals(setOf(1L, 2L), favorites.pending.value)
-            assertEquals(mapOf(1L to true, 2L to true), cached)
-            library.publish(items)
-            val projected = library.applyIndexedCopies(CanonicalMediaLibrary(items))
-            assertEquals(listOf(true, false, true), projected.items.map { it.isFavorite })
+            val result = async { favorites.set(setOf(1L, 2L), true) }
+            started.await()
+            assertTrue(published.isEmpty())
+            assertTrue(cached.isEmpty())
             reply.complete(Unit)
-            runCurrent()
-            assertEquals(listOf(1L, 2L), sent.sorted())
-            assertTrue(favorites.failed.value)
-            assertTrue(favorites.pending.value.isEmpty())
-            assertEquals(mapOf(1L to true, 2L to false), cached)
-            assertEquals(merged, library[merged.mediaId])
-            assertEquals(cloud.copy(isFavorite = true), library[cloud.mediaId])
-            assertEquals(local, library[local.mediaId])
+            assertFalse(result.await())
+            assertEquals(mapOf(1L to true), published)
+            assertEquals(published, cached)
         }
 
-    @Test fun `album copy enriches a local slot and losing the copy removes its star`() {
-        library.publish(listOf(local))
-        val observed = cloud.copy(mediaId = local.mediaId, isFavorite = true)
-        library.observeRemote(listOf(observed))
-        val timeline = CanonicalMediaLibrary(listOf(local))
-        val enriched = library.applyIndexedCopies(timeline).items.single()
-        assertTrue(enriched.isFavorite)
-        assertEquals(1L, enriched.remoteFileId)
-        library.publish(listOf(enriched))
-        library.forgetRemote(setOf(1))
-        assertEquals(local, library[local.mediaId])
-    }
-
-    @Test fun `late reads cannot undo a write but a later album refresh can`() =
+    @Test fun failedRemovalLeavesLibraryAndCacheUntouched() =
         runTest {
-            library.observeRemote(listOf(cloud))
-            val before = changes.revision
-            changes.start(setOf(1), true)
-            val during = changes.revision
-            changes.finish(setOf(1), setOf(1), true)
-            changes.reconcile(before, listOf(cloud)) { assertTrue(it.single().isFavorite) }
-            assertTrue(changes.fromAlbum(during, listOf(cloud)).single().isFavorite)
-            assertEquals(true, cached[1])
-            assertFalse(changes.fromAlbum(changes.revision, listOf(cloud)).single().isFavorite)
-            assertEquals(false, cached[1])
-            assertEquals(cloud, library[cloud.mediaId])
+            val favorites = favorites { _, _ -> throw IOException() }
+            assertFalse(favorites.set(setOf(1L), false))
+            assertTrue(published.isEmpty())
+            assertTrue(cached.isEmpty())
         }
 
-    @Test fun `failed removal restores previous value even after a stale response`() =
+    @Test fun cancellationDoesNotReportSuccessOrPublishAnUnconfirmedWrite() =
         runTest {
-            val marked = cloud.copy(isFavorite = true)
-            library.publish(listOf(marked))
-            val failed = FavoriteWriter { _, value ->
-                assertFalse(value)
-                throw IOException()
+            val started = CompletableDeferred<Unit>()
+            val favorites = favorites { _, _ ->
+                started.complete(Unit)
+                awaitCancellation()
             }
-            val favorites = CloudFavorites(library, changes, failed, backgroundScope)
-            val before = changes.revision
-            assertTrue(favorites.set(listOf(marked), false))
-            runCurrent()
-            assertTrue(changes.fromAlbum(before, listOf(cloud)).single().isFavorite)
-            assertEquals(true, cached[1])
-            assertEquals(marked, library[marked.mediaId])
-            assertTrue(favorites.failed.value)
+            val result = async { favorites.set(setOf(1L), true) }
+            started.await()
+            result.cancelAndJoin()
+            assertTrue(published.isEmpty())
+            assertTrue(cached.isEmpty())
         }
 
-    @Test fun `cache outage does not undo a successful write or create a missing copy`() =
+    @Test fun cacheOutageDoesNotUndoConfirmedRemoval() =
         runTest {
-            library.publish(listOf(cloud))
-            val unavailable = FavoriteChanges(library) { throw IOException() }
-            val favorites =
-                CloudFavorites(library, unavailable, FavoriteWriter { _, _ -> }, backgroundScope)
-            assertTrue(favorites.set(listOf(cloud), true))
-            runCurrent()
-            assertFalse(favorites.failed.value)
-            assertEquals(true, library[cloud.mediaId]?.isFavorite)
-            library.forgetRemote(setOf(1))
-            assertNull(library[cloud.mediaId])
-            assertFalse(favorites.set(listOf(cloud), false))
+            val favorites = CloudFavorites(
+                writer = { _, _ -> },
+                publish = { ids, value -> published.putAll(ids.associateWith { value }) },
+                cache = { _, _ -> throw IOException() },
+            )
+            assertTrue(favorites.set(setOf(1L), false))
+            assertEquals(mapOf(1L to false), published)
         }
 }

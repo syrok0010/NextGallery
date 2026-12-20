@@ -56,6 +56,28 @@ internal class TimelineWorkflow(
         refresh()
     }
 
+    fun updateFavorites(fileIds: Set<Long>, favorite: Boolean) {
+        mutableState.update { current ->
+            val snapshot = current.snapshot ?: return@update current
+            val slots = snapshot.slots.map { slot ->
+                val item = slot.mediaItem
+                if (item != null && item.remoteFileId in fileIds) {
+                    slot.copy(mediaItem = item.copy(isFavorite = favorite))
+                } else {
+                    slot
+                }
+            }
+            current.copy(snapshot = snapshot.copy(slots = slots))
+        }
+        // Only restart reads that could still publish a pre-write response.
+        if (refreshJob?.isActive == true) {
+            refresh()
+        } else if (hydrationJob?.isActive == true) {
+            cancelHydration()
+            requestedDays?.let { requestDays(it) }
+        }
+    }
+
     fun removeFiles(fileIds: Set<Long>) {
         mutableState.update { current ->
             current.copy(

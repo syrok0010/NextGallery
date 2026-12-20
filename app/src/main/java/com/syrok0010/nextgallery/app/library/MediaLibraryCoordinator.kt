@@ -114,6 +114,11 @@ internal class MediaLibraryCoordinator(
         updateAlbums(fileIds)
     }
 
+    fun updateFavorites(fileIds: Set<Long>, favorite: Boolean) {
+        remoteIndexer?.updateFavorites(fileIds, favorite)
+        index.updateFavorites(fileIds, favorite)
+    }
+
     fun refreshAll() {
         refreshRemote()
         refreshLocal()

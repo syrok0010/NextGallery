@@ -171,7 +171,7 @@ class TimelineCacheRepositoryOfflineTest {
             )
         }
 
-    @Test fun favoriteUpdatesOnlyExistingRowsAndRollbackSurvivesReopen() =
+    @Test fun favoriteUpdatesOnlyExistingRowsAndRemovalSurvivesReopen() =
         runBlocking {
             val item = remoteItem()
             identityRegistry.resolve(
@@ -192,13 +192,13 @@ class TimelineCacheRepositoryOfflineTest {
                     loadedDayIds = setOf(item.dayId),
                 ),
             )
-            repository.updateFavorites(mapOf(FILE_ID to true, OTHER_FILE_ID to true))
+            repository.updateFavorites(setOf(FILE_ID, OTHER_FILE_ID), true)
             assertEquals(listOf(FILE_ID), database.memoriesTimelineDao().fileIds())
             assertEquals(
                 listOf(item.copy(isFavorite = true)),
                 repository.loadTimelineSnapshot(credentials)?.items,
             )
-            repository.updateFavorites(mapOf(FILE_ID to false))
+            repository.updateFavorites(setOf(FILE_ID), false)
             database.close()
             database = Room
                 .databaseBuilder(

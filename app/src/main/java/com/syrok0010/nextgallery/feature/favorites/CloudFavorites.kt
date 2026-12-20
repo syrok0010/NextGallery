@@ -1,22 +1,14 @@
 package com.syrok0010.nextgallery.feature.favorites
 
-import androidx.annotation.MainThread
-import com.syrok0010.nextgallery.core.media.MediaItem
+import com.syrok0010.nextgallery.core.network.bestEffort
 import com.syrok0010.nextgallery.core.network.dav.DavFilePath
 import com.syrok0010.nextgallery.core.network.dav.FilesDavClient
 import com.syrok0010.nextgallery.core.session.AccountCredentials
-import com.syrok0010.nextgallery.feature.library.FavoriteChanges
-import com.syrok0010.nextgallery.feature.library.MediaLibraryIndex
 import com.syrok0010.nextgallery.feature.timeline.remote.MemoriesFiles
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.coroutineScope
 
 internal fun interface FavoriteWriter {
     suspend fun set(fileId: Long, favorite: Boolean)
@@ -36,51 +28,25 @@ internal class MemoriesFavoriteWriter(
     }
 }
 
-/** One session-owned batch. A failed file must not roll back its successful neighbours. */
 internal class CloudFavorites(
-    private val library: MediaLibraryIndex,
-    private val changes: FavoriteChanges,
     private val writer: FavoriteWriter,
-    private val scope: CoroutineScope,
+    private val publish: (Set<Long>, Boolean) -> Unit,
+    private val cache: suspend (Set<Long>, Boolean) -> Unit,
 ) {
-    private val mutablePending = MutableStateFlow<Set<Long>>(emptySet())
-    val pending = mutablePending.asStateFlow()
-    private val mutableFailed = MutableStateFlow(false)
-    val failed = mutableFailed.asStateFlow()
-
-    fun dismissFailure() {
-        mutableFailed.value = false
-    }
-
-    @MainThread
-    fun set(items: List<MediaItem>, favorite: Boolean): Boolean {
-        val known = library.state.value
-        val ids = items.mapNotNullTo(mutableSetOf()) { item ->
-            val current = known[item.mediaId] ?: return@mapNotNullTo null
-            current.remoteFileId?.takeIf {
-                it == item.remoteFileId && current.isFavorite != favorite && it !in pending.value
-            }
-        }
-        if (ids.isEmpty()) return false
-        mutablePending.value += ids
-        scope.launch {
+    /** Publish only confirmed writes. A failed file does not prevent the rest of the selection. */
+    suspend fun set(fileIds: Set<Long>, favorite: Boolean): Boolean =
+        coroutineScope {
             val confirmed = mutableSetOf<Long>()
-            try {
-                changes.start(ids, favorite)
-                for (batch in ids.chunked(PARALLEL_WRITES)) {
-                    val results = batch.map { id -> async { write(id, favorite) } }.awaitAll()
-                    confirmed.addAll(results.filterNotNull())
-                }
-            } finally {
-                withContext(NonCancellable) {
-                    changes.finish(ids, confirmed, favorite)
-                    mutablePending.value -= ids
-                }
+            for (batch in fileIds.chunked(PARALLEL_WRITES)) {
+                val written = batch.map { id -> async { write(id, favorite) } }.awaitAll()
+                confirmed.addAll(written.filterNotNull())
             }
-            if (confirmed.size != ids.size) mutableFailed.value = true
+            if (confirmed.isNotEmpty()) {
+                publish(confirmed, favorite)
+                bestEffort { cache(confirmed, favorite) }
+            }
+            confirmed.size == fileIds.size
         }
-        return true
-    }
 
     private suspend fun write(id: Long, favorite: Boolean): Long? =
         try {

@@ -122,6 +122,24 @@ class MediaLibraryCoordinatorTest {
         assertEquals(null, index.findByRemoteFileId(1L))
     }
 
+    @Test fun confirmedFavoritesSurviveLocalReindexWithoutReloadingTheCloud() = running {
+        waitFor { shown() == setOf(PHONE_FILE, CLOUD_PHOTO) }
+        val outside = cloudItem("cloud:8")
+        index.observeRemote(listOf(outside))
+        coordinator.updateFavorites(setOf(1L, 8L), true)
+        waitFor { publications.last().remote.snapshot?.items?.single()?.isFavorite == true }
+        phoneFiles = listOf(phoneFile(LATER_PHONE_FILE))
+        coordinator.refreshLocal()
+        waitFor { shown() == setOf(LATER_PHONE_FILE, CLOUD_PHOTO) }
+        assertTrue(publications.last().library.items.single { it.remoteFileId == 1L }.isFavorite)
+        assertTrue(index[outside.mediaId]!!.isFavorite)
+        assertEquals(1, remote.initialLoads.get())
+
+        coordinator.refreshRemote()
+        waitFor { index.findByRemoteFileId(1L)?.isFavorite == false }
+        assertEquals(2, remote.initialLoads.get())
+    }
+
     @Test fun albumObservationsEnrichLocalSlotsWithoutInsertingAlbumOnlyFiles() = running {
         waitFor { PHONE_FILE in shown() && CLOUD_PHOTO in shown() }
         val original = publications.last().library.items.single { it.mediaId == MediaId(PHONE_FILE) }
@@ -135,6 +153,8 @@ class MediaLibraryCoordinatorTest {
         assertEquals(original.dayId, slot.dayId)
         assertEquals(original.takenAtEpochSeconds, slot.takenAtEpochSeconds)
         assertEquals(index[original.mediaId]?.assetRef, slot.assetRef)
+        coordinator.updateFavorites(setOf(7L), true)
+        waitFor { publications.last().library.items.any { it.remoteFileId == 7L && it.isFavorite } }
     }
 
     @Test fun uploadReceiptAddsCopyWithoutAddingSlotsOrReadingDevice() = running {

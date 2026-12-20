@@ -17,7 +17,6 @@ import com.syrok0010.nextgallery.feature.collection.rememberMediaSelection
 import com.syrok0010.nextgallery.feature.collection.toMediaSlots
 import com.syrok0010.nextgallery.feature.favorites.CloudFavorites
 import com.syrok0010.nextgallery.feature.favorites.FavoriteWriter
-import com.syrok0010.nextgallery.feature.library.FavoriteChanges
 import com.syrok0010.nextgallery.feature.library.MediaLibraryIndex
 import com.syrok0010.nextgallery.feature.library.toMemoriesMediaItem
 import com.syrok0010.nextgallery.string
@@ -47,17 +46,26 @@ class FavoriteActionsTest {
         assetRef = MediaAssetRef.LocalFirst(local, MediaAssetRef.MemoriesFile(2)),
     )
 
-    @Test fun viewerShowsPendingValueThenRollsBackOnFailure() {
+    @Test fun viewerKeepsPreviousValueUntilConfirmationAndAllowsRetryAfterFailure() {
         val reply = CompletableDeferred<Unit>()
+        var attempts = 0
         show { _, _ ->
-            reply.await()
-            throw IOException()
+            if (++attempts == 1) {
+                reply.await()
+                throw IOException()
+            }
         }
         rule.onNodeWithContentDescription(cloud.displayName).performClick()
         rule.onNodeWithText(string(R.string.favorite_add)).performClick()
-        rule.onNodeWithText(string(R.string.favorite_remove)).assertIsNotEnabled()
-        rule.runOnIdle { reply.complete(Unit) }
-        rule.onNodeWithText(string(R.string.favorite_add)).assertIsEnabled()
+        rule.onNodeWithText(string(R.string.favorite_saving)).assertIsNotEnabled()
+        rule.onNodeWithText(string(R.string.favorite_remove)).assertDoesNotExist()
+        rule.runOnIdle {
+            assertFalse(library[cloud.mediaId]!!.isFavorite)
+            reply.complete(Unit)
+        }
+        rule.onNodeWithText(string(R.string.favorite_add)).assertIsEnabled().performClick()
+        rule.onNodeWithText(string(R.string.favorite_remove)).assertIsEnabled()
+        rule.runOnIdle { assertEquals(2, attempts) }
     }
 
     @Test fun selectionOnlyUpdatesCloudCopiesAndCanRemoveThemAgain() {
@@ -87,9 +95,9 @@ class FavoriteActionsTest {
                 NextGalleryTheme {
                     val scope = rememberCoroutineScope()
                     val favorites = remember {
-                        CloudFavorites(library, FavoriteChanges(library) {}, writer, scope)
+                        CloudFavorites(writer, library::updateFavorites) { _, _ -> }
                     }
-                    val actions = rememberFavoriteActions(favorites)
+                    val actions = rememberFavoriteActions(favorites, scope)
                     val known by library.state.collectAsStateWithLifecycle()
                     MediaCollectionScreen(
                         slots = known.values.toList().toMediaSlots(),

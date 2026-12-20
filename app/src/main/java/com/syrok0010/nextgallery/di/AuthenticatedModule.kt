@@ -49,7 +49,6 @@ import com.syrok0010.nextgallery.feature.images.ThumbnailBatchLoader
 import com.syrok0010.nextgallery.feature.images.ThumbnailDiskCache
 import com.syrok0010.nextgallery.feature.images.ThumbnailRequest
 import com.syrok0010.nextgallery.feature.images.createNextGalleryImageLoader
-import com.syrok0010.nextgallery.feature.library.FavoriteChanges
 import com.syrok0010.nextgallery.feature.library.MediaLibraryIndex
 import com.syrok0010.nextgallery.feature.library.local.AndroidMediaStoreChangeObserver
 import com.syrok0010.nextgallery.feature.library.local.AndroidMediaStoreReader
@@ -120,8 +119,13 @@ internal fun authenticatedModule() =
             scoped<LocalMediaPermissionCoordinator>()
             scoped<MemoriesFiles>()
             scoped<MemoriesFavoriteWriter>() bind FavoriteWriter::class
-            scoped { FavoriteChanges(get(), get<TimelineCacheRepository>()::updateFavorites) }
-            scoped<CloudFavorites>()
+            scoped {
+                CloudFavorites(
+                    get(),
+                    get<MediaLibraryCoordinator>()::updateFavorites,
+                    get<TimelineCacheRepository>()::updateFavorites,
+                )
+            }
             scoped { UploadSource(get<Context>().contentResolver) }
             scoped {
                 Albums(
