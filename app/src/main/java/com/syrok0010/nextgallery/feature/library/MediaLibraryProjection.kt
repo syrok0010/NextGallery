@@ -20,7 +20,11 @@ internal data class CanonicalMediaLibrary(
     val items: List<MediaItem> = emptyList(),
     /** All known items, including files outside the loaded timeline. */
     val byId: Map<MediaId, MediaItem> = items.associateBy { it.mediaId },
-)
+) {
+    val byFileId: Map<Long, MediaItem> = buildMap {
+        for (item in byId.values) item.remoteFileId?.let { put(it, item) }
+    }
+}
 
 /**
  * Album and upload observations enrich local slots without moving them. Operations see cloud

@@ -2,9 +2,7 @@ package com.syrok0010.nextgallery.app.library
 
 import com.syrok0010.nextgallery.core.media.localCopy
 import com.syrok0010.nextgallery.feature.deletion.DeletionUpdates
-import com.syrok0010.nextgallery.feature.library.CanonicalMediaLibrary
 import com.syrok0010.nextgallery.feature.library.LocalLibraryStatus
-import com.syrok0010.nextgallery.feature.library.MediaLibraryIndex
 import com.syrok0010.nextgallery.feature.library.local.LocalMediaIndexState
 import com.syrok0010.nextgallery.feature.library.local.LocalMediaPermissionMode
 import com.syrok0010.nextgallery.feature.library.local.LocalMediaSource
@@ -32,7 +30,7 @@ import kotlinx.coroutines.sync.Mutex
 /** Owns a session's indexers and publishes their reconciled canonical media identities. */
 @OptIn(ExperimentalCoroutinesApi::class)
 internal class MediaLibraryCoordinator(
-    private val index: MediaLibraryIndex,
+    private val store: MediaLibraryStore,
     private val cloud: CloudCatalog,
     private val localMedia: LocalMediaSource,
     private val permissions: StateFlow<LocalMediaPermissionMode?>,
@@ -41,12 +39,12 @@ internal class MediaLibraryCoordinator(
     private val running = Mutex()
     private val localRefresh = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
 
-    suspend fun run(publish: suspend (LibraryPublication) -> Unit) {
+    suspend fun run() {
         check(running.tryLock()) { "Library indexing already running" }
         try {
             coroutineScope {
                 launch {
-                    val operationVisible = index.localStatus
+                    val operationVisible = store.localStatus
                         .map { it.operationVisibility() }
                         .distinctUntilChanged()
                         .transformLatest { visibility ->
@@ -62,13 +60,13 @@ internal class MediaLibraryCoordinator(
                                 }
                             }
                         }
-                    combine(index.localStatus, operationVisible) { status, visible ->
+                    combine(store.localStatus, operationVisible) { status, visible ->
                         status.takeIf { visible }
-                    }.collect(index::publishLocalOperation)
+                    }.collect(store::publishLocalOperation)
                 }
                 val localItems = localMedia
                     .updates(reconcileRequests = localRefresh, access = permissions)
-                    .onEach { index.publishLocalStatus(it.toLibraryStatus()) }
+                    .onEach { store.publishLocalStatus(it.toLibraryStatus()) }
                     .map { it.items }
                     .distinctUntilChanged { a, b -> a === b }
                 // Resolving identity is expensive. Album pages and loading status do not change it.
@@ -81,21 +79,21 @@ internal class MediaLibraryCoordinator(
                 val media = cloud.state.distinctUntilChanged(CloudCatalogState::sameMedia)
                 val projected = combine(media, base) { remote, (timeline, library) ->
                     if (remote.timeline !== timeline) return@combine null
-                    LibraryPublication(remote, library.withObservedCopies(remote.outsideTimeline()))
+                    remote to library.withObservedCopies(remote.outsideTimeline())
                 }.filterNotNull().flowOn(Dispatchers.Default)
-                combine(cloud.state, projected) { remote, publication ->
-                    if (!remote.sameMedia(publication.remote)) return@combine null
-                    publication.copy(remote = remote)
-                }.filterNotNull().collect { publication ->
-                    if (cloud.state.value.sameMedia(publication.remote)) {
-                        index.publish(publication.library.byId)
-                        publish(publication)
-                    }
-                }
+                combine(cloud.state, projected) { remote, (source, library) ->
+                    if (!remote.sameMedia(source)) return@combine null
+                    if (!remote.sameMedia(cloud.state.value)) return@combine null
+                    MediaLibraryState(
+                        library,
+                        remote.timeline,
+                        remote.loadingDayIds,
+                        remote.failedDayIds,
+                    )
+                }.filterNotNull().collect(store::publish)
             }
         } finally {
-            index.clear()
-            publish(LibraryPublication())
+            store.clear()
             running.unlock()
         }
     }
@@ -108,7 +106,7 @@ internal class MediaLibraryCoordinator(
     }
 
     fun recordUpload(uri: String, fileId: Long) {
-        val local = index.state.value.values.firstOrNull {
+        val local = store.current.byId.values.firstOrNull {
             it.localCopy?.contentUri == uri
         } ?: return
         if (local.remoteFileId == null) cloud.recordUpload(local, fileId)
@@ -155,8 +153,3 @@ private fun LocalLibraryStatus.operationVisibility(): LocalOperationVisibility =
     }
 
 private const val REINDEX_PILL_DELAY_MILLIS = 600L
-
-internal data class LibraryPublication(
-    val remote: CloudCatalogState = CloudCatalogState(),
-    val library: CanonicalMediaLibrary = CanonicalMediaLibrary(),
-)

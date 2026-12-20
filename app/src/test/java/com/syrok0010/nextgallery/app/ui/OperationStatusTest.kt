@@ -1,6 +1,7 @@
 package com.syrok0010.nextgallery.app.ui
 
 import androidx.compose.runtime.mutableStateOf
+import com.syrok0010.nextgallery.app.library.MediaLibraryStore
 import com.syrok0010.nextgallery.core.media.MediaAssetRef
 import com.syrok0010.nextgallery.core.media.MediaId
 import com.syrok0010.nextgallery.core.media.MediaItem
@@ -15,7 +16,6 @@ import com.syrok0010.nextgallery.feature.collection.contentState
 import com.syrok0010.nextgallery.feature.collection.tileMode
 import com.syrok0010.nextgallery.feature.collection.timelineMediaGridPresentation
 import com.syrok0010.nextgallery.feature.library.LocalLibraryStatus
-import com.syrok0010.nextgallery.feature.library.MediaLibraryIndex
 import com.syrok0010.nextgallery.feature.library.local.LocalMediaIndexProgress
 import com.syrok0010.nextgallery.feature.upload.UploadJob
 import com.syrok0010.nextgallery.feature.upload.UploadSelection
@@ -140,7 +140,7 @@ class OperationStatusTest {
     }
 
     @Test fun localIndexingPublishesProgressWithoutBlockingLogoutOrMarkingTiles() {
-        val library = MediaLibraryIndex()
+        val library = MediaLibraryStore()
         library.publishLocalOperation(
             LocalLibraryStatus(
                 hasAccess = true,

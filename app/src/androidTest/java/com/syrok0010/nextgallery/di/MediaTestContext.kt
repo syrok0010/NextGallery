@@ -1,11 +1,12 @@
 package com.syrok0010.nextgallery.di
 
+import com.syrok0010.nextgallery.app.library.MediaLibraryStore
+import com.syrok0010.nextgallery.feature.library.MediaLibraryIndex
 import com.syrok0010.nextgallery.feature.download.DownloadJobState
 import com.syrok0010.nextgallery.feature.download.MediaDownloadSource
 import com.syrok0010.nextgallery.feature.download.DownloadJobEntity
 import com.syrok0010.nextgallery.feature.download.downloadActivity
 import com.syrok0010.nextgallery.core.media.TransferProgress
-import com.syrok0010.nextgallery.feature.library.MediaLibraryIndex
 import com.syrok0010.nextgallery.feature.library.local.LocalMediaPermissionCoordinator
 import android.content.ContextWrapper
 import android.content.pm.PackageManager
@@ -66,7 +67,7 @@ internal fun MediaTestContext(downloads: MediaDownloadSource = remember { FakeMe
         koinApplication {
             modules(module {
                 single<MediaDownloadSource> { downloads }
-                single { MediaLibraryIndex() }
+                single<MediaLibraryIndex> { MediaLibraryStore() }
                 single {
                     val granted = object : ContextWrapper(context) {
                         override fun checkPermission(permission: String, pid: Int, uid: Int) =

@@ -120,7 +120,7 @@ internal class MediaDownloadRepository(
         try {
             commands.withLock {
                 if (!hasAccess()) return@withLock EnqueueResult.NothingToTransfer
-                val catalog = library.state.value
+                val catalog = library.current.byId
                 val existingActive = store
                     .jobs()
                     .filter { it.active }

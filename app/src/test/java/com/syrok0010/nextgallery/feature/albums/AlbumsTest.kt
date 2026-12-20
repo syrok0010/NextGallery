@@ -1,5 +1,6 @@
 package com.syrok0010.nextgallery.feature.albums
 
+import com.syrok0010.nextgallery.app.library.MediaLibraryStore
 import androidx.lifecycle.ViewModelStore
 import com.syrok0010.nextgallery.core.media.MediaAssetRef
 import com.syrok0010.nextgallery.core.media.MediaId
@@ -10,7 +11,6 @@ import com.syrok0010.nextgallery.core.network.dav.DavFilePath
 import com.syrok0010.nextgallery.core.network.memories.MemoriesPhotoDto
 import com.syrok0010.nextgallery.core.session.AccountCredentials
 import com.syrok0010.nextgallery.feature.library.LocalLibraryStatus
-import com.syrok0010.nextgallery.feature.library.MediaLibraryIndex
 import com.syrok0010.nextgallery.feature.library.seed
 import com.syrok0010.nextgallery.feature.library.local.LocalMediaIndexProgress
 import com.syrok0010.nextgallery.feature.timeline.remote.toMediaItem
@@ -53,7 +53,7 @@ class AlbumsTest {
     @Test fun `remote catalog failure preserves local folders and refresh recovers both`() = scenario { harness, scope ->
         var failRemote = true
         val localRefreshes = AtomicInteger()
-        val library = MediaLibraryIndex().apply {
+        val library = MediaLibraryStore().apply {
             seed(listOf(localFolderItem("cam-1", "external_primary", "DCIM/Camera/", 10)))
         }
         val albums = harness.albums(
@@ -81,7 +81,7 @@ class AlbumsTest {
     }
 
     @Test fun `local indexing status exposes loading state in catalog and open folder`() = scenario { harness, scope ->
-        val library = MediaLibraryIndex()
+        val library = MediaLibraryStore()
         val albums = harness.albums(scope, library = library)
         val folder = AlbumLocation.Folder("external_primary", "Pictures/")
 
@@ -112,7 +112,7 @@ class AlbumsTest {
         val started = CompletableDeferred<Unit>()
         val cancelled = CompletableDeferred<Unit>()
         val reads = AtomicInteger()
-        val library = MediaLibraryIndex().apply { seed(listOf(first, third)) }
+        val library = MediaLibraryStore().apply { seed(listOf(first, third)) }
         val albums = harness.albums(
             scope,
             library = library,
@@ -148,7 +148,7 @@ class AlbumsTest {
     @Test fun `adding to an unopened album refreshes catalog without reading contents`() = scenario { harness, scope ->
         val reads = AtomicInteger()
         val refreshes = AtomicInteger()
-        val library = MediaLibraryIndex().apply { seed(listOf(first)) }
+        val library = MediaLibraryStore().apply { seed(listOf(first)) }
         val albums = harness.albums(
             scope,
             library = library,
@@ -217,7 +217,7 @@ class AlbumsTest {
         val canonical = first.copy(
             assetRef = MediaAssetRef.LocalFirst(requireNotNull(local.localCopy), requireNotNull(first.remoteCopy)),
         )
-        val library = MediaLibraryIndex().apply { seed(listOf(canonical)) }
+        val library = MediaLibraryStore().apply { seed(listOf(canonical)) }
         val reads = AtomicInteger()
         val albums = harness.albums(
             scope,
@@ -303,7 +303,7 @@ class AlbumsTest {
     }
 
     @Test fun `an album member is actionable as soon as it becomes visible`() = scenario { harness, scope ->
-        val library = MediaLibraryIndex()
+        val library = MediaLibraryStore()
         val page = CompletableDeferred<List<MediaItem>>()
         val albums = harness.albums(
             scope,
@@ -333,7 +333,7 @@ class AlbumsTest {
     }
 
     @Test fun `permission loss hides folder contents and gaining permission restores them`() = scenario { harness, scope ->
-        val library = MediaLibraryIndex().apply {
+        val library = MediaLibraryStore().apply {
             seed(listOf(localFolderItem("pic-1", "external_primary", "Pictures/", 10)))
             publishLocalStatus(LocalLibraryStatus(hasAccess = false))
         }
@@ -351,7 +351,7 @@ class AlbumsTest {
     }
 
     @Test fun `empty folder clears permission requirement after full access is restored`() = scenario { harness, scope ->
-        val library = MediaLibraryIndex().apply {
+        val library = MediaLibraryStore().apply {
             publishLocalStatus(LocalLibraryStatus(hasAccess = true))
         }
         val albums = harness.albums(
@@ -372,7 +372,7 @@ class AlbumsTest {
     @Test fun `removing from an unopened album refreshes catalog without reading contents`() = scenario { harness, scope ->
         val reads = AtomicInteger()
         val refreshes = AtomicInteger()
-        val library = MediaLibraryIndex().apply { seed(listOf(first)) }
+        val library = MediaLibraryStore().apply { seed(listOf(first)) }
         val albums = harness.albums(
             scope,
             library = library,
@@ -429,7 +429,7 @@ class AlbumsTest {
     }
 
     @Test fun `consumeSucceeded clears succeeded addition while keeping failed removal`() = scenario { harness, scope ->
-        val library = MediaLibraryIndex().apply { seed(listOf(first, second)) }
+        val library = MediaLibraryStore().apply { seed(listOf(first, second)) }
         val albums = harness.albums(
             scope,
             library = library,
@@ -531,7 +531,7 @@ class AlbumsTest {
 
         fun albums(
             scope: CoroutineScope,
-            library: MediaLibraryIndex = MediaLibraryIndex().apply {
+            library: MediaLibraryStore = MediaLibraryStore().apply {
                 publishLocalStatus(LocalLibraryStatus(hasAccess = true))
             },
             catalog: suspend () -> RemoteAlbumsCatalog = { RemoteAlbumsCatalog(emptyList()) },

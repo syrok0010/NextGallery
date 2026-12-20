@@ -18,10 +18,7 @@ import kotlinx.coroutines.flow.stateIn
 
 /** Adapts execution publications to the photo screen. */
 @OptIn(ExperimentalCoroutinesApi::class)
-internal class TimelineProjectionStore(
-    publication: LibraryPublicationStore,
-    scope: CoroutineScope,
-) {
+internal class TimelineProjectionStore(store: MediaLibraryStore, scope: CoroutineScope) {
     private data class ProjectionInput(
         val timeline: CloudTimeline?,
         val library: CanonicalMediaLibrary,
@@ -32,8 +29,8 @@ internal class TimelineProjectionStore(
         val timeline: TimelineSnapshot?,
     )
 
-    private val projected = publication.state
-        .map { ProjectionInput(it.remote.timeline, it.library) }
+    private val projected = store.state
+        .map { ProjectionInput(it.timeline, it.library) }
         .distinctUntilChanged { a, b ->
             a.timeline === b.timeline && a.library.items === b.library.items
         }.mapLatest { input ->
@@ -43,16 +40,16 @@ internal class TimelineProjectionStore(
             )
         }.flowOn(Dispatchers.Default)
 
-    val state = combine(publication.state, projected) { current, projected ->
-        if (current.remote.timeline !== projected.input.timeline ||
+    val state = combine(store.state, projected) { current, projected ->
+        if (current.timeline !== projected.input.timeline ||
             current.library.items !== projected.input.library.items
         ) {
             return@combine null
         }
-        val failed = current.remote.failedDayIds
+        val failed = current.failedDayIds
         TimelineUiState(
             projected.timeline,
-            current.remote.loadingDayIds,
+            current.loadingDayIds,
             failed,
             failed.takeIf { it.isNotEmpty() }?.let {
                 uiText(R.string.error_load_timeline_batch_failed)
