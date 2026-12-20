@@ -20,7 +20,6 @@ internal data class CanonicalMediaLibrary(
     val items: List<MediaItem> = emptyList(),
     /** All known items, including files outside the loaded timeline. */
     val byId: Map<MediaId, MediaItem> = items.associateBy { it.mediaId },
-    val mediaIdsBySource: Map<MediaSourceIdentity, MediaId> = emptyMap(),
 )
 
 /**
@@ -93,7 +92,6 @@ internal suspend fun projectMediaLibrary(
         val localOnly = resolvedLocal.filterNot { it.mediaId in remoteMediaIds }
         CanonicalMediaLibrary(
             items = canonicalRemote + localOnly,
-            mediaIdsBySource = identity.mediaIds,
         )
 }
 
@@ -107,7 +105,7 @@ private fun MediaItem.identityCandidate(): MediaIdentityCandidate = mediaIdentit
 private fun MediaItem.withResolvedIdentity(resolution: MediaIdentityResolution): MediaItem =
     copy(mediaId = checkNotNull(resolution.mediaIds[sourceIdentity()]))
 
-internal fun MediaItem.sourceIdentity(): MediaSourceIdentity = when (val asset = assetRef) {
+private fun MediaItem.sourceIdentity(): MediaSourceIdentity = when (val asset = assetRef) {
     is MediaAssetRef.LocalContent -> MediaSourceIdentity(MediaSourceKind.Local, asset.contentUri)
     is MediaAssetRef.MemoriesFile -> MediaSourceIdentity(MediaSourceKind.Memories, asset.photoFileId.toString())
     is MediaAssetRef.LocalFirst -> error("Canonical media objects are not source copies")

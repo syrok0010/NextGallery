@@ -14,6 +14,7 @@ import com.syrok0010.nextgallery.core.media.MediaItem
 import com.syrok0010.nextgallery.core.media.MediaSourceIdentity
 import com.syrok0010.nextgallery.core.media.MediaSourceKind
 import com.syrok0010.nextgallery.feature.library.projectMediaLibrary
+import com.syrok0010.nextgallery.feature.timeline.CloudCatalogState
 import com.syrok0010.nextgallery.feature.timeline.MemoriesConfig
 import com.syrok0010.nextgallery.feature.timeline.TimelineDay
 import com.syrok0010.nextgallery.feature.timeline.TimelineSnapshotAssembler
@@ -64,7 +65,7 @@ class UnifiedTimelineProjectionPersistenceTest {
                 mediaId = resolvedRemote.mediaIds.getValue(remote.sourceIdentity()),
             )
             val afterRestart = TimelineSnapshotProjection.project(
-                remoteSnapshot(identifiedRemote),
+                CloudCatalogState().refresh(remoteSnapshot(identifiedRemote)).timeline,
                 projectMediaLibrary(emptyList(), listOf(identifiedRemote)),
             )
 

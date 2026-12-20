@@ -12,33 +12,60 @@ import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class CloudCatalogTest {
+    @Test fun `album and upload references retain one authoritative file after its slot leaves`() = runTest {
+        val source = Source()
+        val catalog = workflow(source)
+        runCurrent()
+        val original = catalog.state.value.files.getValue(1L)
+        val album = mediaItem(2L, 10)
+        catalog.observeAlbum(listOf(original.copy(displayName = "stale"), album))
+        catalog.recordUpload(original.copy(displayName = "receipt"), 1L)
+        val observed = catalog.state.value
+        assertSame(original, observed.files[1L])
+        assertEquals(listOf(1L), observed.timeline!!.fileIds)
+        assertEquals(listOf(album), observed.outsideTimeline())
+
+        source.details = listOf(mediaItem(3L, 10))
+        catalog.refresh()
+        runCurrent()
+        assertSame(original, catalog.state.value.files[1L])
+        assertEquals(listOf(3L), catalog.state.value.timeline!!.fileIds)
+        source.details = emptyList()
+        catalog.refresh()
+        runCurrent()
+        assertEquals(setOf(1L, 2L), catalog.state.value.files.keys)
+        catalog.removeFiles(setOf(1L, 2L))
+        assertTrue(catalog.state.value.files.isEmpty())
+        assertTrue(catalog.state.value.outsideTimeline().isEmpty())
+    }
+
     @Test fun `refresh keeps the visible day while loading and on error until details replace it`() = runTest {
         val source = Source()
         val workflow = workflow(source)
         runCurrent()
-        val original = workflow.state.value.snapshot!!.items.single()
+        val original = workflow.state.value.timelineItems().single()
         source.blocked = CompletableDeferred()
         source.fail = true
         workflow.refresh()
         runCurrent()
         val pending = workflow.state.value
         assertEquals(setOf(10), pending.loadingDayIds)
-        assertTrue(pending.snapshot!!.loadedDayIds.isEmpty())
-        assertSame(original, pending.snapshot.items.single())
+        assertTrue(pending.timeline!!.loadedDayIds.isEmpty())
+        assertSame(original, pending.timelineItems().single())
         source.blocked!!.complete(Unit)
         runCurrent()
         assertEquals(setOf(10), workflow.state.value.failedDayIds)
-        assertSame(original, workflow.state.value.snapshot!!.items.single())
+        assertSame(original, workflow.state.value.timelineItems().single())
 
         source.fail = false
         source.details = listOf(mediaItem(20, 10))
         workflow.refresh()
         runCurrent()
-        assertEquals(listOf(20L), workflow.state.value.snapshot!!.items.map { it.remoteFileId })
+        assertEquals(listOf(20L), workflow.state.value.timeline!!.fileIds)
         source.details = emptyList()
         workflow.refresh()
         runCurrent()
-        assertTrue(workflow.state.value.snapshot!!.items.isEmpty())
+        assertTrue(workflow.state.value.timelineItems().isEmpty())
     }
 
     @Test fun `partial index keeps older details only for incomplete days without duplicating moved files`() = runTest {
@@ -61,13 +88,13 @@ class CloudCatalogTest {
         source.blocked = CompletableDeferred()
         workflow.refresh()
         runCurrent()
-        val shown = workflow.state.value.snapshot!!
-        assertEquals(listOf(11L, 42L, 111L, 12L, 112L), shown.items.map { it.remoteFileId })
+        val shown = workflow.state.value.timeline!!
+        assertEquals(listOf(11L, 42L, 111L, 12L, 112L), shown.fileIds)
         assertEquals(setOf(10), shown.loadedDayIds)
         source.details = listOf(mediaItem(112, 11), mediaItem(12, 12))
         source.blocked!!.complete(Unit)
         runCurrent()
-        assertEquals(listOf(11L, 112L, 12L), workflow.state.value.snapshot!!.items.map { it.remoteFileId })
+        assertEquals(listOf(11L, 112L, 12L), workflow.state.value.timeline!!.fileIds)
     }
 
     @Test fun `failed day is retried by refresh and actual projection is published`() = runTest {
@@ -80,8 +107,8 @@ class CloudCatalogTest {
         workflow.refresh()
         runCurrent()
         assertEquals(2, source.requests.size)
-        assertEquals(setOf(10), workflow.state.value.snapshot!!.loadedDayIds)
-        assertEquals(listOf(1L), workflow.state.value.snapshot!!.items.map { it.remoteFileId })
+        assertEquals(setOf(10), workflow.state.value.timeline!!.loadedDayIds)
+        assertEquals(listOf(1L), workflow.state.value.timeline!!.fileIds)
         assertTrue(workflow.state.value.failedDayIds.isEmpty())
     }
 
@@ -97,15 +124,15 @@ class CloudCatalogTest {
         runCurrent()
         blocked.complete(Unit)
         runCurrent()
-        assertEquals(setOf(10), workflow.state.value.snapshot!!.loadedDayIds)
-        assertEquals(1, workflow.state.value.snapshot!!.items.size)
+        assertEquals(setOf(10), workflow.state.value.timeline!!.loadedDayIds)
+        assertEquals(1, workflow.state.value.timelineItems().size)
     }
 
     @Test fun `debounced viewport uses latest observation and continues across batches`() = runTest {
         val source = Source(days = (10..100).map { TimelineDay(it, 1) })
         val workflow = CloudCatalog(credentials(), source, backgroundScope, debounceMillis = DEBOUNCE)
         runCurrent()
-        val initial = workflow.state.value.snapshot!!.loadedDayIds
+        val initial = workflow.state.value.timeline!!.loadedDayIds
         // Lazy loading: the first screen is hydrated, the rest of the archive waits.
         assertTrue(initial.none { it in 76..100 })
         workflow.requestDays((78..100).toList(), debounced = true)
@@ -117,7 +144,7 @@ class CloudCatalogTest {
         assertEquals(before, source.requests.size)
         advanceTimeBy(1)
         runCurrent()
-        assertEquals(initial + (76..100).toSet(), workflow.state.value.snapshot!!.loadedDayIds)
+        assertEquals(initial + (76..100).toSet(), workflow.state.value.timeline!!.loadedDayIds)
     }
 
     @Test fun `immediate viewport preempts pending debounced request for the same days`() = runTest {
@@ -128,11 +155,11 @@ class CloudCatalogTest {
         workflow.requestDays(listOf(38), debounced = true)
         advanceTimeBy(DEBOUNCE / 2)
         runCurrent()
-        assertFalse(38 in workflow.state.value.snapshot!!.loadedDayIds)
+        assertFalse(38 in workflow.state.value.timeline!!.loadedDayIds)
 
         workflow.requestDays(listOf(38), debounced = false)
         runCurrent()
-        assertTrue(38 in workflow.state.value.snapshot!!.loadedDayIds)
+        assertTrue(38 in workflow.state.value.timeline!!.loadedDayIds)
     }
 
     @Test fun `new immediate viewport cancels obsolete hydration`() = runTest {
@@ -148,7 +175,7 @@ class CloudCatalogTest {
         runCurrent()
 
         assertEquals(listOf((10..13).toList(), listOf(20)), source.requests)
-        assertEquals(setOf(20), workflow.state.value.snapshot!!.loadedDayIds)
+        assertEquals(setOf(20), workflow.state.value.timeline!!.loadedDayIds)
         obsolete.complete(Unit)
     }
 
@@ -165,12 +192,12 @@ class CloudCatalogTest {
         workflow.requestDays(listOf(20))
         runCurrent()
         assertEquals(listOf((10..13).toList(), listOf(20)), source.requests)
-        assertEquals(setOf(20), workflow.state.value.snapshot!!.loadedDayIds)
+        assertEquals(setOf(20), workflow.state.value.timeline!!.loadedDayIds)
 
         obsolete.complete(Unit)
         runCurrent()
-        assertEquals(setOf(20), workflow.state.value.snapshot!!.loadedDayIds)
-        assertEquals(listOf(11L), workflow.state.value.snapshot!!.items.map { it.remoteFileId })
+        assertEquals(setOf(20), workflow.state.value.timeline!!.loadedDayIds)
+        assertEquals(listOf(11L), workflow.state.value.timeline!!.fileIds)
     }
 
     @Test fun `initial hydration expands viewport and excludes failed days on subsequent observations`() = runTest {
@@ -195,7 +222,7 @@ class CloudCatalogTest {
         val scope = kotlinx.coroutines.CoroutineScope(backgroundScope.coroutineContext + immediate)
         val workflow = CloudCatalog(credentials(), source, scope)
         runCurrent()
-        assertEquals(setOf(10), workflow.state.value.snapshot!!.loadedDayIds)
+        assertEquals(setOf(10), workflow.state.value.timeline!!.loadedDayIds)
     }
 
     @Test fun `ending session scope cancels pending hydration without publishing errors`() = runTest {
@@ -225,7 +252,7 @@ class CloudCatalogTest {
         val workflow = workflow(source)
         runCurrent()
 
-        assertEquals(source.cached, workflow.state.value.snapshot)
+        assertEquals(CloudCatalogState().refresh(source.cached!!), workflow.state.value)
         // Days the cache already holds are not requested again.
         workflow.requestDays(listOf(10))
         runCurrent()
@@ -235,21 +262,21 @@ class CloudCatalogTest {
         workflow.refresh()
         runCurrent()
 
-        assertEquals(listOf(1L), workflow.state.value.snapshot!!.items.map { it.remoteFileId })
+        assertEquals(listOf(1L), workflow.state.value.timeline!!.fileIds)
     }
 
     @Test fun `failed refresh keeps the timeline already shown`() = runTest {
         val source = Source()
         val workflow = workflow(source)
         runCurrent()
-        val shown = workflow.state.value.snapshot!!
-        assertEquals(listOf(1L), shown.items.map { it.remoteFileId })
+        val shown = workflow.state.value.timeline!!
+        assertEquals(listOf(1L), shown.fileIds)
 
         source.initialFailure = true
         workflow.refresh()
         runCurrent()
 
-        assertEquals(shown, workflow.state.value.snapshot)
+        assertEquals(shown, workflow.state.value.timeline)
         assertEquals("the cache is read only for an empty screen", 1, source.cacheReads)
     }
 
@@ -269,7 +296,7 @@ class CloudCatalogTest {
         late.complete(Unit)
         runCurrent()
 
-        assertEquals(listOf(20), workflow.state.value.snapshot!!.days.map { it.dayId })
+        assertEquals(listOf(20), workflow.state.value.timeline!!.days.map { it.dayId })
         assertEquals(listOf(listOf(20)), source.requests)
     }
 
@@ -295,11 +322,11 @@ class CloudCatalogTest {
         workflow.removeFiles(setOf(1L, 999L))
         late.complete(Unit)
         runCurrent()
-        val after = requireNotNull(workflow.state.value.snapshot)
-        assertEquals(listOf(2L), after.items.map { it.remoteFileId })
+        val after = requireNotNull(workflow.state.value.timeline)
+        assertEquals(listOf(2L), after.fileIds)
         assertEquals(listOf(TimelineDay(10, 1), TimelineDay(9, 3)), after.days)
-        assertEquals(4, after.totalMediaCountHint)
-        assertEquals(3, after.slots.count { it.mediaItem == null })
+        assertEquals(4, after.days.sumOf { it.count })
+        assertEquals(setOf(2L), workflow.state.value.files.keys)
     }
 
     private fun TestScope.workflow(source: Source) =

@@ -117,7 +117,7 @@ class MediaLibraryCoordinatorTest {
         coordinator.removeRemoteCopies(setOf(1L))
         waitFor { shown() == setOf(PHONE_FILE) && remote.initialLoads.get() == 2 }
         assertEquals(1, reads.get())
-        assertEquals(0, publications.last().remote.snapshot?.totalMediaCountHint)
+        assertTrue(publications.last().remote.timeline!!.days.isEmpty())
         phoneFiles = phoneFiles + phoneFile(LATER_PHONE_FILE)
         coordinator.refreshLocal()
         waitFor { LATER_PHONE_FILE in shown() }
@@ -266,7 +266,7 @@ class MediaLibraryCoordinatorTest {
             waitFor { shown() == initialIds }
             val deleted = MediaId(PHONE_FILE)
             val initial = publications.last()
-            val initialTimeline = requireNotNull(TimelineSnapshotProjection.project(initial.remote.snapshot, initial.library))
+            val initialTimeline = requireNotNull(TimelineSnapshotProjection.project(initial.remote.timeline, initial.library))
             assertTrue(deleted in initialTimeline.slots.toViewerSequence())
             val deletionScope = CoroutineScope(coroutineContext + SupervisorJob())
             try {
@@ -310,7 +310,7 @@ class MediaLibraryCoordinatorTest {
                     waitFor { publications.last().library.items.any { it.displayName == "updated-cloud.jpg" } }
                 }
                 val current = publications.last()
-                val timeline = requireNotNull(TimelineSnapshotProjection.project(current.remote.snapshot, current.library))
+                val timeline = requireNotNull(TimelineSnapshotProjection.project(current.remote.timeline, current.library))
                 val remains = !trashSucceeds || cloudCopyRemains
                 assertEquals(remains, timeline.items.any { it.mediaId == deleted })
                 assertEquals(remains, deleted in index.state.value)
@@ -357,7 +357,7 @@ class MediaLibraryCoordinatorTest {
         release.complete(Unit)
         waitFor { publications.last().library.items.any { it.displayName == "updated.jpg" } }
         for (publication in publications.drop(start)) {
-            val timeline = requireNotNull(TimelineSnapshotProjection.project(publication.remote.snapshot, publication.library))
+            val timeline = requireNotNull(TimelineSnapshotProjection.project(publication.remote.timeline, publication.library))
             assertTrue(photo.mediaId in timeline.slots.toViewerSequence())
         }
     }
@@ -370,7 +370,7 @@ class MediaLibraryCoordinatorTest {
             remote.dayLoadGate = release
             coordinator.refreshAll()
             waitFor {
-                publications.lastOrNull()?.remote?.snapshot?.days?.any {
+                publications.lastOrNull()?.remote?.timeline?.days?.any {
                     it.dayId == 19_699
                 } == true
             }

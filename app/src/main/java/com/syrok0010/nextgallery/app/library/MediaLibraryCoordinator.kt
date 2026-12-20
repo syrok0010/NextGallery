@@ -72,17 +72,16 @@ internal class MediaLibraryCoordinator(
                     .map { it.items }
                     .distinctUntilChanged { a, b -> a === b }
                 // Resolving identity is expensive. Album pages and loading status do not change it.
-                val snapshots = cloud.state
-                    .map { it.snapshot }
-                    .distinctUntilChanged { a, b -> a === b }
-                val base = combine(snapshots, localItems) { snapshot, items -> snapshot to items }
-                    .mapLatest { (snapshot, items) ->
-                        snapshot to projectMediaLibrary(items, snapshot?.items.orEmpty())
+                val timelines = cloud.state
+                    .distinctUntilChanged { a, b -> a.timeline === b.timeline }
+                val base = combine(timelines, localItems) { remote, items -> remote to items }
+                    .mapLatest { (remote, items) ->
+                        remote.timeline to projectMediaLibrary(items, remote.timelineItems())
                     }.flowOn(Dispatchers.Default)
                 val media = cloud.state.distinctUntilChanged(CloudCatalogState::sameMedia)
-                val projected = combine(media, base) { remote, (snapshot, library) ->
-                    if (remote.snapshot !== snapshot) return@combine null
-                    LibraryPublication(remote, library.withObservedCopies(remote.observed.values))
+                val projected = combine(media, base) { remote, (timeline, library) ->
+                    if (remote.timeline !== timeline) return@combine null
+                    LibraryPublication(remote, library.withObservedCopies(remote.outsideTimeline()))
                 }.filterNotNull().flowOn(Dispatchers.Default)
                 combine(cloud.state, projected) { remote, publication ->
                     if (!remote.sameMedia(publication.remote)) return@combine null

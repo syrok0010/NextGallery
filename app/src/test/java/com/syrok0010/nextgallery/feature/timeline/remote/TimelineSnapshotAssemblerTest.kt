@@ -4,6 +4,7 @@ import com.syrok0010.nextgallery.core.media.MediaAssetRef
 import com.syrok0010.nextgallery.core.media.MediaId
 import com.syrok0010.nextgallery.core.media.MediaItem
 import com.syrok0010.nextgallery.feature.timeline.MemoriesConfig
+import com.syrok0010.nextgallery.feature.timeline.CloudCatalogState
 import com.syrok0010.nextgallery.feature.timeline.TimelineDay
 import com.syrok0010.nextgallery.feature.collection.MediaSlot
 import com.syrok0010.nextgallery.feature.collection.MediaSlotKey
@@ -134,15 +135,14 @@ class TimelineSnapshotAssemblerTest {
         )
         val firstKey = snapshot.slots.first().key
 
-        val updated = TimelineSnapshotAssembler.mergeLoadedItems(
-            snapshot = snapshot,
+        val updated = CloudCatalogState().refresh(snapshot).loadDays(
             items = listOf(mediaItem(fileId = 43, dayId = 19869)),
-            loadedDayIds = setOf(19869),
+            dayIds = setOf(19869),
         )
 
-        assertEquals(firstKey, updated.slots.first().key)
-        assertEquals(listOf(42L, 43L), updated.items.map { it.remoteFileId })
-        assertEquals(setOf(19870, 19869), updated.loadedDayIds)
+        assertEquals(firstKey.dayId, updated.timeline!!.days.first().dayId)
+        assertEquals(listOf(42L, 43L), updated.timelineItems().map { it.remoteFileId })
+        assertEquals(setOf(19870, 19869), updated.timeline.loadedDayIds)
     }
 
     @Test
@@ -154,14 +154,13 @@ class TimelineSnapshotAssemblerTest {
             loadedDayIds = setOf(19870),
         )
 
-        val updated = TimelineSnapshotAssembler.mergeLoadedItems(
-            snapshot = snapshot,
+        val updated = CloudCatalogState().refresh(snapshot).loadDays(
             items = listOf(mediaItem(fileId = 43, dayId = 19870)),
-            loadedDayIds = setOf(19870),
+            dayIds = setOf(19870),
         )
 
-        assertEquals(listOf(43L), updated.items.map { it.remoteFileId })
-        assertEquals(setOf(19870), updated.loadedDayIds)
+        assertEquals(listOf(43L), updated.timelineItems().map { it.remoteFileId })
+        assertEquals(setOf(19870), updated.timeline!!.loadedDayIds)
     }
 
     @Test
