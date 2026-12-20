@@ -6,6 +6,8 @@ import com.syrok0010.nextgallery.core.network.dav.FilesDavClient
 import com.syrok0010.nextgallery.core.network.dav.PhotosAlbumsDavClient
 import com.syrok0010.nextgallery.core.network.memories.MemoriesApiClient
 import com.syrok0010.nextgallery.core.session.AccountCredentials
+import com.syrok0010.nextgallery.feature.library.FavoriteChanges
+import com.syrok0010.nextgallery.feature.library.MediaLibraryIndex
 import com.syrok0010.nextgallery.feature.timeline.remote.InMemoryMediaIdentityRegistry
 import java.net.URLDecoder
 import kotlinx.coroutines.flow.toList
@@ -66,6 +68,7 @@ class MemoriesAlbumContentsTest {
             PhotosAlbumsDavClient(server.transport) { credentials },
             FilesDavClient(server.transport) { credentials },
             InMemoryMediaIdentityRegistry(),
+            FavoriteChanges(MediaLibraryIndex()) {},
         ).loadContents(AlbumLocation.Remote("anna/Лето & море"))
 
         suspend fun load() = contents().toList()

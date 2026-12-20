@@ -13,6 +13,7 @@ import com.syrok0010.nextgallery.core.network.memories.MemoriesAlbumDto
 import com.syrok0010.nextgallery.core.network.memories.MemoriesApiClient
 import com.syrok0010.nextgallery.core.network.memories.MemoriesPhotoDto
 import com.syrok0010.nextgallery.core.session.AccountCredentials
+import com.syrok0010.nextgallery.feature.library.FavoriteChanges
 import com.syrok0010.nextgallery.feature.library.ingestRemotePhotos
 import com.syrok0010.nextgallery.feature.upload.temporary
 import java.io.IOException
@@ -67,6 +68,7 @@ internal class MemoriesAlbums(
     private val dav: PhotosAlbumsDavClient,
     private val files: FilesDavClient,
     private val identities: MediaIdentityRegistry,
+    private val favorites: FavoriteChanges,
 ) : RemoteAlbums {
     override suspend fun loadCatalog(): RemoteAlbumsCatalog {
         val config = memories.config()
@@ -82,11 +84,13 @@ internal class MemoriesAlbums(
 
     override fun loadContents(location: AlbumLocation.Remote): Flow<AlbumContentsBatch> =
         flow {
+            val revision = favorites.revision
             val days = memories.albumDays(location.clusterId).distinctBy { it.dayid }
             val total = days.sumOf { it.count }
             val items = linkedMapOf<Long, MediaItem>()
             suspend fun add(photos: List<MemoriesPhotoDto>) {
-                ingestRemotePhotos(photos, identities).forEach { item ->
+                val incoming = ingestRemotePhotos(photos, identities)
+                favorites.fromAlbum(revision, incoming).forEach { item ->
                     item.remoteFileId?.let { items[it] = item }
                 }
             }

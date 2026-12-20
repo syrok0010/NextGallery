@@ -49,6 +49,9 @@ interface MemoriesTimelineDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertLoadedDays(entities: List<LoadedDayEntity>)
 
+    @Query("UPDATE memories_media SET isFavorite = :favorite WHERE fileId IN (:fileIds)")
+    suspend fun updateFavorites(fileIds: List<Long>, favorite: Boolean)
+
     @Query("DELETE FROM memories_timeline_days")
     suspend fun deleteTimelineDays()
 

@@ -42,9 +42,10 @@ internal data class LocalLibraryStatus(
 internal class MediaLibraryIndex : OperationStatusSource {
     private data class Snapshot(
         val published: Map<MediaId, MediaItem> = emptyMap(),
+        val favorites: Map<Long, Boolean> = emptyMap(),
         val observedRemote: Map<MediaId, MediaItem> = emptyMap(),
     ) {
-        val items: Map<MediaId, MediaItem> = mergeCatalog(published, observedRemote)
+        val items = mergeCatalog(published, observedRemote).withFavorites(favorites)
     }
 
     private var snapshot = Snapshot()
@@ -65,14 +66,24 @@ internal class MediaLibraryIndex : OperationStatusSource {
             copy(published = items.associateBy { it.mediaId })
         }
 
-    /** Album observations change copies, not the membership or dates of timeline slots. */
+    internal fun publishFavorites(values: Map<Long, Boolean>) = update { copy(favorites = values) }
+
+    /** Apply indexed copies and flags without changing timeline membership or dates. */
     internal fun applyIndexedCopies(library: CanonicalMediaLibrary): CanonicalMediaLibrary {
         val current = synchronized(this) { snapshot }
-        if (current.observedRemote.isEmpty()) return library
+        if (current.observedRemote.isEmpty() && current.favorites.isEmpty()) return library
         val items = library.items.map { item ->
-            val copies = current.items[item.mediaId]?.assetRef as? MediaAssetRef.LocalFirst ?: return@map item
-            if (item.assetRef != copies.local) return@map item
-            item.copy(assetRef = copies)
+            val indexed = current.items[item.mediaId] ?: return@map item
+            val copies = indexed.assetRef as? MediaAssetRef.LocalFirst
+            when {
+                copies != null && item.assetRef == copies.local ->
+                    item.copy(assetRef = copies, isFavorite = indexed.isFavorite)
+
+                item.remoteFileId != null && item.remoteFileId == indexed.remoteFileId ->
+                    item.withFavorite(indexed.isFavorite)
+
+                else -> item
+            }
         }
         return library.copy(items = items)
     }
@@ -116,7 +127,7 @@ internal class MediaLibraryIndex : OperationStatusSource {
                         if (item.remoteFileId !in fileIds) {
                             item
                         } else {
-                            item.localCopy?.let { item.copy(assetRef = it) }
+                            item.localCopy?.let { item.copy(assetRef = it, isFavorite = false) }
                         }
                     }.associateBy { it.mediaId },
                 observedRemote = observedRemote.filterValues { it.remoteFileId !in fileIds },
@@ -134,6 +145,19 @@ internal class MediaLibraryIndex : OperationStatusSource {
     private fun update(transform: Snapshot.() -> Snapshot) {
         snapshot = snapshot.transform()
         mutableState.value = snapshot.items
+    }
+}
+
+private fun MediaItem.withFavorite(favorite: Boolean): MediaItem =
+    if (favorite == isFavorite) this else copy(isFavorite = favorite)
+
+private fun Map<MediaId, MediaItem>.withFavorites(
+    favorites: Map<Long, Boolean>,
+): Map<MediaId, MediaItem> {
+    if (favorites.isEmpty()) return this
+    return mapValues { (_, item) ->
+        val favorite = favorites[item.remoteFileId] ?: return@mapValues item
+        item.withFavorite(favorite)
     }
 }
 
@@ -227,7 +251,13 @@ private fun LocalLibraryStatus.toOperationSnapshots(): List<OperationStatusSnaps
     } else {
         uiText(R.string.local_indexing_reindexing)
     }
-    val details = if (initial) listOf(uiText(R.string.local_indexing_one_time_note)) else emptyList()
+    val details = if (initial) {
+        listOf(
+            uiText(R.string.local_indexing_one_time_note),
+        )
+    } else {
+        emptyList()
+    }
     return listOf(
         OperationStatusSnapshot(
             kind = OperationKind.LocalIndexing,

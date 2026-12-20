@@ -21,6 +21,7 @@ import com.syrok0010.nextgallery.feature.albums.AlbumsViewModel
 import com.syrok0010.nextgallery.feature.auth.LoginViewModel
 import com.syrok0010.nextgallery.feature.deletion.MediaDeletionRepository
 import com.syrok0010.nextgallery.feature.download.MediaDownloadRepository
+import com.syrok0010.nextgallery.feature.favorites.CloudFavorites
 import com.syrok0010.nextgallery.feature.images.MediaImageRequestFactory
 import com.syrok0010.nextgallery.feature.images.ThumbnailBatchLoader
 import com.syrok0010.nextgallery.feature.library.MediaLibraryIndex
@@ -97,6 +98,7 @@ class AppCompositionTest {
                     assertNotNull(scope.get<UploadJournal>())
                     store.put("albums", scope.get<AlbumsViewModel>())
                     assertNotNull(scope.get<Albums>())
+                    assertNotNull(scope.get<CloudFavorites>())
                     assertNotNull(scope.get<ThumbnailBatchLoader>())
                     assertNotNull(scope.get<MediaImageRequestFactory>())
                     assertNotNull(scope.get<ImageLoader>())

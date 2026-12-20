@@ -171,6 +171,45 @@ class TimelineCacheRepositoryOfflineTest {
             )
         }
 
+    @Test fun favoriteUpdatesOnlyExistingRowsAndRollbackSurvivesReopen() =
+        runBlocking {
+            val item = remoteItem()
+            identityRegistry.resolve(
+                listOf(
+                    MediaIdentityCandidate(
+                        source = item.sourceIdentity(),
+                        publishedMediaId = item.mediaId,
+                        aliases = emptySet(),
+                    ),
+                ),
+            )
+            repository.saveTimelineSnapshot(
+                credentials,
+                TimelineSnapshotAssembler.assemble(
+                    config = memoriesConfig(),
+                    days = listOf(TimelineDay(item.dayId, 1)),
+                    mediaItems = listOf(item),
+                    loadedDayIds = setOf(item.dayId),
+                ),
+            )
+            repository.updateFavorites(mapOf(FILE_ID to true, OTHER_FILE_ID to true))
+            assertEquals(listOf(FILE_ID), database.memoriesTimelineDao().fileIds())
+            assertEquals(
+                listOf(item.copy(isFavorite = true)),
+                repository.loadTimelineSnapshot(credentials)?.items,
+            )
+            repository.updateFavorites(mapOf(FILE_ID to false))
+            database.close()
+            database = Room
+                .databaseBuilder(
+                    context,
+                    NextGalleryDatabase::class.java,
+                    DATABASE_NAME,
+                ).build()
+            val reopened = TimelineCacheRepository(database, RoomMediaIdentityRegistry(database))
+            assertEquals(listOf(item), reopened.loadTimelineSnapshot(credentials)?.items)
+        }
+
     private fun remoteItem() =
         MediaItem(
             mediaId = MediaId("remote-42"),

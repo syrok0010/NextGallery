@@ -6,6 +6,7 @@ import com.syrok0010.nextgallery.core.network.bestEffort
 import com.syrok0010.nextgallery.core.network.memories.MemoriesApiClient
 import com.syrok0010.nextgallery.core.network.memories.MemoriesPhotoDto
 import com.syrok0010.nextgallery.core.session.AccountCredentials
+import com.syrok0010.nextgallery.feature.library.FavoriteChanges
 import com.syrok0010.nextgallery.feature.library.ingestRemotePhotos
 import com.syrok0010.nextgallery.feature.timeline.RemoteTimelineSource
 import com.syrok0010.nextgallery.feature.timeline.TimelineDay
@@ -13,7 +14,8 @@ import com.syrok0010.nextgallery.feature.timeline.TimelineSnapshot
 import com.syrok0010.nextgallery.feature.timeline.TimelineSnapshotAssembler
 import com.syrok0010.nextgallery.feature.timeline.persistence.TimelineCacheRepository
 
-class MemoriesRepository(
+internal class MemoriesRepository(
+    private val favorites: FavoriteChanges,
     private val memories: MemoriesApiClient,
     private val cacheRepository: TimelineCacheRepository,
     private val identityRegistry: MediaIdentityRegistry,
@@ -22,6 +24,7 @@ class MemoriesRepository(
         bestEffort { cacheRepository.loadTimelineSnapshot(credentials) }.getOrNull()
 
     override suspend fun loadInitialTimeline(credentials: AccountCredentials): TimelineSnapshot {
+        val revision = favorites.revision
         val config = memories.config()
         val dayDtos = memories.days()
         val days = dayDtos.map { day ->
@@ -38,18 +41,20 @@ class MemoriesRepository(
             .filter { it.detail.size == it.count }
             .mapTo(mutableSetOf()) { it.dayid }
 
-        val snapshot = TimelineSnapshotAssembler.assemble(
-            config = config.toMemoriesConfig(),
-            days = days,
-            mediaItems = preloadedItems,
-            loadedDayIds = loadedDayIds,
-        )
+        return favorites.reconcile(revision, preloadedItems) { items ->
+            val snapshot = TimelineSnapshotAssembler.assemble(
+                config = config.toMemoriesConfig(),
+                days = days,
+                mediaItems = items,
+                loadedDayIds = loadedDayIds,
+            )
 
-        bestEffort { cacheRepository.saveTimelineSnapshot(credentials, snapshot) }
-        // The online index is authoritative here. Re-reading the materialized
-        // cache would intentionally drop index-only remote slots before the UI
-        // gets a chance to render the complete online timeline.
-        return snapshot
+            bestEffort { cacheRepository.saveTimelineSnapshot(credentials, snapshot) }
+            // The online index is authoritative here. Re-reading the materialized
+            // cache would intentionally drop index-only remote slots before the UI
+            // gets a chance to render the complete online timeline.
+            snapshot
+        }
     }
 
     override suspend fun loadTimelineDays(
@@ -60,15 +65,16 @@ class MemoriesRepository(
             return emptyList()
         }
 
+        val revision = favorites.revision
         val photoDtos = memories
             .dayDetails(dayIds.joinToString(","))
             .distinctBy { it.fileid }
         val items = photoDtos.toIdentifiedMediaItems()
 
-        bestEffort {
-            cacheRepository.saveDayDetails(items, dayIds.toSet())
+        return favorites.reconcile(revision, items) { corrected ->
+            bestEffort { cacheRepository.saveDayDetails(corrected, dayIds.toSet()) }
+            corrected
         }
-        return items
     }
 
     private suspend fun List<MemoriesPhotoDto>.toIdentifiedMediaItems(): List<MediaItem> =

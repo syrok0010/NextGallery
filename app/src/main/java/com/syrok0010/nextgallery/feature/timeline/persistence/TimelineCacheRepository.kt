@@ -79,6 +79,15 @@ class TimelineCacheRepository(
         }
     }
 
+    /** An album-only copy must never create a timeline row. */
+    suspend fun updateFavorites(values: Map<Long, Boolean>) {
+        database.withTransaction {
+            values.keys.groupBy { values.getValue(it) }.forEach { (favorite, ids) ->
+                ids.chunked(500).forEach { timelineDao.updateFavorites(it, favorite) }
+            }
+        }
+    }
+
     suspend fun saveDayDetails(items: List<MediaItem>, loadedDayIds: Set<Int>) {
         val now = System.currentTimeMillis()
         database.withTransaction {
