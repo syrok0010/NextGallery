@@ -42,6 +42,7 @@ internal class Albums(
     private val library: MediaLibraryIndex,
     private val scope: CoroutineScope,
     private val enqueueUploads: suspend (Collection<MediaId>, UploadAlbum) -> EnqueueResult,
+    private val observeCopies: (List<MediaItem>) -> Unit,
     private val refreshLocal: () -> Unit = {},
 ) : OperationStatusSource {
     private val mutations = Mutex()
@@ -123,11 +124,14 @@ internal class Albums(
                 }
                 emitAll(
                     combine(entry.state, library.state) { current, known ->
-                        val projected = current.items
-                            .map { member -> known[member.mediaId] ?: member }
-                            .distinctBy { it.mediaId }
-                            .sortedWith(albumItemOrder)
-                        current.copy(items = projected)
+                        // An album page can arrive before its copies are available to selection actions.
+                        val members = current.items.mapNotNull { member ->
+                            known[member.mediaId]?.takeIf { it.remoteFileId == member.remoteFileId }
+                        }
+                        current.copy(
+                            items = members.distinctBy { it.mediaId }.sortedWith(albumItemOrder),
+                            loading = current.loading || members.size < current.items.size,
+                        )
                     },
                 )
             }
@@ -415,7 +419,7 @@ internal class Albums(
                 var latest: AlbumContentsBatch? = null
                 stream.collect { batch ->
                     if (entry.generation != generation) return@collect
-                    library.observeRemote(batch.items)
+                    observeCopies(batch.items)
                     latest = batch
                     if (!hadItems) {
                         entry.state.value = entry.state.value.copy(

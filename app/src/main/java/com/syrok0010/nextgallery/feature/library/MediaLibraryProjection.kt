@@ -16,9 +16,46 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 internal data class CanonicalMediaLibrary(
+    /** Materialized timeline items, including local slots with their original dates. */
     val items: List<MediaItem> = emptyList(),
+    /** All known items, including files outside the loaded timeline. */
+    val byId: Map<MediaId, MediaItem> = items.associateBy { it.mediaId },
     val mediaIdsBySource: Map<MediaSourceIdentity, MediaId> = emptyMap(),
 )
+
+/**
+ * Album and upload observations enrich local slots without moving them. Operations see cloud
+ * metadata even for copies with no slot. Only the timeline determines remote membership.
+ */
+internal fun CanonicalMediaLibrary.withObservedCopies(
+    observed: Collection<MediaItem>,
+): CanonicalMediaLibrary {
+    if (observed.isEmpty()) return this
+    val known = byId.toMutableMap()
+    var enriched = false
+    for (remote in observed) {
+        val existing = known[remote.mediaId]
+        if (existing?.remoteCopy != null) continue
+        val local = existing?.localCopy
+        if (local == null) {
+            known[remote.mediaId] = remote
+        } else {
+            enriched = true
+            known[remote.mediaId] = remote.copy(
+                assetRef = MediaAssetRef.LocalFirst(local, requireNotNull(remote.remoteCopy)),
+            )
+        }
+    }
+    if (!enriched) return copy(byId = known)
+    val timeline = items.map { item ->
+        val indexed = known.getValue(item.mediaId)
+        if (indexed === item) item else item.copy(
+            assetRef = indexed.assetRef,
+            isFavorite = indexed.isFavorite,
+        )
+    }
+    return copy(items = timeline, byId = known)
+}
 
 /** Reconciles source copies into canonical media objects without knowing any UI collection. */
 internal suspend fun projectMediaLibrary(

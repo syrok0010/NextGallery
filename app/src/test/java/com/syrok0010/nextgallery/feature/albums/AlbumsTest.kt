@@ -3,6 +3,7 @@ package com.syrok0010.nextgallery.feature.albums
 import androidx.lifecycle.ViewModelStore
 import com.syrok0010.nextgallery.core.media.MediaAssetRef
 import com.syrok0010.nextgallery.core.media.MediaId
+import com.syrok0010.nextgallery.core.media.MediaItem
 import com.syrok0010.nextgallery.core.media.localCopy
 import com.syrok0010.nextgallery.core.media.remoteCopy
 import com.syrok0010.nextgallery.core.network.dav.DavFilePath
@@ -10,6 +11,7 @@ import com.syrok0010.nextgallery.core.network.memories.MemoriesPhotoDto
 import com.syrok0010.nextgallery.core.session.AccountCredentials
 import com.syrok0010.nextgallery.feature.library.LocalLibraryStatus
 import com.syrok0010.nextgallery.feature.library.MediaLibraryIndex
+import com.syrok0010.nextgallery.feature.library.seed
 import com.syrok0010.nextgallery.feature.library.local.LocalMediaIndexProgress
 import com.syrok0010.nextgallery.feature.timeline.remote.toMediaItem
 import com.syrok0010.nextgallery.core.transfer.EnqueueResult
@@ -52,7 +54,7 @@ class AlbumsTest {
         var failRemote = true
         val localRefreshes = AtomicInteger()
         val library = MediaLibraryIndex().apply {
-            publish(listOf(localFolderItem("cam-1", "external_primary", "DCIM/Camera/", 10)))
+            seed(listOf(localFolderItem("cam-1", "external_primary", "DCIM/Camera/", 10)))
         }
         val albums = harness.albums(
             scope,
@@ -97,7 +99,7 @@ class AlbumsTest {
         val folderLoading = albums.observeContents(folder).first { it.loading }
         assertTrue(folderLoading.items.isEmpty())
 
-        library.publish(listOf(localFolderItem("pic-1", "external_primary", "Pictures/", 20)))
+        library.seed(listOf(localFolderItem("pic-1", "external_primary", "Pictures/", 20)))
         library.publishLocalStatus(LocalLibraryStatus(hasAccess = true, loading = false))
 
         val catalogReady = albums.catalog.first { !it.local.loading && it.local.items.size == 1 }
@@ -110,7 +112,7 @@ class AlbumsTest {
         val started = CompletableDeferred<Unit>()
         val cancelled = CompletableDeferred<Unit>()
         val reads = AtomicInteger()
-        val library = MediaLibraryIndex().apply { publish(listOf(first, third)) }
+        val library = MediaLibraryIndex().apply { seed(listOf(first, third)) }
         val albums = harness.albums(
             scope,
             library = library,
@@ -146,7 +148,7 @@ class AlbumsTest {
     @Test fun `adding to an unopened album refreshes catalog without reading contents`() = scenario { harness, scope ->
         val reads = AtomicInteger()
         val refreshes = AtomicInteger()
-        val library = MediaLibraryIndex().apply { publish(listOf(first)) }
+        val library = MediaLibraryIndex().apply { seed(listOf(first)) }
         val albums = harness.albums(
             scope,
             library = library,
@@ -215,7 +217,7 @@ class AlbumsTest {
         val canonical = first.copy(
             assetRef = MediaAssetRef.LocalFirst(requireNotNull(local.localCopy), requireNotNull(first.remoteCopy)),
         )
-        val library = MediaLibraryIndex().apply { publish(listOf(canonical)) }
+        val library = MediaLibraryIndex().apply { seed(listOf(canonical)) }
         val reads = AtomicInteger()
         val albums = harness.albums(
             scope,
@@ -300,6 +302,25 @@ class AlbumsTest {
         assertEquals(0, empty.total)
     }
 
+    @Test fun `an album member is actionable as soon as it becomes visible`() = scenario { harness, scope ->
+        val library = MediaLibraryIndex()
+        val page = CompletableDeferred<List<MediaItem>>()
+        val albums = harness.albums(
+            scope,
+            library = library,
+            remoteContents = { flowOf(AlbumContentsBatch(listOf(first), 1)) },
+            observeCopies = { page.complete(it) },
+        )
+        val contents = albums.observeContents(album)
+        val pending = contents.first { it.total == 1 }
+        assertTrue(pending.loading)
+        assertTrue(pending.items.isEmpty())
+        library.seed(page.await())
+        val visible = contents.first { !it.loading }
+        assertEquals(first, visible.items.single())
+        assertTrue(albums.prepareAddition(listOf(first.mediaId)) != null)
+    }
+
     @Test fun `completed read with mismatched total succeeds without failing`() = scenario { harness, scope ->
         val albums = harness.albums(
             scope,
@@ -313,7 +334,7 @@ class AlbumsTest {
 
     @Test fun `permission loss hides folder contents and gaining permission restores them`() = scenario { harness, scope ->
         val library = MediaLibraryIndex().apply {
-            publish(listOf(localFolderItem("pic-1", "external_primary", "Pictures/", 10)))
+            seed(listOf(localFolderItem("pic-1", "external_primary", "Pictures/", 10)))
             publishLocalStatus(LocalLibraryStatus(hasAccess = false))
         }
         val albums = harness.albums(
@@ -351,7 +372,7 @@ class AlbumsTest {
     @Test fun `removing from an unopened album refreshes catalog without reading contents`() = scenario { harness, scope ->
         val reads = AtomicInteger()
         val refreshes = AtomicInteger()
-        val library = MediaLibraryIndex().apply { publish(listOf(first)) }
+        val library = MediaLibraryIndex().apply { seed(listOf(first)) }
         val albums = harness.albums(
             scope,
             library = library,
@@ -408,7 +429,7 @@ class AlbumsTest {
     }
 
     @Test fun `consumeSucceeded clears succeeded addition while keeping failed removal`() = scenario { harness, scope ->
-        val library = MediaLibraryIndex().apply { publish(listOf(first, second)) }
+        val library = MediaLibraryIndex().apply { seed(listOf(first, second)) }
         val albums = harness.albums(
             scope,
             library = library,
@@ -520,6 +541,7 @@ class AlbumsTest {
             enqueue: suspend (Collection<MediaId>, UploadAlbum) -> EnqueueResult = { ids, _ ->
                 EnqueueResult.Accepted(ids.size)
             },
+            observeCopies: (List<MediaItem>) -> Unit = library::observeAlbumForTest,
             refreshLocal: () -> Unit = {},
             remove: suspend (AlbumAddress, Set<Long>) -> AlbumRemovalBatch = { _, ids ->
                 AlbumRemovalBatch(ids, 0)
@@ -545,7 +567,9 @@ class AlbumsTest {
                 override suspend fun remove(album: AlbumAddress, fileIds: Set<Long>) =
                     remove(album, fileIds)
             }
-            return Albums(credentials, remote, library, scope, enqueue, refreshLocal)
+            return Albums(
+                credentials, remote, library, scope, enqueue, observeCopies, refreshLocal,
+            )
         }
     }
 

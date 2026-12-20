@@ -34,8 +34,9 @@ internal class TimelineProjectionStore(
 
     private val projected = publication.state
         .map { ProjectionInput(it.remote.snapshot, it.library) }
-        .distinctUntilChanged { a, b -> a.snapshot === b.snapshot && a.library === b.library }
-        .mapLatest { input ->
+        .distinctUntilChanged { a, b ->
+            a.snapshot === b.snapshot && a.library.items === b.library.items
+        }.mapLatest { input ->
             ProjectedTimeline(
                 input,
                 TimelineSnapshotProjection.project(input.snapshot, input.library),
@@ -44,7 +45,7 @@ internal class TimelineProjectionStore(
 
     val state = combine(publication.state, projected) { current, projected ->
         if (current.remote.snapshot !== projected.input.snapshot ||
-            current.library !== projected.input.library
+            current.library.items !== projected.input.library.items
         ) {
             return@combine null
         }

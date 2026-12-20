@@ -56,6 +56,7 @@ import com.syrok0010.nextgallery.feature.library.local.LocalMediaProjectionRepos
 import com.syrok0010.nextgallery.feature.library.local.LocalMediaProjectionStore
 import com.syrok0010.nextgallery.feature.library.local.LocalMediaReader
 import com.syrok0010.nextgallery.feature.library.local.LocalMediaSource
+import com.syrok0010.nextgallery.feature.timeline.CloudCatalog
 import com.syrok0010.nextgallery.feature.timeline.persistence.TimelineCacheRepository
 import com.syrok0010.nextgallery.feature.timeline.remote.MemoriesFiles
 import com.syrok0010.nextgallery.feature.timeline.remote.MemoriesRepository
@@ -115,11 +116,13 @@ internal fun authenticatedModule() =
             scoped<MemoriesAlbums>() bind RemoteAlbums::class
             scoped<LocalMediaPermissionCoordinator>()
             scoped<MemoriesFiles>()
+            scoped { CloudCatalog(get(), get<MemoriesRepository>(), get()) }
             scoped { UploadSource(get<Context>().contentResolver) }
             scoped {
                 Albums(
                     credentials = get(),
                     remote = get(),
+                    observeCopies = get<CloudCatalog>()::observeAlbum,
                     library = get(),
                     scope = get(),
                     enqueueUploads = { ids, album -> get<UploadQueue>().submit(ids, album) },
@@ -245,7 +248,7 @@ private fun uploadQueue(
         journal,
         source::snapshot,
         UploadFollowUps(
-            UploadedCopiesFollowUp(identities, library::recordUpload),
+            UploadedCopiesFollowUp(identities, coordinator::recordUpload),
             AlbumUploadFollowUp(albums),
         ),
         refreshLibrary = { scope.launch { coordinator.refreshRemote() } },
@@ -293,15 +296,13 @@ private fun mediaDownload(
 )
 private fun libraryCoordinator(
     library: MediaLibraryIndex,
-    credentials: AccountCredentials,
-    remote: MemoriesRepository,
+    cloud: CloudCatalog,
     local: LocalMediaSource,
     permissions: LocalMediaPermissionCoordinator,
     albums: Albums,
 ) = MediaLibraryCoordinator(
     library,
-    credentials,
-    remote,
+    cloud,
     local,
     permissions.mode,
     albums::removeRemoteCopies,

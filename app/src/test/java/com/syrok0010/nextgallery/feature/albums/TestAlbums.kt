@@ -1,6 +1,7 @@
 package com.syrok0010.nextgallery.feature.albums
 
 import com.syrok0010.nextgallery.core.media.MediaId
+import com.syrok0010.nextgallery.core.media.MediaItem
 import com.syrok0010.nextgallery.core.network.NextcloudFixture
 import com.syrok0010.nextgallery.core.transfer.EnqueueResult
 import com.syrok0010.nextgallery.feature.library.LocalLibraryStatus
@@ -30,5 +31,17 @@ internal fun NextcloudFixture.albums(
         override suspend fun loadCatalog() = catalog()
         override fun loadContents(location: AlbumLocation.Remote) = contents(location)
     }
-    return Albums(credentials, remote, library, scope, enqueue, refreshLocal)
+    return Albums(
+        credentials,
+        remote,
+        library,
+        scope,
+        enqueue,
+        library::observeAlbumForTest,
+        refreshLocal,
+    )
+}
+
+internal fun MediaLibraryIndex.observeAlbumForTest(items: List<MediaItem>) {
+    publish(state.value + items.associateBy { it.mediaId })
 }

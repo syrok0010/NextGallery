@@ -16,6 +16,7 @@ import com.syrok0010.nextgallery.feature.library.local.LocalMediaProjectionStore
 import com.syrok0010.nextgallery.feature.library.local.LocalMediaReader
 import com.syrok0010.nextgallery.feature.library.local.LocalMediaSource
 import com.syrok0010.nextgallery.feature.timeline.MemoriesConfig
+import com.syrok0010.nextgallery.feature.timeline.CloudCatalog
 import com.syrok0010.nextgallery.feature.timeline.RemoteTimelineSource
 import com.syrok0010.nextgallery.feature.timeline.TimelineDay
 import com.syrok0010.nextgallery.feature.timeline.TimelineSnapshot
@@ -30,6 +31,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
@@ -59,10 +61,11 @@ class MediaLibraryCoordinatorTest {
     private val identities = InMemoryMediaIdentityRegistry { MediaId(phoneIds.removeFirst()) }
     private val index = MediaLibraryIndex()
     private val projection = InMemoryProjection()
-    private val coordinator = MediaLibraryCoordinator(
+    private lateinit var cloud: CloudCatalog
+    private lateinit var coordinator: MediaLibraryCoordinator
+    private fun createCoordinator() = MediaLibraryCoordinator(
         index = index,
-        credentials = account,
-        remoteSource = remote,
+        cloud = cloud,
         localMedia = LocalMediaSource(
             reader = LocalMediaReader {
                 flow {
@@ -127,7 +130,7 @@ class MediaLibraryCoordinatorTest {
         val original = publications.last().library.items.single { it.mediaId == MediaId(PHONE_FILE) }
         val matched = cloudItem("cloud:7").copy(mediaId = MediaId(PHONE_FILE))
         val outside = cloudItem("cloud:8")
-        index.observeRemote(listOf(matched, outside))
+        cloud.observeAlbum(listOf(matched, outside))
         waitFor { publications.last().library.items.any { it.remoteFileId == 7L } }
         assertEquals(setOf(PHONE_FILE, CLOUD_PHOTO), shown())
         assertEquals(outside, index[outside.mediaId])
@@ -137,10 +140,49 @@ class MediaLibraryCoordinatorTest {
         assertEquals(index[original.mediaId]?.assetRef, slot.assetRef)
     }
 
+    @Test fun albumOnlyDeletionAndLocalReindexCannotBringBackTheCloudCopy() = running {
+        waitFor { PHONE_FILE in shown() && CLOUD_PHOTO in shown() }
+        val matched = cloudItem("cloud:7").copy(mediaId = MediaId(PHONE_FILE))
+        val outside = cloudItem("cloud:8")
+        cloud.observeAlbum(listOf(matched, outside))
+        waitFor { index[outside.mediaId] != null && index[matched.mediaId]?.remoteFileId == 7L }
+        remote.offline = true
+        coordinator.removeRemoteCopies(setOf(7L, 8L))
+        waitFor { index[outside.mediaId] == null && index[matched.mediaId]?.remoteFileId == null }
+        phoneFiles = phoneFiles + phoneFile(LATER_PHONE_FILE)
+        coordinator.refreshLocal()
+        waitFor { LATER_PHONE_FILE in shown() }
+        assertEquals(null, index[outside.mediaId])
+        assertTrue(index[matched.mediaId]?.assetRef is MediaAssetRef.LocalContent)
+        assertEquals(null, publications.last().library.items.single { it.mediaId == matched.mediaId }.remoteFileId)
+    }
+
+    @Test fun albumCopyGetsItsSlotOnlyFromMemoriesAndKeepsMetadataWhenDayLeavesTimeline() = running {
+        waitFor { PHONE_FILE in shown() && CLOUD_PHOTO in shown() }
+        val observed = cloudItem("cloud:8")
+        val slots = publications.last().library.items
+        cloud.observeAlbum(listOf(observed))
+        waitFor { index[observed.mediaId] == observed }
+        assertTrue(slots === publications.last().library.items)
+        assertEquals(setOf(PHONE_FILE, CLOUD_PHOTO), shown())
+        val indexed = observed.copy(displayName = "from-timeline.jpg")
+        remote.photo = indexed
+        coordinator.refreshRemote()
+        waitFor { observed.mediaId.value in shown() }
+        assertEquals(indexed, index[observed.mediaId])
+        assertEquals(1, publications.last().library.items.count { it.remoteFileId == 8L })
+        cloud.observeAlbum(listOf(observed.copy(displayName = "older-album-page.jpg")))
+        remote.photo = cloudItem(CLOUD_PHOTO)
+        coordinator.refreshRemote()
+        waitFor { CLOUD_PHOTO in shown() }
+        assertEquals(indexed, index[observed.mediaId])
+        assertEquals(setOf(PHONE_FILE, CLOUD_PHOTO), shown())
+    }
+
     @Test fun uploadReceiptAddsCopyWithoutAddingSlotsOrReadingDevice() = running {
         waitFor { PHONE_FILE in shown() && CLOUD_PHOTO in shown() }
         val id = MediaId(PHONE_FILE)
-        index.recordUpload(PHONE_FILE, 42L)
+        coordinator.recordUpload(PHONE_FILE, 42L)
         waitFor { publications.last().library.items.any { it.mediaId == id && it.remoteFileId == 42L } }
         assertEquals(42L, index[id]?.remoteFileId)
         assertEquals(setOf(PHONE_FILE, CLOUD_PHOTO), shown())
@@ -347,7 +389,11 @@ class MediaLibraryCoordinatorTest {
 
     private fun running(block: suspend CoroutineScope.() -> Unit) =
         runBlocking {
-            val job: Job = launch { coordinator.run { publications += it } }
+            val job: Job = launch(start = CoroutineStart.UNDISPATCHED) {
+                cloud = CloudCatalog(account, remote, this)
+                coordinator = createCoordinator()
+                coordinator.run { publications += it }
+            }
             try {
                 block()
             } finally {

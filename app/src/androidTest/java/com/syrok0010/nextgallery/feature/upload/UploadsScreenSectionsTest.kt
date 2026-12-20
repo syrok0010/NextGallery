@@ -31,6 +31,7 @@ import com.syrok0010.nextgallery.core.session.AccountCredentials
 import com.syrok0010.nextgallery.core.session.CredentialsStore
 import com.syrok0010.nextgallery.core.session.SessionStore
 import com.syrok0010.nextgallery.feature.library.MediaLibraryIndex
+import com.syrok0010.nextgallery.feature.library.seed
 import com.syrok0010.nextgallery.router.AppNavigator
 import com.syrok0010.nextgallery.string
 import java.io.IOException
@@ -69,7 +70,7 @@ class UploadsScreenSectionsTest {
                 override fun save(credentials: AccountCredentials) = Unit
             },
         )
-        val library = MediaLibraryIndex().apply { publish(files.mapIndexed(::media)) }
+        val library = MediaLibraryIndex().apply { seed(files.mapIndexed(::media)) }
         scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         queue = UploadQueue(
             credentials = sessions.requireCredentials(),

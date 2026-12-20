@@ -10,6 +10,7 @@ import com.syrok0010.nextgallery.core.session.SessionStore
 import com.syrok0010.nextgallery.core.session.SessionUiState
 import com.syrok0010.nextgallery.core.transfer.EnqueueResult
 import com.syrok0010.nextgallery.feature.library.MediaLibraryIndex
+import com.syrok0010.nextgallery.feature.library.seed
 import com.syrok0010.nextgallery.feature.upload.LogoutRefusal
 import com.syrok0010.nextgallery.feature.upload.SourceStamp
 import com.syrok0010.nextgallery.feature.upload.UploadFollowUps
@@ -50,7 +51,7 @@ class SessionViewModelLogoutTest {
         },
     )
     private val photo = MediaId("local-photo")
-    private val library = MediaLibraryIndex().apply { publish(listOf(media(photo))) }
+    private val library = MediaLibraryIndex().apply { seed(listOf(media(photo))) }
     private val erasures = AtomicInteger()
     private var eraseFails = false
     private lateinit var db: UploadQueueDatabase
