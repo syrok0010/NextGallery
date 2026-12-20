@@ -47,6 +47,7 @@ import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
 import androidx.navigation3.ui.NavDisplay
 import com.syrok0010.nextgallery.R
 import com.syrok0010.nextgallery.app.library.LibraryPublicationStore
+import com.syrok0010.nextgallery.feature.favorites.CloudFavorites
 import com.syrok0010.nextgallery.feature.library.MediaLibraryIndex
 import com.syrok0010.nextgallery.core.session.SessionUiState
 import com.syrok0010.nextgallery.core.ui.theme.NextGalleryTheme
@@ -191,6 +192,15 @@ private fun AuthenticatedApp(
     }
     // UI and external links share the same retained command queue.
     val navigationLifecycle = LocalLifecycleOwner.current.lifecycle
+    val favorites = koinInject<CloudFavorites>()
+    LaunchedEffect(favorites) {
+        favorites.failed.collect { failed ->
+            if (failed) {
+                Toast.makeText(context, R.string.favorite_failed, Toast.LENGTH_SHORT).show()
+                favorites.dismissFailure()
+            }
+        }
+    }
     val prewarmer = koinInject<LocalThumbnailPrewarmer>()
     val publication = koinInject<LibraryPublicationStore>()
     val libraryIndex = koinInject<MediaLibraryIndex>()

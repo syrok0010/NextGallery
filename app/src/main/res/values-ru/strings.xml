@@ -283,4 +283,7 @@
     <string name="download_done_with_errors">Скачано не всё</string>
     <string name="download_done_failed">Не удалось скачать: %1$d</string>
     <string name="media_activity_download">Скачивается</string>
+    <string name="favorite_add">В избранное</string>
+    <string name="favorite_remove">Убрать из избранного</string>
+    <string name="favorite_failed">Не удалось изменить избранное для части файлов. Для них вернули прежние отметки.</string>
 </resources>
