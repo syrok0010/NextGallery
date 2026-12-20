@@ -1,5 +1,7 @@
 package com.syrok0010.nextgallery.feature.timeline
 
+import com.syrok0010.nextgallery.core.media.MediaAssetRef
+import com.syrok0010.nextgallery.core.media.MediaItem
 import com.syrok0010.nextgallery.core.session.AccountCredentials
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -15,21 +17,38 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-internal data class TimelineWorkflowState(
+internal data class CloudCatalogState(
     val snapshot: TimelineSnapshot? = null,
+    // A copy learned outside the timeline remains known if its day is no longer loaded.
+    val observed: Map<Long, MediaItem> = emptyMap(),
     val loadingDayIds: Set<Int> = emptySet(),
     val failedDayIds: Set<Int> = emptySet(),
-)
+) {
+    fun sameMedia(other: CloudCatalogState): Boolean =
+        snapshot === other.snapshot && observed === other.observed
 
-/** Loads the remote timeline structure and hydrates its visible ranges. */
+    /** A slot leaving the partial timeline must not revive older album or upload metadata. */
+    fun withTimeline(next: TimelineSnapshot): CloudCatalogState {
+        val previous = snapshot ?: return copy(snapshot = next)
+        if (observed.isEmpty()) return copy(snapshot = next)
+        val retained = previous.items.filter { it.remoteFileId in observed }
+        if (retained.isEmpty()) return copy(snapshot = next)
+        return copy(
+            snapshot = next,
+            observed = observed + retained.associateBy { requireNotNull(it.remoteFileId) },
+        )
+    }
+}
+
+/** Owns the partially loaded Memories timeline and copies known outside its slots. */
 @OptIn(FlowPreview::class)
-internal class TimelineWorkflow(
+internal class CloudCatalog(
     private val credentials: AccountCredentials,
     private val source: RemoteTimelineSource,
     private val scope: CoroutineScope,
     private val debounceMillis: Long = 450,
 ) {
-    private val mutableState = MutableStateFlow(TimelineWorkflowState())
+    private val mutableState = MutableStateFlow(CloudCatalogState())
     val state = mutableState.asStateFlow()
     private var refreshJob: Job? = null
     private var hydrationJob: Job? = null
@@ -56,9 +75,27 @@ internal class TimelineWorkflow(
         refresh()
     }
 
+    fun observeAlbum(items: List<MediaItem>) {
+        if (items.isEmpty()) return
+        val files = items.associateBy { requireNotNull(it.remoteFileId) }
+        mutableState.update { current ->
+            current.copy(observed = current.observed + files)
+        }
+    }
+
+    /** The upload receipt identifies both copies before Memories assigns the file a slot. */
+    fun recordUpload(local: MediaItem, fileId: Long) {
+        mutableState.update { current ->
+            if (fileId in current.observed) return@update current
+            val remote = local.copy(assetRef = MediaAssetRef.MemoriesFile(fileId))
+            current.copy(observed = current.observed + (fileId to remote))
+        }
+    }
+
     fun removeFiles(fileIds: Set<Long>) {
         mutableState.update { current ->
             current.copy(
+                observed = current.observed - fileIds,
                 snapshot = current.snapshot?.let {
                     TimelineSnapshotAssembler.withoutFiles(it, fileIds)
                 },
@@ -78,13 +115,13 @@ internal class TimelineWorkflow(
                 if (state.value.snapshot == null) {
                     source.loadCachedTimeline(credentials)?.let { cached ->
                         if (currentGeneration != generation) return@launch
-                        mutableState.update { it.copy(snapshot = cached) }
+                        mutableState.update { it.withTimeline(cached) }
                     }
                 }
                 val remote = source.loadInitialTimeline(credentials)
                 if (currentGeneration != generation) return@launch
                 mutableState.update {
-                    it.copy(snapshot = TimelineSnapshotAssembler.refresh(it.snapshot, remote))
+                    it.withTimeline(TimelineSnapshotAssembler.refresh(it.snapshot, remote))
                 }
                 if (requestedDays == null) {
                     requestedDays = remote.slots.take(24).map { it.dayId }.distinct()
@@ -141,16 +178,12 @@ internal class TimelineWorkflow(
                 val items = source.loadTimelineDays(credentials, dayIds)
                 if (version != hydrationVersion) return
                 mutableState.update { current ->
-                    current.copy(
-                        snapshot = current.snapshot?.let {
-                            TimelineSnapshotAssembler.mergeLoadedItems(
-                                snapshot = it,
-                                items = items,
-                                loadedDayIds = requestedDayIds,
-                            )
-                        },
-                        loadingDayIds = emptySet(),
+                    val next = TimelineSnapshotAssembler.mergeLoadedItems(
+                        snapshot = current.snapshot ?: return@update current,
+                        items = items,
+                        loadedDayIds = requestedDayIds,
                     )
+                    current.withTimeline(next).copy(loadingDayIds = emptySet())
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled

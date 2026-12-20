@@ -12,6 +12,7 @@ import com.syrok0010.nextgallery.core.network.memories.MediaStreamBody
 import com.syrok0010.nextgallery.core.network.memories.MemoriesStreamHttpException
 import com.syrok0010.nextgallery.core.operation.OperationKind
 import com.syrok0010.nextgallery.feature.library.MediaLibraryIndex
+import com.syrok0010.nextgallery.feature.library.seed
 import com.syrok0010.nextgallery.feature.timeline.remote.InMemoryMediaIdentityRegistry
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicInteger
@@ -52,7 +53,7 @@ class MediaDownloadTest {
             val photoId = resolved.mediaIds.getValue(photoSource)
             val videoId = resolved.mediaIds.getValue(videoSource)
             val library = MediaLibraryIndex().apply {
-                publish(
+                seed(
                     listOf(
                         cloudItem(photoId, 101L, "IMG_101.jpg", "image/jpeg", isVideo = false),
                         cloudItem(videoId, 202L, "VID_202.mp4", "video/mp4", isVideo = true),
@@ -176,7 +177,7 @@ class MediaDownloadTest {
         },
     ) = MediaDownloadRepository(
         library = MediaLibraryIndex().apply {
-            publish(listOf(cloudItem(id, 1L, "photo.jpg", "image/jpeg", false)))
+            seed(listOf(cloudItem(id, 1L, "photo.jpg", "image/jpeg", false)))
         },
         store = store,
         hasAccess = hasAccess,
@@ -330,7 +331,7 @@ class MediaDownloadTest {
     @Test fun `skips items already on phone or without a cloud copy`() =
         runBlocking {
             val library = MediaLibraryIndex().apply {
-                publish(
+                seed(
                     listOf(
                         localOnlyItem(MediaId("local-only")),
                         mergedItem(MediaId("merged"), 42L),
@@ -365,7 +366,7 @@ class MediaDownloadTest {
             val gate = CompletableDeferred<Unit>()
             val mediaId = MediaId("cloud-1")
             val library = MediaLibraryIndex().apply {
-                publish(
+                seed(
                     listOf(cloudItem(mediaId, 77L, "IMG_77.jpg", "image/jpeg", isVideo = false)),
                 )
             }
@@ -436,7 +437,7 @@ class MediaDownloadTest {
             val retryId = MediaId("retry")
             val missingId = MediaId("missing")
             val library = MediaLibraryIndex().apply {
-                publish(
+                seed(
                     listOf(
                         cloudItem(retryId, 1L, "retry.jpg", "image/jpeg", isVideo = false),
                         cloudItem(missingId, 2L, "missing.jpg", "image/jpeg", isVideo = false),

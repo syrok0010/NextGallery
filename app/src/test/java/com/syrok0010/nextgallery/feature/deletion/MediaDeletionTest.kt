@@ -12,6 +12,7 @@ import com.syrok0010.nextgallery.core.session.AccountCredentials
 import com.syrok0010.nextgallery.core.session.CredentialsStore
 import com.syrok0010.nextgallery.core.session.SessionStore
 import com.syrok0010.nextgallery.feature.library.MediaLibraryIndex
+import com.syrok0010.nextgallery.feature.library.seed
 import com.syrok0010.nextgallery.feature.library.projectMediaLibrary
 import com.syrok0010.nextgallery.feature.timeline.remote.InMemoryMediaIdentityRegistry
 import com.syrok0010.nextgallery.feature.timeline.remote.MemoriesFiles
@@ -35,7 +36,7 @@ class MediaDeletionTest {
         val duplicates = listOf(item("first", local(1)), item("second", local(2)))
             .map { it.copy(auid = "same", buid = "same") }
         val index = MediaLibraryIndex()
-        index.publish(projectMediaLibrary(duplicates, emptyList()).items)
+        index.seed(projectMediaLibrary(duplicates, emptyList()).items)
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         try {
             val repository = MediaDeletionRepository(
@@ -145,7 +146,7 @@ class MediaDeletionTest {
     @Test fun `repository skips objects gone from the library and keeps the prepared copies stable`() {
         NextcloudFixture(::server).use { fixture ->
             val index = MediaLibraryIndex()
-            index.publish(listOf(item("both", MediaAssetRef.LocalFirst(local(2), MediaAssetRef.MemoriesFile(20)))))
+            index.seed(listOf(item("both", MediaAssetRef.LocalFirst(local(2), MediaAssetRef.MemoriesFile(20)))))
             val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
             try {
                 val repository = MediaDeletionRepository(

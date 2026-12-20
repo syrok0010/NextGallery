@@ -11,7 +11,7 @@ import org.junit.Assert.*
 import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
-class TimelineWorkflowTest {
+class CloudCatalogTest {
     @Test fun `refresh keeps the visible day while loading and on error until details replace it`() = runTest {
         val source = Source()
         val workflow = workflow(source)
@@ -103,7 +103,7 @@ class TimelineWorkflowTest {
 
     @Test fun `debounced viewport uses latest observation and continues across batches`() = runTest {
         val source = Source(days = (10..100).map { TimelineDay(it, 1) })
-        val workflow = TimelineWorkflow(credentials(), source, backgroundScope, debounceMillis = DEBOUNCE)
+        val workflow = CloudCatalog(credentials(), source, backgroundScope, debounceMillis = DEBOUNCE)
         runCurrent()
         val initial = workflow.state.value.snapshot!!.loadedDayIds
         // Lazy loading: the first screen is hydrated, the rest of the archive waits.
@@ -122,7 +122,7 @@ class TimelineWorkflowTest {
 
     @Test fun `immediate viewport preempts pending debounced request for the same days`() = runTest {
         val source = Source(days = (10..40).map { TimelineDay(it, 1) })
-        val workflow = TimelineWorkflow(credentials(), source, backgroundScope, debounceMillis = DEBOUNCE)
+        val workflow = CloudCatalog(credentials(), source, backgroundScope, debounceMillis = DEBOUNCE)
         runCurrent()
 
         workflow.requestDays(listOf(38), debounced = true)
@@ -193,7 +193,7 @@ class TimelineWorkflowTest {
         val source = Source()
         val immediate = UnconfinedTestDispatcher(testScheduler)
         val scope = kotlinx.coroutines.CoroutineScope(backgroundScope.coroutineContext + immediate)
-        val workflow = TimelineWorkflow(credentials(), source, scope)
+        val workflow = CloudCatalog(credentials(), source, scope)
         runCurrent()
         assertEquals(setOf(10), workflow.state.value.snapshot!!.loadedDayIds)
     }
@@ -204,7 +204,7 @@ class TimelineWorkflowTest {
         source.blocked = gate
         val job = kotlinx.coroutines.Job(backgroundScope.coroutineContext[kotlinx.coroutines.Job])
         val scope = kotlinx.coroutines.CoroutineScope(backgroundScope.coroutineContext + job)
-        val workflow = TimelineWorkflow(credentials(), source, scope)
+        val workflow = CloudCatalog(credentials(), source, scope)
         runCurrent()
         assertEquals(setOf(10), workflow.state.value.loadingDayIds)
         val before = workflow.state.value
@@ -303,7 +303,7 @@ class TimelineWorkflowTest {
     }
 
     private fun TestScope.workflow(source: Source) =
-        TimelineWorkflow(credentials(), source, backgroundScope)
+        CloudCatalog(credentials(), source, backgroundScope)
 
     private inner class Source(val days: List<TimelineDay> = listOf(TimelineDay(10, 1))) : RemoteTimelineSource {
         var initialFailure = false

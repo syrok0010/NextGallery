@@ -11,6 +11,7 @@ import com.syrok0010.nextgallery.core.network.dav.DavHttpException
 import java.io.IOException
 import com.syrok0010.nextgallery.core.session.*
 import com.syrok0010.nextgallery.feature.library.MediaLibraryIndex
+import com.syrok0010.nextgallery.feature.library.seed
 import java.util.UUID
 import kotlinx.coroutines.*
 import org.junit.*
@@ -40,7 +41,7 @@ class UploadQueueRuntimeTest {
 
     @Before fun setup() {
         context.deleteDatabase(dbName)
-        library.publish(ids.map(::media))
+        library.seed(ids.map(::media))
         open()
     }
 
