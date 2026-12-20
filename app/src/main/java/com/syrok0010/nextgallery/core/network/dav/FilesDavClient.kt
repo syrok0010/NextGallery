@@ -61,7 +61,7 @@ class FilesDavClient(
             credentials,
             file.url(credentials.serverUrl),
             depth = 0,
-            ::fileProperties,
+            read = ::fileProperties,
         )
     }
 
@@ -135,6 +135,38 @@ class FilesDavClient(
             }
         }
 
+    /** Check the path still names this file before pinning the write to its ETag. */
+    suspend fun setFavorite(file: DavFilePath, fileId: Long, etag: String, favorite: Boolean) =
+        withContext(Dispatchers.IO) {
+            val account = credentials()
+            require(file.user == account.userId && fileId > 0 && etag.isNotBlank())
+            require(file.segments.none { it == "." || it == ".." })
+            val url = file.url(account.serverUrl)
+            val actualId = transport.propfind(
+                account,
+                url,
+                depth = 0,
+                read = { body -> confirmedProperty(body, url, FileProps::fileId) },
+                client = transport.strictClient,
+            )
+            if (actualId?.toLongOrNull() != fileId) throw IOException("DAV file identity changed")
+
+            val update = PropertyUpdate(SetProperties(FavoriteProperty(if (favorite) 1 else 0)))
+            val request = transport
+                .authenticatedRequestBuilder(
+                    account,
+                    url.toString(),
+                    "application/xml",
+                ).method(PROPPATCH, encodeDav(update).toRequestBody(XML_MEDIA_TYPE.toMediaType()))
+                .header("If-Match", "\"$etag\"")
+                .build()
+            transport.strictClient.newCall(request).awaitUse { response ->
+                if (response.code != 207) throw DavHttpException(response.code, PROPPATCH)
+                response.body.byteStream().use { confirmedProperty(it, url, FileProps::favorite) }
+            }
+            Unit
+        }
+
     /** Moves a file to the Nextcloud trash, pinning the path to the looked-up ETag when present. */
     suspend fun deleteFile(file: DavFilePath, etag: String? = null): DeleteFileResult {
         val headers = etag?.let { mapOf("If-Match" to "\"$it\"") }.orEmpty()
@@ -148,6 +180,7 @@ class FilesDavClient(
     }
 
     private companion object {
+        const val PROPPATCH = "PROPPATCH"
         const val PUT = "PUT"
         const val GET = "GET"
         const val DELETE = "DELETE"
@@ -212,3 +245,27 @@ internal fun ocFileId(header: String?): Long? =
         ?.takeWhile(Char::isDigit)
         ?.toLongOrNull()
         ?.takeIf { it > 0L }
+
+/** A successful PROPPATCH may return an empty property. Only its presence and status matter. */
+private fun confirmedProperty(
+    body: InputStream,
+    url: HttpUrl,
+    property: (FileProps) -> String?,
+): String {
+    val response = decodeMultistatus(body).responses.singleOrNull()
+        ?: throw IOException("Expected one DAV response")
+    val actual = response.href.takeIf { it.isNotBlank() }?.let(url::resolve)
+    if (actual == null ||
+        actual.scheme != url.scheme ||
+        actual.host != url.host ||
+        actual.port != url.port ||
+        actual.pathSegments != url.pathSegments ||
+        actual.query != null ||
+        actual.fragment != null
+    ) {
+        throw IOException("Unexpected DAV resource")
+    }
+    val stat = response.propstats.singleOrNull { property(it.prop) != null }
+    if (stat?.found != true) throw IOException("DAV property not confirmed")
+    return requireNotNull(property(stat.prop))
+}

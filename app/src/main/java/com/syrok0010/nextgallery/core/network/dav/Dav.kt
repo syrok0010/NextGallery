@@ -11,6 +11,7 @@ import okhttp3.Headers
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
 import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.coroutines.executeAsync
@@ -74,6 +75,7 @@ internal suspend fun <T : Any> NextcloudTransport.propfind(
     credentials: AccountCredentials,
     url: HttpUrl,
     depth: Int,
+    client: OkHttpClient = baseClient,
     read: (InputStream) -> T,
 ): T? =
     withContext(Dispatchers.IO) {
@@ -86,7 +88,7 @@ internal suspend fun <T : Any> NextcloudTransport.propfind(
             encodeDav(PropFind()).toRequestBody("application/xml; charset=utf-8".toMediaType()),
         ).header("Depth", depth.toString())
             .build()
-        baseClient.newCall(request).awaitUse { response ->
+        client.newCall(request).awaitUse { response ->
             when (response.code) {
                 207 -> response.body?.byteStream()?.use(read) ?: throw IOException("No DAV body")
                 404 -> null
