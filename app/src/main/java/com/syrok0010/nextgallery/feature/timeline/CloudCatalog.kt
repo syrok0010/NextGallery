@@ -17,29 +17,6 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-internal data class CloudCatalogState(
-    val snapshot: TimelineSnapshot? = null,
-    // A copy learned outside the timeline remains known if its day is no longer loaded.
-    val observed: Map<Long, MediaItem> = emptyMap(),
-    val loadingDayIds: Set<Int> = emptySet(),
-    val failedDayIds: Set<Int> = emptySet(),
-) {
-    fun sameMedia(other: CloudCatalogState): Boolean =
-        snapshot === other.snapshot && observed === other.observed
-
-    /** A slot leaving the partial timeline must not revive older album or upload metadata. */
-    fun withTimeline(next: TimelineSnapshot): CloudCatalogState {
-        val previous = snapshot ?: return copy(snapshot = next)
-        if (observed.isEmpty()) return copy(snapshot = next)
-        val retained = previous.items.filter { it.remoteFileId in observed }
-        if (retained.isEmpty()) return copy(snapshot = next)
-        return copy(
-            snapshot = next,
-            observed = observed + retained.associateBy { requireNotNull(it.remoteFileId) },
-        )
-    }
-}
-
 /** Owns the partially loaded Memories timeline and copies known outside its slots. */
 @OptIn(FlowPreview::class)
 internal class CloudCatalog(
@@ -77,30 +54,21 @@ internal class CloudCatalog(
 
     fun observeAlbum(items: List<MediaItem>) {
         if (items.isEmpty()) return
-        val files = items.associateBy { requireNotNull(it.remoteFileId) }
-        mutableState.update { current ->
-            current.copy(observed = current.observed + files)
-        }
+        mutableState.update { it.observe(items) }
     }
 
-    /** The upload receipt identifies both copies before Memories assigns the file a slot. */
+    /** The receipt supplies an exact link but must never replace server metadata. */
     fun recordUpload(local: MediaItem, fileId: Long) {
         mutableState.update { current ->
-            if (fileId in current.observed) return@update current
-            val remote = local.copy(assetRef = MediaAssetRef.MemoriesFile(fileId))
-            current.copy(observed = current.observed + (fileId to remote))
+            val remote = current.files[fileId] ?: local.copy(
+                assetRef = MediaAssetRef.MemoriesFile(fileId),
+            )
+            current.observe(listOf(remote))
         }
     }
 
     fun removeFiles(fileIds: Set<Long>) {
-        mutableState.update { current ->
-            current.copy(
-                observed = current.observed - fileIds,
-                snapshot = current.snapshot?.let {
-                    TimelineSnapshotAssembler.withoutFiles(it, fileIds)
-                },
-            )
-        }
+        mutableState.update { it.withoutFiles(fileIds) }
         // Invalidate outstanding day loads and reconcile counts for unmaterialized days.
         refresh()
     }
@@ -112,16 +80,16 @@ internal class CloudCatalog(
         mutableState.update { it.copy(loadingDayIds = emptySet(), failedDayIds = emptySet()) }
         refreshJob = scope.launch(start = CoroutineStart.LAZY) {
             try {
-                if (state.value.snapshot == null) {
+                if (state.value.timeline == null) {
                     source.loadCachedTimeline(credentials)?.let { cached ->
                         if (currentGeneration != generation) return@launch
-                        mutableState.update { it.withTimeline(cached) }
+                        mutableState.update { it.refresh(cached) }
                     }
                 }
                 val remote = source.loadInitialTimeline(credentials)
                 if (currentGeneration != generation) return@launch
                 mutableState.update {
-                    it.withTimeline(TimelineSnapshotAssembler.refresh(it.snapshot, remote))
+                    it.refresh(remote)
                 }
                 if (requestedDays == null) {
                     requestedDays = remote.slots.take(24).map { it.dayId }.distinct()
@@ -164,7 +132,7 @@ internal class CloudCatalog(
 
     private suspend fun hydrate(request: HydrationRequest, version: Long) {
         while (version == hydrationVersion) {
-            val snapshot = state.value.snapshot ?: return
+            val snapshot = state.value.timeline ?: return
             val dayIds = nextDayBatch(
                 requestedDays = request.dayIds,
                 snapshot = snapshot,
@@ -178,12 +146,7 @@ internal class CloudCatalog(
                 val items = source.loadTimelineDays(credentials, dayIds)
                 if (version != hydrationVersion) return
                 mutableState.update { current ->
-                    val next = TimelineSnapshotAssembler.mergeLoadedItems(
-                        snapshot = current.snapshot ?: return@update current,
-                        items = items,
-                        loadedDayIds = requestedDayIds,
-                    )
-                    current.withTimeline(next).copy(loadingDayIds = emptySet())
+                    current.loadDays(items, requestedDayIds).copy(loadingDayIds = emptySet())
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -201,7 +164,7 @@ internal class CloudCatalog(
 
     private fun nextDayBatch(
         requestedDays: List<Int>,
-        snapshot: TimelineSnapshot,
+        snapshot: CloudTimeline,
         failedDayIds: Set<Int>,
     ): List<Int> {
         val remoteDays = snapshot.days.mapTo(mutableSetOf(), TimelineDay::dayId)

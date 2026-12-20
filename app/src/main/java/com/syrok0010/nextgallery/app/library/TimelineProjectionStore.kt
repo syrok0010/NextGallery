@@ -23,7 +23,7 @@ internal class TimelineProjectionStore(
     scope: CoroutineScope,
 ) {
     private data class ProjectionInput(
-        val snapshot: TimelineSnapshot?,
+        val timeline: CloudTimeline?,
         val library: CanonicalMediaLibrary,
     )
 
@@ -33,18 +33,18 @@ internal class TimelineProjectionStore(
     )
 
     private val projected = publication.state
-        .map { ProjectionInput(it.remote.snapshot, it.library) }
+        .map { ProjectionInput(it.remote.timeline, it.library) }
         .distinctUntilChanged { a, b ->
-            a.snapshot === b.snapshot && a.library.items === b.library.items
+            a.timeline === b.timeline && a.library.items === b.library.items
         }.mapLatest { input ->
             ProjectedTimeline(
                 input,
-                TimelineSnapshotProjection.project(input.snapshot, input.library),
+                TimelineSnapshotProjection.project(input.timeline, input.library),
             )
         }.flowOn(Dispatchers.Default)
 
     val state = combine(publication.state, projected) { current, projected ->
-        if (current.remote.snapshot !== projected.input.snapshot ||
+        if (current.remote.timeline !== projected.input.timeline ||
             current.library.items !== projected.input.library.items
         ) {
             return@combine null

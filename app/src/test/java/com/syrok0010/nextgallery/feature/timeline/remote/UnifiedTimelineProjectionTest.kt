@@ -7,6 +7,7 @@ import com.syrok0010.nextgallery.feature.library.projectMediaLibrary
 import com.syrok0010.nextgallery.app.library.TimelineSnapshotProjection
 import com.syrok0010.nextgallery.core.media.hasRemoteCopy
 import com.syrok0010.nextgallery.feature.timeline.MemoriesConfig
+import com.syrok0010.nextgallery.feature.timeline.CloudCatalogState
 import com.syrok0010.nextgallery.feature.timeline.TimelineDay
 import com.syrok0010.nextgallery.feature.timeline.TimelineSnapshot
 import com.syrok0010.nextgallery.feature.timeline.TimelineSnapshotAssembler
@@ -163,8 +164,10 @@ class UnifiedTimelineProjectionTest {
         assertEquals(listOf(local.mediaId), requireNotNull(project(listOf(local), null)).items.map { it.mediaId })
         assertEquals(listOf(local.mediaId), requireNotNull(project(listOf(local), remoteIndex)).items.map { it.mediaId })
 
-        val withDetails = TimelineSnapshotAssembler.mergeLoadedItems(remoteIndex, listOf(remote), setOf(remote.dayId))
-        val merged = requireNotNull(project(listOf(local), withDetails))
+        val withDetails = CloudCatalogState().refresh(remoteIndex).loadDays(listOf(remote), setOf(remote.dayId))
+        val merged = requireNotNull(TimelineSnapshotProjection.project(
+            withDetails.timeline, projectMediaLibrary(listOf(local), withDetails.timelineItems()),
+        ))
 
         val item = merged.items.single()
         assertEquals(local.mediaId, item.mediaId)
@@ -234,7 +237,7 @@ class UnifiedTimelineProjectionTest {
 
     /** What the timeline shows: the canonical library laid over the remote day index. */
     private suspend fun project(local: List<MediaItem>, remote: TimelineSnapshot?): TimelineSnapshot? =
-        TimelineSnapshotProjection.project(remote, projectMediaLibrary(local, remote?.items.orEmpty()))
+        TimelineSnapshotProjection.project(remote?.let { CloudCatalogState().refresh(it).timeline }, projectMediaLibrary(local, remote?.items.orEmpty()))
 
     private fun localItem(
         mediaId: MediaId,
