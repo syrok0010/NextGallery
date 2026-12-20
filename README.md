@@ -9,6 +9,7 @@ NextGallery is under active development and currently in pre-release. Core brows
 - **Unified timeline** — view local photos and videos alongside your Nextcloud Memories archive grouped by day. Matching local and cloud copies are merged into one item, and local caching speeds up app startup.
 - **Full-screen photo & video viewer** — pinch-to-zoom and swipe gestures, bottom thumbnail strip, playback for local and cloud videos, frame-by-frame scrubbing, and server-side video quality switching via Memories transcoding.
 - **Albums & device folders** — browse your Nextcloud albums and local device folders, and add items from the timeline or viewer to an existing or newly created Nextcloud album (phone-only items are uploaded first). Opened albums and device folders also support selection and viewer actions; removing an item from an album preserves its files and other album memberships.
+- **Cloud favorites** — mark or unmark Nextcloud files in the viewer or in a selection across the timeline, albums, and device folders. Favorites on your phone stay unchanged.
 - **Manual background uploads** — upload selected photos and videos in the background with chunked transfers for large files, automatic retries on temporary failures, and a dedicated uploads screen to track progress, retry, or cancel.
 - **Trash-safe deletion** — move selected items to the Android trash and/or the Nextcloud trash; when both copies exist, you choose which copy to delete.
 - **Secure sign-in & languages** — sign in to your Nextcloud server through your browser without entering your password into the app. Available in English and Russian.
@@ -47,7 +48,7 @@ Enter your Nextcloud server URL, approve the login in your browser, and grant me
 - Freeing up device space for backed-up items.
 - Shared albums and convenient album/photo sharing.
 - Automatic background sync for new photos and videos with network and charging constraints.
-- Favorites, map view, faces, and other discovery views.
+- A dedicated favorites view, map view, faces, and other discovery views.
 
 ## For Developers
 
