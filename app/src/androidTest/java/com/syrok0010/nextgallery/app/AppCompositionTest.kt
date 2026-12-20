@@ -70,8 +70,8 @@ class AppCompositionTest {
     }
 
     @Test fun loginStartsOneAuthenticatedGraphWithAllEntryPoints() {
-        InstrumentationRegistry.getInstrumentation().runOnMainSync {
-            ProductionGraph().use { graph ->
+        ProductionGraph().use { graph ->
+            InstrumentationRegistry.getInstrumentation().runOnMainSync {
                 val store = ViewModelStore()
                 try {
                     graph.koin.get<SessionStore>().signIn(account)
@@ -128,18 +128,17 @@ class AppCompositionTest {
     }
 
     @Test fun savedCredentialsStartGraphWithoutAnActivityAndCloseCancelsItsWork() {
-        InstrumentationRegistry.getInstrumentation().runOnMainSync {
-            val graph = ProductionGraph(account)
-            val scope = graph.scope
-            val mainWork = scope.get<CoroutineScope>()
-            val thumbnailWork = scope.get<CoroutineScope>(named<ThumbnailBatchLoader>())
+        val graph = ProductionGraph(account)
+        val scope = graph.scope
+        val mainWork = scope.get<CoroutineScope>()
+        val thumbnailWork = scope.get<CoroutineScope>(named<ThumbnailBatchLoader>())
+        graph.use {
             assertTrue(mainWork.isActive)
             assertTrue(thumbnailWork.isActive)
-            graph.close()
-            assertFalse(mainWork.isActive)
-            assertFalse(thumbnailWork.isActive)
-            assertTrue(scope.closed)
         }
+        assertFalse(mainWork.isActive)
+        assertFalse(thumbnailWork.isActive)
+        assertTrue(scope.closed)
     }
 
     private fun buildUploadWorker(graph: ProductionGraph): UploadWorker {
