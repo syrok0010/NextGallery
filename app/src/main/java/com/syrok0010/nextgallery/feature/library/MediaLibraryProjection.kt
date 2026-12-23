@@ -11,9 +11,6 @@ import com.syrok0010.nextgallery.core.media.localCopy
 import com.syrok0010.nextgallery.core.media.mediaIdentityCandidate
 import com.syrok0010.nextgallery.core.media.reconcileMediaIdentities
 import com.syrok0010.nextgallery.core.media.remoteCopy
-import kotlinx.coroutines.CoroutineDispatcher
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 
 internal data class CanonicalMediaLibrary(
     /** Materialized timeline items, including local slots with their original dates. */
@@ -27,45 +24,72 @@ internal data class CanonicalMediaLibrary(
 }
 
 /**
- * Album and upload observations enrich local slots without moving them. Operations see cloud
- * metadata even for copies with no slot. Only the timeline determines remote membership.
+ * A session reconciles all known copies together. Membership only controls which objects
+ * supply timeline slots. Reuse matches for metadata changes such as a new ETag.
  */
-internal fun CanonicalMediaLibrary.withObservedCopies(
-    observed: Collection<MediaItem>,
-): CanonicalMediaLibrary {
-    if (observed.isEmpty()) return this
-    val known = byId.toMutableMap()
-    var enriched = false
-    for (remote in observed) {
-        val existing = known[remote.mediaId]
-        if (existing?.remoteCopy != null) continue
-        val local = existing?.localCopy
-        if (local == null) {
-            known[remote.mediaId] = remote
-        } else {
-            enriched = true
-            known[remote.mediaId] = remote.copy(
-                assetRef = MediaAssetRef.LocalFirst(local, requireNotNull(remote.remoteCopy)),
+internal class MediaLibraryProjection {
+    private var previousLocal: List<MediaItem>? = null
+    private var previousFiles: Map<Long, MediaItem> = emptyMap()
+    private var remoteIds = emptyMap<Long, MediaId>()
+    private var previousItems: List<MediaItem> = emptyList()
+
+    fun project(
+        localItems: List<MediaItem>,
+        files: Map<Long, MediaItem>,
+        timelineIds: List<Long>,
+    ): CanonicalMediaLibrary {
+        if (localItems !== previousLocal || !sameIdentities(files)) {
+            val matches = reconcile(localItems, files.values)
+            remoteIds = files.mapValues { (_, item) -> matches.mediaIds.getValue(item.sourceIdentity()) }
+            previousLocal = localItems
+        }
+        previousFiles = files
+        val known = localItems.associateByTo(mutableMapOf()) { it.mediaId }
+        for ((fileId, item) in files) {
+            val id = remoteIds.getValue(fileId)
+            val phone = known[id]?.localCopy
+            known[id] = when {
+                phone != null -> item.copy(
+                    mediaId = id,
+                    assetRef = MediaAssetRef.LocalFirst(phone, requireNotNull(item.remoteCopy)),
+                )
+                id != item.mediaId -> item.copy(mediaId = id)
+                else -> item
+            }
+        }
+        val items = timelineItems(localItems, timelineIds, known)
+        if (items != previousItems) previousItems = items
+        return CanonicalMediaLibrary(previousItems, known)
+    }
+
+    private fun timelineItems(
+        localItems: List<MediaItem>,
+        timelineIds: List<Long>,
+        known: Map<MediaId, MediaItem>,
+    ): List<MediaItem> {
+        val slots = timelineIds.map { known.getValue(remoteIds.getValue(it)) }
+        val slotted = slots.mapTo(HashSet()) { it.mediaId }
+        return slots + localItems.mapNotNull { item ->
+            if (item.mediaId in slotted) return@mapNotNull null
+            val indexed = known.getValue(item.mediaId)
+            // An album or upload can supply a cloud copy without moving the local slot.
+            if (item === indexed) item else indexed.copy(
+                dayId = item.dayId,
+                takenAtEpochSeconds = item.takenAtEpochSeconds,
             )
         }
     }
-    if (!enriched) return copy(byId = known)
-    val timeline = items.map { item ->
-        val indexed = known.getValue(item.mediaId)
-        if (indexed === item) item else item.copy(
-            assetRef = indexed.assetRef,
-            isFavorite = indexed.isFavorite,
-        )
-    }
-    return copy(items = timeline, byId = known)
-}
 
-/** Reconciles source copies into canonical media objects without knowing any UI collection. */
-internal suspend fun projectMediaLibrary(
-    localItems: List<MediaItem>,
-    remoteItems: List<MediaItem>,
-    computationDispatcher: CoroutineDispatcher = Dispatchers.Default,
-): CanonicalMediaLibrary = withContext(computationDispatcher) {
+    private fun sameIdentities(files: Map<Long, MediaItem>): Boolean =
+        files === previousFiles || files.size == previousFiles.size && files.all { (id, file) ->
+            val old = previousFiles[id] ?: return@all false
+            old === file || old.mediaId == file.mediaId && old.auid == file.auid && old.buid == file.buid
+        }
+
+    private fun reconcile(
+        localItems: List<MediaItem>,
+        remoteItems: Collection<MediaItem>,
+    ): MediaIdentityResolution {
         val candidates = (localItems + remoteItems).map(MediaItem::identityCandidate)
         // IDs shared by a local and a remote copy already express a persistent exact link.
         // Reserve it before aliases from another local file can claim the remote copy.
@@ -73,30 +97,14 @@ internal suspend fun projectMediaLibrary(
             .filter { copies -> copies.map { it.source.source }.toSet().size > 1 }
             .flatten()
             .associate { it.source to checkNotNull(it.publishedMediaId) }
-        val identity = reconcileMediaIdentities(
+        return reconcileMediaIdentities(
             candidates = candidates,
             initialSourceMediaIds = linkedSources,
             initialAliasMediaIds = emptyMap(),
             initialLocalMediaIds = emptySet(),
             mediaIdFactory = { error("Media sources must resolve persistent MediaIds before projection") },
         ).resolution
-        val resolvedLocal = localItems.map { it.withResolvedIdentity(identity) }
-        val resolvedRemote = remoteItems.map { it.withResolvedIdentity(identity) }
-        val localByMediaId = resolvedLocal.associateBy(MediaItem::mediaId)
-        val remoteMediaIds = resolvedRemote.mapTo(mutableSetOf(), MediaItem::mediaId)
-        val canonicalRemote = resolvedRemote.map { remote ->
-            val local = localByMediaId[remote.mediaId] ?: return@map remote
-            remote.copy(
-                assetRef = MediaAssetRef.LocalFirst(
-                    local = requireNotNull(local.localCopy),
-                    remote = requireNotNull(remote.remoteCopy),
-                ),
-            )
-        }
-        val localOnly = resolvedLocal.filterNot { it.mediaId in remoteMediaIds }
-        CanonicalMediaLibrary(
-            items = canonicalRemote + localOnly,
-        )
+    }
 }
 
 private fun MediaItem.identityCandidate(): MediaIdentityCandidate = mediaIdentityCandidate(
@@ -105,9 +113,6 @@ private fun MediaItem.identityCandidate(): MediaIdentityCandidate = mediaIdentit
     auid = auid,
     buid = buid,
 )
-
-private fun MediaItem.withResolvedIdentity(resolution: MediaIdentityResolution): MediaItem =
-    copy(mediaId = checkNotNull(resolution.mediaIds[sourceIdentity()]))
 
 private fun MediaItem.sourceIdentity(): MediaSourceIdentity = when (val asset = assetRef) {
     is MediaAssetRef.LocalContent -> MediaSourceIdentity(MediaSourceKind.Local, asset.contentUri)

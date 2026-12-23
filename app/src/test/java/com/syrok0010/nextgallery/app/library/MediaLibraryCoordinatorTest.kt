@@ -1,6 +1,12 @@
 package com.syrok0010.nextgallery.app.library
 
 import app.cash.turbine.test
+import com.syrok0010.nextgallery.core.media.MediaSourceIdentity
+import com.syrok0010.nextgallery.core.media.MediaSourceKind
+import com.syrok0010.nextgallery.core.media.mediaIdentityCandidate
+import com.syrok0010.nextgallery.feature.deletion.DeletionPreparation
+import com.syrok0010.nextgallery.feature.upload.UploadedCopiesFollowUp
+import com.syrok0010.nextgallery.feature.library.MediaLibraryProjection
 import com.syrok0010.nextgallery.core.media.MediaAssetRef
 import com.syrok0010.nextgallery.core.media.MediaId
 import com.syrok0010.nextgallery.core.media.MediaItem
@@ -402,6 +408,61 @@ class MediaLibraryCoordinatorTest {
             release.complete(Unit)
             waitFor { 19_699 !in index.state.value.loadingDayIds }
         }
+
+    private suspend fun ingest(file: MediaItem): MediaItem {
+        val key = MediaSourceIdentity(MediaSourceKind.Memories, file.remoteFileId.toString())
+        val result = identities.resolve(listOf(mediaIdentityCandidate(key, null, file.auid, file.buid)))
+        return file.copy(mediaId = result.mediaIds.getValue(key))
+    }
+
+    @Test fun uploadLinksAnAlreadyObservedFileWithoutReplacingItsMetadata() = running {
+        waitFor { PHONE_FILE in shown() && CLOUD_PHOTO in shown() }
+        val server = ingest(cloudItem("cloud:8"))
+        cloud.observeAlbum(listOf(server))
+        waitFor { index.findByRemoteFileId(8L) != null }
+        val receipt = UploadedCopiesFollowUp(identities, coordinator::recordUpload)
+        assertTrue(receipt.link(PHONE_FILE, 8L))
+        assertEquals(MediaId(PHONE_FILE), ingest(server).mediaId)
+        waitFor { index[MediaId(PHONE_FILE)]?.remoteFileId == 8L }
+        val linked = requireNotNull(index.findByRemoteFileId(8L))
+        assertEquals(MediaId(PHONE_FILE), linked.mediaId)
+        assertEquals(server.displayName, linked.displayName)
+        assertEquals(server.etag, linked.etag)
+        assertEquals(null, index[server.mediaId])
+    }
+
+    @Test fun exactUploadOutsideTimelineWinsOverAliasWhenPreparingDeletion() = running {
+        waitFor { PHONE_FILE in shown() && CLOUD_PHOTO in shown() }
+        val receipt = UploadedCopiesFollowUp(identities, coordinator::recordUpload)
+        assertTrue(receipt.link(PHONE_FILE, 7L))
+        val id = MediaId(PHONE_FILE)
+        waitFor { index[id]?.remoteFileId == 7L }
+        val local = requireNotNull(index[id])
+        val other = ingest(cloudItem("cloud:8").copy(auid = requireNotNull(local.auid), buid = null))
+        assertTrue(other.mediaId != id)
+        remote.photo = other
+        coordinator.refreshRemote()
+        waitFor { index.findByRemoteFileId(8L) != null }
+        val selected = requireNotNull(index[id])
+        val target = requireNotNull(DeletionPreparation.of(listOf(selected)))
+            .confirm(DeletionScope.Everywhere, true)
+        assertEquals(listOf(7L), target.fileIds)
+        assertEquals(setOf(7L, 8L), index.current.byFileId.keys)
+        assertEquals(other, index.findByRemoteFileId(8L))
+    }
+
+    @Test fun albumBeforePhoneScanUsesTheReassignedIdentity() = runBlocking {
+        val server = ingest(cloudItem("cloud:8"))
+        val key = MediaSourceIdentity(MediaSourceKind.Local, PHONE_FILE)
+        val resolved = identities.resolve(listOf(mediaIdentityCandidate(key, null, server.auid, server.buid)))
+        val local = server.copy(
+            mediaId = resolved.mediaIds.getValue(key),
+            assetRef = MediaAssetRef.LocalContent(PHONE_FILE, null, 1),
+        )
+        assertEquals(local.mediaId, ingest(server).mediaId)
+        val projected = MediaLibraryProjection().project(listOf(local), mapOf(8L to server), emptyList())
+        assertEquals(local.mediaId, projected.byFileId.getValue(8L).mediaId)
+    }
 
     private fun running(block: suspend CoroutineScope.() -> Unit) =
         runBlocking {
