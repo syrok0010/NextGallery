@@ -96,7 +96,7 @@ internal fun MediaGridPanel(
         MediaTileContext(
             host,
             zoomState,
-            presentation,
+            presentation.tileContentFactory,
             labels,
             requests,
         )

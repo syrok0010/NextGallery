@@ -122,7 +122,7 @@ internal fun rememberMediaTileLabels(): MediaTileLabels {
 internal class MediaTileContext(
     val host: MediaGridHost,
     private val zoom: MediaGridZoomState,
-    val presentation: MediaGridPresentation,
+    val contentFactory: MediaTileContentFactory,
     val labels: MediaTileLabels,
     val requestFactory: MediaImageRequestFactory,
 ) {
@@ -146,11 +146,10 @@ internal fun MediaSlotTile(
         PlaceholderMediaTile()
         return
     }
-    val level = context.zoomLevel
-    val tileContent = remember(item, level, context.presentation.tileContentFactory) {
-        context.presentation.tileContentFactory.create(item, level)
-    }
-    if (level.zoomsOnTap && context.host.selection?.active != true) {
+    val mode = context.zoomLevel.tileMode(selectionActive = context.host.selection?.active == true)
+    val factory = context.contentFactory
+    val tileContent by remember(item, mode, factory) { factory.contentState(item, mode) }
+    if (mode == MediaTileMode.Dense) {
         DenseMediaTile(item, context, tileContent, deferUncachedImage)
     } else {
         InteractiveMediaTile(item, context, tileContent)
@@ -225,9 +224,7 @@ private fun InteractiveMediaTile(
     } else {
         false
     }
-    val activity = context.presentation.tileActivity?.let { activityFor ->
-        remember(activityFor, item) { derivedStateOf { activityFor(item) } }.value
-    }
+    val activity = tileContent.activity
     val labels = context.labels
     val copyDescription = activity?.let { activityDescription(it) } ?: labels.copyAvailability(
         hasLocal = item.hasLocalCopy,

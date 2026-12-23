@@ -8,8 +8,12 @@ import com.syrok0010.nextgallery.core.operation.OperationKind
 import com.syrok0010.nextgallery.core.operation.OperationMediaActivity
 import com.syrok0010.nextgallery.core.operation.OperationStatusSnapshot
 import com.syrok0010.nextgallery.core.ui.uiText
+import com.syrok0010.nextgallery.feature.collection.MediaGridZoomLevel
 import com.syrok0010.nextgallery.feature.collection.MediaTileActivity
 import com.syrok0010.nextgallery.feature.collection.MediaTileOperation
+import com.syrok0010.nextgallery.feature.collection.contentState
+import com.syrok0010.nextgallery.feature.collection.tileMode
+import com.syrok0010.nextgallery.feature.collection.timelineMediaGridPresentation
 import com.syrok0010.nextgallery.feature.library.LocalLibraryStatus
 import com.syrok0010.nextgallery.feature.library.MediaLibraryIndex
 import com.syrok0010.nextgallery.feature.library.local.LocalMediaIndexProgress
@@ -33,6 +37,45 @@ class OperationStatusTest {
             PHOTO_ID,
             MediaAssetRef.LocalFirst(local(PHONE_URI), MediaAssetRef.MemoriesFile(FILE_ID)),
         )
+
+    @Test fun existingTileFollowsUploadProgressAndCompletion() {
+        val factory = timelineMediaGridPresentation(status::tileActivity).tileContentFactory
+        val mode = MediaGridZoomLevel.Days3.tileMode(selectionActive = false)
+        val tile = factory.contentState(photo, mode)
+        assertNull(tile.value.activity)
+
+        val upload = running(OperationKind.Upload, PHOTO_ID)
+        for (progress in listOf(0.1f, 0.8f)) {
+            snapshots.value = listOf(
+                upload.copy(media = listOf(OperationMediaActivity(PHOTO_ID, progress))),
+            )
+            assertEquals(
+                MediaTileActivity(MediaTileOperation.Upload, progress),
+                tile.value.activity,
+            )
+        }
+
+        snapshots.value = emptyList()
+        assertNull(tile.value.activity)
+        assertTrue(tile.value.showCopyBadges)
+    }
+
+    @Test fun denseOverviewSkipsActivityUntilSelectionMakesTilesInteractive() {
+        snapshots.value = listOf(running(OperationKind.Delete, PHOTO_ID))
+        var reads = 0
+        val factory = timelineMediaGridPresentation {
+            reads++
+            status.tileActivity(it)
+        }.tileContentFactory
+        val level = MediaGridZoomLevel.Months12
+        val overview = factory.create(photo, level.tileMode(selectionActive = false))
+        assertNull(overview.activity)
+        assertEquals(0, reads)
+
+        val selected = factory.create(photo, level.tileMode(selectionActive = true))
+        assertEquals(MediaTileOperation.Delete, selected.activity?.operation)
+        assertFalse(selected.showCopyBadges)
+    }
 
     @Test fun tileShowsDeletionOverUploadOverAlbum() {
         val delete = running(OperationKind.Delete, PHOTO_ID)
