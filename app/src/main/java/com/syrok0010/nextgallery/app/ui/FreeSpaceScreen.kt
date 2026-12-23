@@ -43,6 +43,7 @@ import com.syrok0010.nextgallery.feature.collection.StandaloneGridHost
 import com.syrok0010.nextgallery.feature.collection.MediaGridGrouping
 import com.syrok0010.nextgallery.feature.collection.MediaGridGroupingPolicy
 import com.syrok0010.nextgallery.feature.collection.MediaGridPresentation
+import com.syrok0010.nextgallery.feature.collection.MediaGridZoomRange
 import com.syrok0010.nextgallery.feature.collection.MediaTileContent
 import com.syrok0010.nextgallery.feature.collection.MediaTileContentFactory
 import com.syrok0010.nextgallery.feature.collection.MediaTileMode
@@ -109,6 +110,7 @@ internal fun FreeSpaceScreen(
             MediaGridGrouping.Days
         }
         MediaGridPresentation(
+            zoomRange = MediaGridZoomRange.UpToFourColumns,
             groupingPolicy = MediaGridGroupingPolicy { grouping },
             tileContentFactory = FreeSpaceTileContentFactory(
                 dateFormatter = dateFormatter,
