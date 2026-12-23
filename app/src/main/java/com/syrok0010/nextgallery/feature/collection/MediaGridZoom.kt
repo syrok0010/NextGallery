@@ -45,6 +45,7 @@ internal object MediaGridMetrics {
 }
 
 internal enum class MediaGridGrouping {
+    None,
     Days,
     Months,
 }
@@ -55,30 +56,26 @@ internal enum class MediaGridGrouping {
 internal enum class MediaGridZoomLevel(
     val columns: Int,
     val grouping: MediaGridGrouping,
-    val showBadges: Boolean,
-    val opensViewerOnTap: Boolean = true,
+    val zoomsOnTap: Boolean = false,
     val prefetchLocalThumbnails: Boolean = true,
     val imagePurpose: MediaImagePurpose = MediaImagePurpose.TimelineThumbnail,
 ) {
     Days2(
         columns = 2,
         grouping = MediaGridGrouping.Days,
-        showBadges = true,
         imagePurpose = MediaImagePurpose.LargeTimelineThumbnail,
     ),
-    Days3(columns = 3, grouping = MediaGridGrouping.Days, showBadges = true),
-    Days4(columns = 4, grouping = MediaGridGrouping.Days, showBadges = true),
+    Days3(columns = 3, grouping = MediaGridGrouping.Days),
+    Days4(columns = 4, grouping = MediaGridGrouping.Days),
     Months7(
         columns = 7,
         grouping = MediaGridGrouping.Months,
-        showBadges = false,
         imagePurpose = MediaImagePurpose.CompactTimelineThumbnail,
     ),
     Months12(
         columns = 12,
         grouping = MediaGridGrouping.Months,
-        showBadges = false,
-        opensViewerOnTap = false,
+        zoomsOnTap = true,
         prefetchLocalThumbnails = false,
         imagePurpose = MediaImagePurpose.DenseTimelineThumbnail,
     ),
@@ -123,6 +120,7 @@ internal class MediaGridZoomState(
     private val slotsProvider: () -> List<MediaSlot>,
     private val measured: () -> List<MeasuredGridItem>,
     private val scrollToGridItem: suspend (index: Int, offsetPx: Int) -> Unit,
+    private val groupingPolicyProvider: () -> MediaGridGroupingPolicy,
     initialLevel: MediaGridZoomLevel = MediaGridZoomLevel.Default,
 ) {
     var rawZ by mutableFloatStateOf(initialLevel.ordinal.toFloat())
@@ -134,7 +132,13 @@ internal class MediaGridZoomState(
     var settledLevel by mutableStateOf(initialLevel)
         private set
 
-    private val settledGrouping by derivedStateOf { settledLevel.grouping }
+    private val settledGrouping by derivedStateOf { groupingFor(settledLevel) }
+
+    internal val groupingPolicy: MediaGridGroupingPolicy
+        get() = groupingPolicyProvider()
+
+    internal fun groupingFor(level: MediaGridZoomLevel): MediaGridGrouping =
+        groupingPolicyProvider().groupingFor(level)
 
     /**
      * Current grid layout derived from the latest slots and [settledLevel]'s grouping.
@@ -167,9 +171,9 @@ internal class MediaGridZoomState(
      * Routes tile taps based on the active zoom level: dense overview (12-col Months) smoothly
      * animates zoom-in to 7-col Months anchored at the tapped item instead of opening the viewer.
      */
-    fun onTileTap(item: MediaItem, selectionActive: Boolean, onOpenViewer: (MediaItem) -> Unit) {
-        if (settledLevel.opensViewerOnTap || selectionActive) {
-            onOpenViewer(item)
+    fun onTileTap(item: MediaItem, selectionActive: Boolean, onActivate: (MediaItem) -> Unit) {
+        if (!settledLevel.zoomsOnTap || selectionActive) {
+            onActivate(item)
             return
         }
         val tapAnchor = layout.anchorFor(item.mediaId) ?: MediaGridZoomAnchor(0, 0)
@@ -274,13 +278,16 @@ internal class MediaGridZoomState(
 internal fun rememberMediaGridZoomState(
     slots: List<MediaSlot>,
     gridState: LazyGridState,
+    groupingPolicy: MediaGridGroupingPolicy,
 ): MediaGridZoomState {
     val scope = rememberCoroutineScope()
     val slotsState = rememberUpdatedState(slots)
+    val groupingPolicyState = rememberUpdatedState(groupingPolicy)
     return remember(scope, gridState) {
         MediaGridZoomState(
             scope = scope,
             slotsProvider = { slotsState.value },
+            groupingPolicyProvider = { groupingPolicyState.value },
             measured = { gridState.measuredItems() },
             scrollToGridItem = { index, offsetPx -> gridState.scrollToItem(index, offsetPx) },
         )

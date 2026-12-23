@@ -9,6 +9,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
@@ -22,7 +23,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -31,14 +31,11 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.layout.LayoutCoordinates
-import androidx.compose.ui.layout.boundsInRoot
-import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -50,13 +47,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.syrok0010.nextgallery.R
-import com.syrok0010.nextgallery.core.media.MediaId
 import com.syrok0010.nextgallery.core.media.MediaItem
 import com.syrok0010.nextgallery.core.media.hasLocalCopy
 import com.syrok0010.nextgallery.core.media.hasRemoteCopy
 import com.syrok0010.nextgallery.core.ui.rememberDateFormatter
 import com.syrok0010.nextgallery.feature.images.MediaAssetImage
-import com.syrok0010.nextgallery.feature.images.MediaImagePurpose
 import com.syrok0010.nextgallery.feature.images.MediaImageRequestFactory
 import java.time.LocalDate
 import java.time.YearMonth
@@ -123,66 +118,42 @@ internal fun rememberMediaTileLabels(): MediaTileLabels {
     }
 }
 
+/** Shared by all visible tiles. Selection and operation state are read by each tile. */
+internal class MediaTileContext(
+    val host: MediaGridHost,
+    private val zoom: MediaGridZoomState,
+    val presentation: MediaGridPresentation,
+    val labels: MediaTileLabels,
+    val requestFactory: MediaImageRequestFactory,
+) {
+    val zoomLevel get() = zoom.settledLevel
+
+    fun onTap(item: MediaItem) {
+        zoom.onTileTap(item, selectionActive = host.selection?.active == true) {
+            host.onTap(it.mediaId)
+        }
+    }
+}
+
 @Composable
 internal fun MediaSlotTile(
     slot: MediaSlot,
-    registerTimelineTile: (mediaId: MediaId, boundsProvider: () -> Rect?) -> () -> Unit,
-    onSelect: (MediaItem) -> Unit,
-    /** Null where the screen has no selection mode. */
-    selection: MediaSelection? = null,
-    selectionActive: Boolean,
-    /** Reads snapshot state, so only tiles whose activity changed recompose. */
-    tileActivity: (MediaItem) -> MediaTileActivity? = { null },
-    showBadges: Boolean = true,
-    dense: Boolean = false,
-    deferUncachedImage: Boolean = false,
-    imagePurpose: MediaImagePurpose = MediaImagePurpose.TimelineThumbnail,
-    labels: MediaTileLabels,
-    requestFactory: MediaImageRequestFactory,
+    context: MediaTileContext,
+    deferUncachedImage: Boolean,
 ) {
     val item = slot.mediaItem
-
     if (item == null) {
         PlaceholderMediaTile()
-    } else if (dense && !selectionActive) {
-        DenseMediaTile(
-            item = item,
-            imagePurpose = imagePurpose,
-            requestFactory = requestFactory,
-            deferUncachedImage = deferUncachedImage,
-            onClick = { onSelect(item) },
-        )
+        return
+    }
+    val level = context.zoomLevel
+    val tileContent = remember(item, level, context.presentation.tileContentFactory) {
+        context.presentation.tileContentFactory.create(item, level)
+    }
+    if (level.zoomsOnTap && context.host.selection?.active != true) {
+        DenseMediaTile(item, context, tileContent, deferUncachedImage)
     } else {
-        // Only the tile whose own state changed recomposes when selection changes; outside
-        // selection mode skip per-tile derivedStateOf allocations altogether.
-        val selected = if (selectionActive && selection != null) {
-            remember(selection, item.mediaId) {
-                derivedStateOf { selection.isSelected(item.mediaId) }
-            }.value
-        } else {
-            false
-        }
-        val activity by remember(tileActivity, item) { derivedStateOf { tileActivity(item) } }
-        InteractiveMediaTile(
-            item = item,
-            labels = labels,
-            requestFactory = requestFactory,
-            registerTimelineTile = registerTimelineTile,
-            selected = selected,
-            selectionActive = selectionActive,
-            activity = activity,
-            showBadges = showBadges,
-            imagePurpose = imagePurpose,
-            onClick = {
-                if (selection?.active == true) {
-                    selection.toggle(item.mediaId)
-                } else {
-                    onSelect(item)
-                }
-            },
-            // Touch reaches the grid's drag selection; this one is for accessibility services.
-            onLongPress = selection?.let { { it.select(item.mediaId) } },
-        )
+        InteractiveMediaTile(item, context, tileContent)
     }
 }
 
@@ -202,12 +173,13 @@ private fun PlaceholderMediaTile() {
 @Composable
 private fun DenseMediaTile(
     item: MediaItem,
-    imagePurpose: MediaImagePurpose,
-    requestFactory: MediaImageRequestFactory,
+    context: MediaTileContext,
+    tileContent: MediaTileContent,
     deferUncachedImage: Boolean,
-    onClick: () -> Unit,
 ) {
-    val currentOnClick by rememberUpdatedState(onClick)
+    val currentOnClick by rememberUpdatedState { context.onTap(item) }
+    val requestFactory = context.requestFactory
+    val imagePurpose = context.zoomLevel.imagePurpose
     val shouldLoadImage = !deferUncachedImage ||
         requestFactory.hasCachedThumbnail(item, imagePurpose)
     Box(
@@ -228,30 +200,35 @@ private fun DenseMediaTile(
                 requestFactory = requestFactory,
             )
         }
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .fillMaxWidth(),
+        ) {
+            MediaTileFooter(tileContent)
+        }
     }
 }
 
 @Composable
 private fun InteractiveMediaTile(
     item: MediaItem,
-    labels: MediaTileLabels,
-    requestFactory: MediaImageRequestFactory,
-    registerTimelineTile: (mediaId: MediaId, boundsProvider: () -> Rect?) -> () -> Unit,
-    selected: Boolean,
-    selectionActive: Boolean,
-    activity: MediaTileActivity?,
-    showBadges: Boolean,
-    imagePurpose: MediaImagePurpose,
-    onClick: () -> Unit,
-    onLongPress: (() -> Unit)?,
+    context: MediaTileContext,
+    tileContent: MediaTileContent,
 ) {
-    val coordinatesHolder = remember(item.mediaId) {
-        TimelineTileCoordinates()
+    val selection = context.host.selection
+    val selectionActive = selection?.active == true
+    val selected = if (selection != null && selectionActive) {
+        remember(selection, item.mediaId) {
+            derivedStateOf { selection.isSelected(item.mediaId) }
+        }.value
+    } else {
+        false
     }
-    DisposableEffect(item.mediaId, registerTimelineTile) {
-        val unregister = registerTimelineTile(item.mediaId, coordinatesHolder::boundsInRoot)
-        onDispose(unregister)
+    val activity = context.presentation.tileActivity?.let { activityFor ->
+        remember(activityFor, item) { derivedStateOf { activityFor(item) } }.value
     }
+    val labels = context.labels
     val copyDescription = activity?.let { activityDescription(it) } ?: labels.copyAvailability(
         hasLocal = item.hasLocalCopy,
         hasRemote = item.hasRemoteCopy,
@@ -260,25 +237,24 @@ private fun InteractiveMediaTile(
     Box(
         modifier = Modifier
             .aspectRatio(1f)
-            .onGloballyPositioned { coordinates ->
-                coordinatesHolder.coordinates = coordinates
-            }.background(MaterialTheme.colorScheme.surfaceVariant)
+            .then(context.host.tileModifier(item.mediaId))
+            .background(MaterialTheme.colorScheme.surfaceVariant)
             .semantics(mergeDescendants = true) {
                 contentDescription = item.displayName
                 if (copyDescription.isNotEmpty()) {
                     stateDescription = copyDescription
                 }
-                if (onLongPress != null) {
+                if (selection != null) {
                     onLongClick {
-                        onLongPress()
+                        selection.select(item.mediaId)
                         true
                     }
                 }
-            }.clickable(onClick = onClick),
+            }.clickable { context.onTap(item) },
     ) {
         MediaAssetImage(
             item = item,
-            purpose = imagePurpose,
+            purpose = context.zoomLevel.imagePurpose,
             contentDescription = null,
             modifier = Modifier
                 .fillMaxSize()
@@ -291,8 +267,16 @@ private fun InteractiveMediaTile(
                     },
                 ),
             contentScale = ContentScale.Crop,
-            requestFactory = requestFactory,
+            requestFactory = context.requestFactory,
         )
+
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .fillMaxWidth(),
+        ) {
+            MediaTileFooter(tileContent)
+        }
 
         if (activity != null) {
             MediaTileActivityIndicator(
@@ -301,7 +285,7 @@ private fun InteractiveMediaTile(
                     .align(Alignment.TopEnd)
                     .padding(4.dp),
             )
-        } else if (showBadges && (item.hasLocalCopy || item.hasRemoteCopy)) {
+        } else if (tileContent.showCopyBadges && (item.hasLocalCopy || item.hasRemoteCopy)) {
             Row(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
@@ -344,12 +328,35 @@ private fun InteractiveMediaTile(
             )
         }
 
-        if (showBadges && item.isVideo) {
+        if (tileContent.showVideoBadge && item.isVideo) {
             VideoPlayIndicator(
                 contentDescription = labels.videoBadge,
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .padding(6.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun MediaTileFooter(content: MediaTileContent) {
+    if (content.primaryText == null && content.secondaryText == null) return
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .background(
+                Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = .8f))),
+            ).padding(start = 6.dp, end = 6.dp, top = 18.dp, bottom = 5.dp),
+    ) {
+        content.primaryText?.let {
+            Text(it, color = Color.White, style = MaterialTheme.typography.labelMedium)
+        }
+        content.secondaryText?.let {
+            Text(
+                it,
+                color = Color.White.copy(alpha = .9f),
+                style = MaterialTheme.typography.labelSmall,
             )
         }
     }
@@ -461,15 +468,6 @@ private fun Modifier.selectionTileTransform(
         shape = RoundedCornerShape(imageCorner)
         clip = imageCorner > 0.dp
     }
-}
-
-private class TimelineTileCoordinates {
-    var coordinates: LayoutCoordinates? = null
-
-    fun boundsInRoot(): Rect? =
-        coordinates
-            ?.takeIf(LayoutCoordinates::isAttached)
-            ?.boundsInRoot()
 }
 
 private const val SELECTED_TILE_SCALE = 0.86f

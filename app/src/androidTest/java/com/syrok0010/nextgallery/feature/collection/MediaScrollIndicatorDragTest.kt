@@ -31,23 +31,7 @@ class MediaScrollIndicatorDragTest {
         val gridState = LazyGridState()
         val slots = makeSlots(dayCount = 60, itemsPerDay = 6)
 
-        rule.setContent {
-            MediaTestContext {
-                NextGalleryTheme {
-                    Box(Modifier.width(360.dp).height(640.dp)) {
-                        MediaGridPanel(
-                            slots = slots,
-                            emptyContent = {},
-                            revealMediaId = null,
-                            onMediaRevealed = {},
-                            registerTimelineTile = { _, _ -> {} },
-                            onSelect = {},
-                            gridState = gridState,
-                        )
-                    }
-                }
-            }
-        }
+        showGrid(slots, gridState)
 
         rule.waitForIdle()
         assertTrue(gridState.firstVisibleItemIndex == 0)
@@ -95,23 +79,7 @@ class MediaScrollIndicatorDragTest {
         val gridState = LazyGridState()
         val slots = makeSlots(dayCount = 60, itemsPerDay = 6)
 
-        rule.setContent {
-            MediaTestContext {
-                NextGalleryTheme {
-                    Box(Modifier.width(360.dp).height(640.dp)) {
-                        MediaGridPanel(
-                            slots = slots,
-                            emptyContent = {},
-                            revealMediaId = null,
-                            onMediaRevealed = {},
-                            registerTimelineTile = { _, _ -> {} },
-                            onSelect = {},
-                            gridState = gridState,
-                        )
-                    }
-                }
-            }
-        }
+        showGrid(slots, gridState)
 
         rule.waitForIdle()
         val grid = rule.onNodeWithTag("media_grid")
@@ -144,23 +112,7 @@ class MediaScrollIndicatorDragTest {
         val gridState = LazyGridState()
         val slots = makeSlots(dayCount = 1, itemsPerDay = 3)
 
-        rule.setContent {
-            MediaTestContext {
-                NextGalleryTheme {
-                    Box(Modifier.width(360.dp).height(640.dp)) {
-                        MediaGridPanel(
-                            slots = slots,
-                            emptyContent = {},
-                            revealMediaId = null,
-                            onMediaRevealed = {},
-                            registerTimelineTile = { _, _ -> {} },
-                            onSelect = {},
-                            gridState = gridState,
-                        )
-                    }
-                }
-            }
-        }
+        showGrid(slots, gridState)
 
         rule.waitForIdle()
         rule.onNodeWithTag("media_scroll_thumb").assertDoesNotExist()
@@ -170,23 +122,7 @@ class MediaScrollIndicatorDragTest {
         val gridState = LazyGridState()
         val slots = makeSlots(dayCount = 60, itemsPerDay = 6)
 
-        rule.setContent {
-            MediaTestContext {
-                NextGalleryTheme {
-                    Box(Modifier.width(360.dp).height(640.dp)) {
-                        MediaGridPanel(
-                            slots = slots,
-                            emptyContent = {},
-                            revealMediaId = null,
-                            onMediaRevealed = {},
-                            registerTimelineTile = { _, _ -> {} },
-                            onSelect = {},
-                            gridState = gridState,
-                        )
-                    }
-                }
-            }
-        }
+        showGrid(slots, gridState)
 
         rule.waitForIdle()
         val grid = rule.onNodeWithTag("media_grid")
@@ -208,6 +144,24 @@ class MediaScrollIndicatorDragTest {
         assertEquals(thumbBounds.right - expectedTooltipEndPaddingPx, tooltipBounds.right, 1f)
 
         grid.performTouchInput { up() }
+    }
+
+    private fun showGrid(slots: List<MediaSlot>, gridState: LazyGridState) {
+        rule.setContent {
+            MediaTestContext {
+                NextGalleryTheme {
+                    Box(Modifier.width(360.dp).height(640.dp)) {
+                        MediaGridPanel(
+                            slots = slots,
+                            emptyContent = {},
+                            host = StandaloneGridHost(rememberMediaSelection()),
+                            presentation = timelineMediaGridPresentation { null },
+                            gridState = gridState,
+                        )
+                    }
+                }
+            }
+        }
     }
 
     private fun makeSlots(dayCount: Int, itemsPerDay: Int): List<MediaSlot> =

@@ -10,20 +10,17 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import androidx.test.platform.app.InstrumentationRegistry
 import com.syrok0010.nextgallery.R
 import com.syrok0010.nextgallery.core.media.MediaAssetRef
 import com.syrok0010.nextgallery.core.media.MediaId
 import com.syrok0010.nextgallery.core.media.MediaItem
-import com.syrok0010.nextgallery.core.session.AccountCredentials
-import com.syrok0010.nextgallery.core.session.CredentialsStore
-import com.syrok0010.nextgallery.core.session.SessionStore
 import com.syrok0010.nextgallery.di.MediaTestContext
+import com.syrok0010.nextgallery.feature.collection.MediaGridPanel
 import com.syrok0010.nextgallery.feature.collection.MediaSlot
 import com.syrok0010.nextgallery.feature.collection.MediaSlotKey
-import com.syrok0010.nextgallery.feature.collection.MediaSlotTile
-import com.syrok0010.nextgallery.feature.collection.rememberMediaTileLabels
-import com.syrok0010.nextgallery.feature.images.MediaImageRequestFactory
+import com.syrok0010.nextgallery.feature.collection.ViewerGridHost
+import com.syrok0010.nextgallery.feature.collection.rememberViewerTransitionCoordinator
+import com.syrok0010.nextgallery.feature.collection.timelineMediaGridPresentation
 import com.syrok0010.nextgallery.string
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -171,26 +168,15 @@ class TimelineSlotTileTest {
         composeRule.setContent {
             MediaTestContext {
                 MaterialTheme {
-                    MediaSlotTile(
-                        slot = MediaSlot(
-                            key = MediaSlotKey(dayId = DAY_ID, indexInDay = 0),
-                            dayId = DAY_ID,
-                            indexInDay = 0,
-                            mediaItem = mediaItem,
+                    val slot = MediaSlot(MediaSlotKey(DAY_ID, 0), DAY_ID, 0, mediaItem)
+                    MediaGridPanel(
+                        slots = listOf(slot),
+                        emptyContent = {},
+                        host = ViewerGridHost(
+                            rememberViewerTransitionCoordinator(),
+                            selection = null,
                         ),
-                        registerTimelineTile = { _, _ -> noOpUnregister },
-                        onSelect = {},
-                        selectionActive = false,
-                        labels = rememberMediaTileLabels(),
-                        requestFactory = MediaImageRequestFactory(
-                            InstrumentationRegistry.getInstrumentation().targetContext,
-                            SessionStore(
-                                object : CredentialsStore {
-                                    override fun load(): AccountCredentials = CREDENTIALS
-                                    override fun save(credentials: AccountCredentials) = Unit
-                                },
-                            ).requireCredentials(),
-                        ),
+                        presentation = timelineMediaGridPresentation { null },
                     )
                 }
             }
@@ -225,12 +211,5 @@ class TimelineSlotTileTest {
         const val VIDEO_INDICATOR_TAG = "video-play-indicator"
         val CLOUD_COPY_DESCRIPTION get() = string(R.string.media_cloud_copy)
         val LOCAL_COPY_DESCRIPTION get() = string(R.string.media_local_copy)
-        val CREDENTIALS = AccountCredentials(
-            serverUrl = "https://cloud.example.com",
-            loginName = "test",
-            appPassword = "secret",
-            userId = "test",
-        )
-        val noOpUnregister: () -> Unit = {}
     }
 }

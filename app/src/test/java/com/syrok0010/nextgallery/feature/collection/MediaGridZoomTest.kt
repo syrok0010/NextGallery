@@ -398,15 +398,20 @@ class MediaGridZoomTest {
             (0 until 10).map { slot("d2-$it", nov28, it) }
 
         val plan = buildZoomTransitionPlan(
-            slots = slots,
-            fromLevel = MediaGridZoomLevel.Days4,
-            toLevel = MediaGridZoomLevel.Months7,
-            anchor = MediaGridZoomAnchor(slotIndex = 0, viewportTopPx = 44),
-            viewportWidthPx = 700f,
-            viewportHeightPx = 1000f,
-            horizontalPaddingPx = 0f,
-            gapPx = 0f,
-            headerHeightPx = 44f,
+            ZoomTransitionInput(
+                slots = slots,
+                fromLevel = MediaGridZoomLevel.Days4,
+                toLevel = MediaGridZoomLevel.Months7,
+                anchor = MediaGridZoomAnchor(slotIndex = 0, viewportTopPx = 44),
+                viewport = ZoomViewport(
+                    widthPx = 700f,
+                    heightPx = 1000f,
+                    horizontalPaddingPx = 0f,
+                    gapPx = 0f,
+                    headerHeightPx = 44f,
+                ),
+                groupingPolicy = TimelineMediaGridGroupingPolicy,
+            ),
         )
 
         val dayHeaders = plan.headers.filter { it.item is MediaGridItem.DayHeader }
@@ -426,15 +431,20 @@ class MediaGridZoomTest {
         val slots = (0 until 240).map { slot("m-$it", nov29, it) }
 
         val plan = buildZoomTransitionPlan(
-            slots = slots,
-            fromLevel = MediaGridZoomLevel.Months7,
-            toLevel = MediaGridZoomLevel.Months12,
-            anchor = MediaGridZoomAnchor(slotIndex = 100, viewportTopPx = 400),
-            viewportWidthPx = 720f,
-            viewportHeightPx = 1000f,
-            horizontalPaddingPx = 0f,
-            gapPx = 0f,
-            headerHeightPx = 44f,
+            ZoomTransitionInput(
+                slots = slots,
+                fromLevel = MediaGridZoomLevel.Months7,
+                toLevel = MediaGridZoomLevel.Months12,
+                anchor = MediaGridZoomAnchor(slotIndex = 100, viewportTopPx = 400),
+                viewport = ZoomViewport(
+                    widthPx = 720f,
+                    heightPx = 1000f,
+                    horizontalPaddingPx = 0f,
+                    gapPx = 0f,
+                    headerHeightPx = 44f,
+                ),
+                groupingPolicy = TimelineMediaGridGroupingPolicy,
+            ),
         )
 
         assertTrue(plan.cells.any { it.fromX < 0f && it.toX >= 0f })
@@ -458,6 +468,7 @@ class MediaGridZoomTest {
             slotsProvider = { slots },
             measured = measured,
             scrollToGridItem = { index, offsetPx -> scrolledTo += index to offsetPx },
+            groupingPolicyProvider = { TimelineMediaGridGroupingPolicy },
             initialLevel = initialLevel,
         )
 

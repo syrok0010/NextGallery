@@ -68,6 +68,7 @@ class MediaCollectionSelectionTest {
             MediaTestContext {
                 NextGalleryTheme {
                     MediaCollectionScreen(
+                        tileActivity = { null },
                         slots = listOf(first, second).mapIndexed { index, item ->
                             MediaSlot(MediaSlotKey(item.dayId, index), item.dayId, index, item)
                         },

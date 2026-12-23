@@ -59,6 +59,23 @@ internal data class ZoomTransitionPlan(
     val headers: List<ZoomTransitionHeader>,
 )
 
+internal data class ZoomViewport(
+    val widthPx: Float,
+    val heightPx: Float,
+    val horizontalPaddingPx: Float,
+    val gapPx: Float,
+    val headerHeightPx: Float,
+)
+
+internal data class ZoomTransitionInput(
+    val slots: List<MediaSlot>,
+    val fromLevel: MediaGridZoomLevel,
+    val toLevel: MediaGridZoomLevel,
+    val anchor: MediaGridZoomAnchor,
+    val viewport: ZoomViewport,
+    val groupingPolicy: MediaGridGroupingPolicy,
+)
+
 private class LevelSnapshot(
     val columns: Int,
     val tileSizePx: Float,
@@ -150,18 +167,15 @@ internal fun zoomTileSizePx(
  * - Off-screen rows and columns are extrapolated so denser grids slide in cleanly from all edges.
  */
 @VisibleForTesting
-internal fun buildZoomTransitionPlan(
-    slots: List<MediaSlot>,
-    fromLevel: MediaGridZoomLevel,
-    toLevel: MediaGridZoomLevel,
-    anchor: MediaGridZoomAnchor,
-    viewportWidthPx: Float,
-    viewportHeightPx: Float,
-    horizontalPaddingPx: Float,
-    gapPx: Float,
-    headerHeightPx: Float,
-): ZoomTransitionPlan {
-    if (slots.isEmpty() || viewportWidthPx <= 0f || viewportHeightPx <= 0f) {
+internal fun buildZoomTransitionPlan(input: ZoomTransitionInput): ZoomTransitionPlan {
+    val slots = input.slots
+    val fromLevel = input.fromLevel
+    val toLevel = input.toLevel
+    val anchor = input.anchor
+    val viewport = input.viewport
+    val fromGrouping = input.groupingPolicy.groupingFor(fromLevel)
+    val toGrouping = input.groupingPolicy.groupingFor(toLevel)
+    if (slots.isEmpty() || viewport.widthPx <= 0f || viewport.heightPx <= 0f) {
         return ZoomTransitionPlan(fromLevel, toLevel, 1f, 1f, emptyList(), emptyList())
     }
 
@@ -169,21 +183,23 @@ internal fun buildZoomTransitionPlan(
         slots,
         fromLevel,
         anchor,
-        viewportWidthPx,
-        viewportHeightPx,
-        horizontalPaddingPx,
-        gapPx,
-        headerHeightPx,
+        viewport.widthPx,
+        viewport.heightPx,
+        viewport.horizontalPaddingPx,
+        viewport.gapPx,
+        viewport.headerHeightPx,
+        fromGrouping,
     )
     val toSnap = buildLevelSnapshot(
         slots,
         toLevel,
         anchor,
-        viewportWidthPx,
-        viewportHeightPx,
-        horizontalPaddingPx,
-        gapPx,
-        headerHeightPx,
+        viewport.widthPx,
+        viewport.heightPx,
+        viewport.horizontalPaddingPx,
+        viewport.gapPx,
+        viewport.headerHeightPx,
+        toGrouping,
     )
 
     val maxCols = maxOf(fromLevel.columns, toLevel.columns)
@@ -215,7 +231,7 @@ internal fun buildZoomTransitionPlan(
     }
 
     val headers = buildTransitionHeaders(
-        sameGrouping = fromLevel.grouping == toLevel.grouping,
+        sameGrouping = fromGrouping == toGrouping,
         fromHeaders = fromSnap.headers,
         toHeaders = toSnap.headers,
     )
@@ -274,6 +290,7 @@ private fun buildLevelSnapshot(
     horizontalPaddingPx: Float,
     gapPx: Float,
     headerHeightPx: Float,
+    grouping: MediaGridGrouping,
 ): LevelSnapshot {
     val cols = level.columns
     val tileSize = tileWidthForColumns(viewportWidthPx, cols, horizontalPaddingPx, gapPx)
@@ -282,7 +299,7 @@ private fun buildLevelSnapshot(
     val (anchorSecStart, anchorSecEnd) = sectionBoundsContaining(
         slots,
         clampedAnchor,
-        level.grouping,
+        grouping,
     )
     val anchorRowInSec = (clampedAnchor - anchorSecStart) / cols
 
@@ -312,22 +329,23 @@ private fun buildLevelSnapshot(
             rows[minRelRow] = upY to rowSlice(upSecStart, upSecEnd, upRowInSec)
             if (upY + tileSize <= 0f && !(upSecStart == 0 && upRowInSec == 0)) break
         } else {
-            val headerY = upY - headerHeightPx
-            headers += headerItemFor(slots[upSecStart], level.grouping) to headerY
+            val hasHeader = grouping != MediaGridGrouping.None
+            val headerY = upY - if (hasHeader) headerHeightPx else 0f
+            if (hasHeader) headers += headerItemFor(slots[upSecStart], grouping) to headerY
             if (upSecStart == 0) {
-                timelineTopHeaderY = headerY
+                if (hasHeader) timelineTopHeaderY = headerY
                 break
             }
-            if (headerY <= 0f) break
+            if (hasHeader && headerY <= 0f) break
             val (prevStart, prevEnd) = sectionBoundsContaining(
                 slots,
                 upSecStart - 1,
-                level.grouping,
+                grouping,
             )
             upSecStart = prevStart
             upSecEnd = prevEnd
             upRowInSec = (prevEnd - prevStart + cols - 1) / cols - 1
-            upY = headerY - step
+            upY = if (hasHeader) headerY - step else upY - step
             minRelRow--
             rows[minRelRow] = upY to rowSlice(upSecStart, upSecEnd, upRowInSec)
             if (upY + tileSize <= 0f && !(upSecStart == 0 && upRowInSec == 0)) break
@@ -350,14 +368,19 @@ private fun buildLevelSnapshot(
             rows[maxRelRow] = downY to rowSlice(downSecStart, downSecEnd, downRowInSec)
         } else {
             if (downSecEnd >= slots.size) break
+            val hasHeader = grouping != MediaGridGrouping.None
             val headerY = downY + step
-            val (nextStart, nextEnd) = sectionBoundsContaining(slots, downSecEnd, level.grouping)
-            headers += headerItemFor(slots[nextStart], level.grouping) to headerY
-            if (headerY >= viewportHeightPx + topShift) break
+            val (nextStart, nextEnd) = sectionBoundsContaining(
+                slots,
+                downSecEnd,
+                grouping,
+            )
+            if (hasHeader) headers += headerItemFor(slots[nextStart], grouping) to headerY
+            if (hasHeader && headerY >= viewportHeightPx + topShift) break
             downSecStart = nextStart
             downSecEnd = nextEnd
             downRowInSec = 0
-            downY = headerY + headerHeightPx
+            downY = if (hasHeader) headerY + headerHeightPx else headerY
             maxRelRow++
             rows[maxRelRow] = downY to rowSlice(downSecStart, downSecEnd, downRowInSec)
         }
@@ -387,6 +410,7 @@ private fun sectionBoundsContaining(
     index: Int,
     grouping: MediaGridGrouping,
 ): Pair<Int, Int> {
+    if (grouping == MediaGridGrouping.None) return 0 to slots.size
     val key = headerItemFor(slots[index], grouping).key
     var start = index
     while (start > 0 && headerItemFor(slots[start - 1], grouping).key == key) start--
@@ -397,6 +421,7 @@ private fun sectionBoundsContaining(
 
 private fun headerItemFor(slot: MediaSlot, grouping: MediaGridGrouping): MediaGridItem =
     when (grouping) {
+        MediaGridGrouping.None -> error("An ungrouped grid has no section headers")
         MediaGridGrouping.Days -> MediaGridItem.DayHeader(slot.dayId)
         MediaGridGrouping.Months -> MediaGridItem.MonthHeader(dayIdToYearMonth(slot.dayId))
     }
@@ -450,29 +475,25 @@ internal fun MediaGridZoomOverlay(
         val levels = MediaGridZoomLevel.entries
         val fromLevel = levels[activeSegment]
         val toLevel = levels[activeSegment + 1]
-
-        val plan = remember(
-            slots,
-            fromLevel,
-            toLevel,
-            anchor,
-            viewportWidthPx,
-            viewportHeightPx,
-            horizontalPaddingPx,
-            gapPx,
-            headerHeightPx,
-        ) {
-            buildZoomTransitionPlan(
-                slots = slots,
-                fromLevel = fromLevel,
-                toLevel = toLevel,
-                anchor = anchor,
-                viewportWidthPx = viewportWidthPx,
-                viewportHeightPx = viewportHeightPx,
+        val input = ZoomTransitionInput(
+            slots = slots,
+            fromLevel = fromLevel,
+            toLevel = toLevel,
+            anchor = anchor,
+            viewport = ZoomViewport(
+                widthPx = viewportWidthPx,
+                heightPx = viewportHeightPx,
                 horizontalPaddingPx = horizontalPaddingPx,
                 gapPx = gapPx,
                 headerHeightPx = headerHeightPx,
-            )
+            ),
+            groupingPolicy = zoomState.groupingPolicy,
+        )
+
+        val plan = remember(
+            input,
+        ) {
+            buildZoomTransitionPlan(input)
         }
 
         Box(

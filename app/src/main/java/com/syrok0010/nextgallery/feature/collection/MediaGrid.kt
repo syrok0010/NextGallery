@@ -9,36 +9,20 @@ import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.derivedStateOf
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.platform.testTag
-import com.syrok0010.nextgallery.core.media.MediaId
-import com.syrok0010.nextgallery.core.media.MediaItem
-import com.syrok0010.nextgallery.feature.images.MediaImageRequestFactory
-import org.koin.compose.koinInject
 
 @Composable
 internal fun MediaGrid(
     layout: MediaGridLayout,
     gridState: LazyGridState,
-    registerTimelineTile: (mediaId: MediaId, boundsProvider: () -> Rect?) -> () -> Unit,
-    onSelect: (MediaItem) -> Unit,
-    selection: MediaSelection? = null,
-    tileActivity: (MediaItem) -> MediaTileActivity? = { null },
-    zoomLevel: MediaGridZoomLevel,
-    deferUncachedImages: Boolean = false,
-    requestFactory: MediaImageRequestFactory = koinInject(),
+    tiles: MediaTileContext,
+    deferUncachedImages: Boolean,
 ) {
-    val drag = selection?.let { rememberGridDragSelection(it, gridState, layout) }
-    val tileLabels = rememberMediaTileLabels()
-    val selectionActive by remember(selection) {
-        derivedStateOf { selection?.active == true }
-    }
+    val drag = tiles.host.selection?.let { rememberGridDragSelection(it, gridState, layout) }
+    val columns = tiles.zoomLevel.columns
     LazyVerticalGrid(
-        columns = GridCells.Fixed(zoomLevel.columns),
+        columns = GridCells.Fixed(columns),
         state = gridState,
         modifier = Modifier
             .fillMaxSize()
@@ -86,18 +70,9 @@ internal fun MediaGrid(
 
                 is MediaGridItem.Slot -> MediaSlotTile(
                     slot = item.slot,
-                    registerTimelineTile = registerTimelineTile,
-                    onSelect = onSelect,
-                    selection = selection,
-                    selectionActive = selectionActive,
-                    tileActivity = tileActivity,
-                    showBadges = zoomLevel.showBadges,
-                    dense = !zoomLevel.opensViewerOnTap,
+                    context = tiles,
                     deferUncachedImage = deferUncachedImages &&
-                        !isFlingAnchorTile(index, zoomLevel.columns),
-                    imagePurpose = zoomLevel.imagePurpose,
-                    labels = tileLabels,
-                    requestFactory = requestFactory,
+                        !isFlingAnchorTile(index, columns),
                 )
             }
         }

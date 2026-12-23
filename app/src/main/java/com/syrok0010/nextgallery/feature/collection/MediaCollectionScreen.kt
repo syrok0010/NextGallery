@@ -23,7 +23,7 @@ import com.syrok0010.nextgallery.feature.viewer.MediaDetailScreen
 internal fun MediaCollectionScreen(
     slots: List<MediaSlot>,
     emptyContent: @Composable () -> Unit,
-    onViewportObservation: (MediaViewportObservation) -> Unit = {},
+    onViewportObservation: ((MediaViewportObservation) -> Unit)? = null,
     onViewerRange: (IntRange) -> Unit = {},
     onViewerVisibilityChanged: (Boolean) -> Unit = {},
     onSelectionModeChanged: (Boolean) -> Unit = {},
@@ -33,7 +33,7 @@ internal fun MediaCollectionScreen(
     viewerActions: ((MediaItem) -> List<ViewerAction>)? = null,
     viewerStatus: @Composable (visible: Boolean) -> Unit = {},
     /** Running operations on a tile's object; reads snapshot state, see [MediaSlotTile]. */
-    tileActivity: (MediaItem) -> MediaTileActivity? = { null },
+    tileActivity: (MediaItem) -> MediaTileActivity?,
     scaffold: @Composable (
         viewerVisible: Boolean,
         scrolled: Boolean,
@@ -70,13 +70,9 @@ internal fun MediaCollectionScreen(
                 MediaGridPanel(
                     slots = slots,
                     emptyContent = emptyContent,
+                    host = remember(transition, selection) { ViewerGridHost(transition, selection) },
                     onViewportObservation = onViewportObservation,
-                    revealMediaId = transition.revealMediaId,
-                    onMediaRevealed = transition::onTimelineMediaRevealed,
-                    registerTimelineTile = transition::registerTimelineTile,
-                    onSelect = { transition.open(it.mediaId) },
-                    selection = selection,
-                    tileActivity = tileActivity,
+                    presentation = remember(tileActivity) { timelineMediaGridPresentation(tileActivity) },
                     gridState = gridState,
                 )
             }
