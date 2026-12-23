@@ -18,6 +18,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class MediaGridZoomTest {
+    private val full = MediaGridZoomRange.Full
+
     @Test
     fun `pinch from mid-screen anchors slot under fingers and preserves viewport offset on handoff`() {
         val nov29 = LocalDate.of(2026, 11, 29).toEpochDay().toInt()
@@ -173,12 +175,41 @@ class MediaGridZoomTest {
     @Test
     fun `resolveSnapTarget applies Samsung 20 percent commit and 80 percent revert hysteresis`() {
         // Moving forward (towards denser hi level): commits at >= 0.2.
-        assertEquals(MediaGridZoomLevel.Days3, resolveSnapTarget(rawZ = 1.15f, lastDeltaZ = 0.05f))
-        assertEquals(MediaGridZoomLevel.Days4, resolveSnapTarget(rawZ = 1.25f, lastDeltaZ = 0.05f))
+        assertEquals(MediaGridZoomLevel.Days3, full.resolveSnapTarget(rawZ = 1.15f, lastDeltaZ = 0.05f))
+        assertEquals(MediaGridZoomLevel.Days4, full.resolveSnapTarget(rawZ = 1.25f, lastDeltaZ = 0.05f))
 
         // Reversing (moving back towards sparser lo level): reverts while t <= 0.8.
-        assertEquals(MediaGridZoomLevel.Days3, resolveSnapTarget(rawZ = 1.75f, lastDeltaZ = -0.05f))
-        assertEquals(MediaGridZoomLevel.Days4, resolveSnapTarget(rawZ = 1.85f, lastDeltaZ = -0.05f))
+        assertEquals(MediaGridZoomLevel.Days3, full.resolveSnapTarget(rawZ = 1.75f, lastDeltaZ = -0.05f))
+        assertEquals(MediaGridZoomLevel.Days4, full.resolveSnapTarget(rawZ = 1.85f, lastDeltaZ = -0.05f))
+    }
+
+    @Test
+    fun `four column limit applies during pinch and after settling and allows zooming back in`() {
+        val range = MediaGridZoomRange.UpToFourColumns
+        withZoomHarness(initialSlots = listOf(slot("a", 1, 0)), zoomRange = range) { harness ->
+            val state = harness.state
+            state.onPinchStart()
+            repeat(12) {
+                state.onPinchSpanDelta(spanDeltaPx = -80f, viewportWidthPx = 1000f)
+            }
+            val segment = state.zoomRange.resolveZoomSegment(state.rawZ, previousSegment = null)
+            assertEquals(4, MediaGridZoomLevel.entries[segment + 1].columns)
+            assertTrue(state.zoomRange.zoomTileSizePx(state.rawZ, segment, 300f, 225f) < 225f)
+
+            state.onPinchEnd()
+            harness.advancePastAnimation(400)
+            harness.advanceHandoffFrames()
+            assertEquals(4, state.settledLevel.columns)
+
+            state.onPinchStart()
+            repeat(5) {
+                state.onPinchSpanDelta(spanDeltaPx = 80f, viewportWidthPx = 1000f)
+            }
+            state.onPinchEnd()
+            harness.advancePastAnimation(400)
+            harness.advanceHandoffFrames()
+            assertEquals(3, state.settledLevel.columns)
+        }
     }
 
     @Test
@@ -365,23 +396,23 @@ class MediaGridZoomTest {
 
     @Test
     fun `resolveZoomSegment keeps active segment at integer boundaries to avoid snap flicker`() {
-        assertEquals(2, resolveZoomSegment(rawZ = 3.0f, previousSegment = 2))
-        assertEquals(3, resolveZoomSegment(rawZ = 3.05f, previousSegment = 2))
-        assertEquals(3, resolveZoomSegment(rawZ = 3.0f, previousSegment = 3))
+        assertEquals(2, full.resolveZoomSegment(rawZ = 3.0f, previousSegment = 2))
+        assertEquals(3, full.resolveZoomSegment(rawZ = 3.05f, previousSegment = 2))
+        assertEquals(3, full.resolveZoomSegment(rawZ = 3.0f, previousSegment = 3))
         assertEquals(
             2,
-            resolveZoomSegment(rawZ = 3.0f, previousSegment = null, preferLowerAtBoundary = true),
+            full.resolveZoomSegment(rawZ = 3.0f, previousSegment = null, preferLowerAtBoundary = true),
         )
     }
 
     @Test
     fun `zoomTileSizePx interpolates linearly and applies rubber-band overscroll`() {
-        assertEquals(250f, zoomTileSizePx(1.5f, segment = 1, 300f, 200f), 0.01f)
-        assertTrue(zoomTileSizePx(-0.2f, segment = 0, 500f, 330f) > 500f)
+        assertEquals(250f, full.zoomTileSizePx(1.5f, segment = 1, 300f, 200f), 0.01f)
+        assertTrue(full.zoomTileSizePx(-0.2f, segment = 0, 500f, 330f) > 500f)
 
         val maxZ = MediaGridZoomLevel.Months12.ordinal.toFloat()
         assertTrue(
-            zoomTileSizePx(
+            full.zoomTileSizePx(
                 rawZ = maxZ + 0.2f,
                 segment = MediaGridZoomLevel.entries.lastIndex - 1,
                 fromTileSizePx = 150f,
@@ -456,6 +487,7 @@ class MediaGridZoomTest {
         initialSlots: List<MediaSlot>,
         measured: () -> List<MeasuredGridItem>,
         initialLevel: MediaGridZoomLevel,
+        zoomRange: MediaGridZoomRange,
     ) {
         var slots by mutableStateOf(initialSlots)
         val scrolledTo = mutableListOf<Pair<Int, Int>>()
@@ -468,6 +500,7 @@ class MediaGridZoomTest {
             slotsProvider = { slots },
             measured = measured,
             scrollToGridItem = { index, offsetPx -> scrolledTo += index to offsetPx },
+            zoomRange = zoomRange,
             groupingPolicyProvider = { TimelineMediaGridGroupingPolicy },
             initialLevel = initialLevel,
         )
@@ -496,9 +529,10 @@ class MediaGridZoomTest {
         initialSlots: List<MediaSlot>,
         measured: () -> List<MeasuredGridItem> = { emptyList() },
         initialLevel: MediaGridZoomLevel = MediaGridZoomLevel.Default,
+        zoomRange: MediaGridZoomRange = full,
         block: (ZoomHarness) -> Unit,
     ) {
-        val harness = ZoomHarness(initialSlots, measured, initialLevel)
+        val harness = ZoomHarness(initialSlots, measured, initialLevel, zoomRange)
         try {
             block(harness)
         } finally {

@@ -29,7 +29,7 @@ internal fun MediaGridPanel(
     val zoomState = rememberMediaGridZoomState(
         slots = slots,
         gridState = gridState,
-        groupingPolicy = presentation.groupingPolicy,
+        presentation = presentation,
     )
     val reveal = host.revealRequest
     val layout = zoomState.layout

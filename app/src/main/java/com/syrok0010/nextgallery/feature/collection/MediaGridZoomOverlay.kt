@@ -45,7 +45,7 @@ internal fun MediaGridZoomOverlay(
         derivedStateOf {
             val rawZ = zoomState.rawZ
             val preferLower = previousRawZ?.let { rawZ < it } ?: false
-            val next = resolveZoomSegment(
+            val next = zoomState.zoomRange.resolveZoomSegment(
                 rawZ = rawZ,
                 previousSegment = previousSegment,
                 preferLowerAtBoundary = preferLower,
@@ -105,7 +105,7 @@ internal fun MediaGridZoomOverlay(
                 plan = plan,
                 headerHeightPx = headerHeightPx,
                 segment = activeSegment,
-                rawZProvider = { zoomState.rawZ },
+                zoomState = zoomState,
                 requestFactory = requestFactory,
             )
         }
@@ -117,7 +117,7 @@ private fun ZoomTransitionView(
     plan: ZoomTransitionPlan,
     headerHeightPx: Float,
     segment: Int,
-    rawZProvider: () -> Float,
+    zoomState: MediaGridZoomState,
     requestFactory: MediaImageRequestFactory,
 ) {
     val baseTilePx = maxOf(plan.fromTileSizePx, plan.toTileSizePx).roundToInt().coerceAtLeast(1)
@@ -160,9 +160,14 @@ private fun ZoomTransitionView(
         }
 
         layout(constraints.maxWidth, constraints.maxHeight) {
-            val rawZ = rawZProvider()
+            val rawZ = zoomState.rawZ
             val t = (rawZ - segment.toFloat()).coerceIn(0f, 1f)
-            val tileSize = zoomTileSizePx(rawZ, segment, plan.fromTileSizePx, plan.toTileSizePx)
+            val tileSize = zoomState.zoomRange.zoomTileSizePx(
+                rawZ,
+                segment,
+                plan.fromTileSizePx,
+                plan.toTileSizePx,
+            )
             val scale = tileSize / baseTilePx.toFloat()
             val alphaFrom = 1f - t
             val alphaTo = t

@@ -87,18 +87,28 @@ internal enum class MediaGridZoomLevel(
     }
 }
 
+internal enum class MediaGridZoomRange(val lastLevel: MediaGridZoomLevel) {
+    UpToFourColumns(MediaGridZoomLevel.Days4),
+    Full(MediaGridZoomLevel.Months12),
+    ;
+
+    val maxZ = lastLevel.ordinal.toFloat()
+}
+
 /**
  * Resolves the discrete target level on pinch release using Samsung's directional hysteresis:
  * moving forward commits after 20% progress; reversing reverts until 80%.
  */
 @VisibleForTesting
-internal fun resolveSnapTarget(rawZ: Float, lastDeltaZ: Float): MediaGridZoomLevel {
+internal fun MediaGridZoomRange.resolveSnapTarget(
+    rawZ: Float,
+    lastDeltaZ: Float,
+): MediaGridZoomLevel {
     val levels = MediaGridZoomLevel.entries
-    val maxZ = levels.lastIndex.toFloat()
     val clampedZ = rawZ.coerceIn(0f, maxZ)
     if (clampedZ <= 0f) return levels.first()
-    if (clampedZ >= maxZ) return levels.last()
-    val loIdx = floor(clampedZ).toInt().coerceIn(0, levels.lastIndex - 1)
+    if (clampedZ >= maxZ) return lastLevel
+    val loIdx = floor(clampedZ).toInt()
     val hiIdx = loIdx + 1
     val t = (clampedZ - loIdx).coerceIn(0f, 1f)
     val targetIdx = if (lastDeltaZ >= 0f) {
@@ -120,9 +130,14 @@ internal class MediaGridZoomState(
     private val slotsProvider: () -> List<MediaSlot>,
     private val measured: () -> List<MeasuredGridItem>,
     private val scrollToGridItem: suspend (index: Int, offsetPx: Int) -> Unit,
+    val zoomRange: MediaGridZoomRange,
     private val groupingPolicyProvider: () -> MediaGridGroupingPolicy,
     initialLevel: MediaGridZoomLevel = MediaGridZoomLevel.Default,
 ) {
+    init {
+        require(initialLevel <= zoomRange.lastLevel)
+    }
+
     var rawZ by mutableFloatStateOf(initialLevel.ordinal.toFloat())
         private set
     var anchor by mutableStateOf(MediaGridZoomAnchor(slotIndex = 0, viewportTopPx = 0))
@@ -210,18 +225,17 @@ internal class MediaGridZoomState(
      */
     fun onPinchSpanDelta(spanDeltaPx: Float, viewportWidthPx: Float) {
         if (!spanDeltaPx.isFinite() || viewportWidthPx <= 0f) return
-        val maxZ = MediaGridZoomLevel.entries.lastIndex.toFloat()
         val stepDelta = (-spanDeltaPx / (viewportWidthPx / SpanPerLevelDivisor))
             .coerceIn(-MaxStepDeltaPerEvent, MaxStepDeltaPerEvent)
         if (stepDelta != 0f) {
             lastDeltaZ = stepDelta
         }
-        rawZ = (rawZ + stepDelta).coerceIn(-OverscrollLimit, maxZ + OverscrollLimit)
+        rawZ = (rawZ + stepDelta).coerceIn(-OverscrollLimit, zoomRange.maxZ + OverscrollLimit)
     }
 
     fun onPinchEnd() {
         if (!isPinching) return
-        val target = resolveSnapTarget(rawZ = rawZ, lastDeltaZ = lastDeltaZ)
+        val target = zoomRange.resolveSnapTarget(rawZ = rawZ, lastDeltaZ = lastDeltaZ)
         settleTo(
             target = target,
             durationMs = SnapDurationMs,
@@ -278,15 +292,16 @@ internal class MediaGridZoomState(
 internal fun rememberMediaGridZoomState(
     slots: List<MediaSlot>,
     gridState: LazyGridState,
-    groupingPolicy: MediaGridGroupingPolicy,
+    presentation: MediaGridPresentation,
 ): MediaGridZoomState {
     val scope = rememberCoroutineScope()
     val slotsState = rememberUpdatedState(slots)
-    val groupingPolicyState = rememberUpdatedState(groupingPolicy)
-    return remember(scope, gridState) {
+    val groupingPolicyState = rememberUpdatedState(presentation.groupingPolicy)
+    return remember(scope, gridState, presentation.zoomRange) {
         MediaGridZoomState(
             scope = scope,
             slotsProvider = { slotsState.value },
+            zoomRange = presentation.zoomRange,
             groupingPolicyProvider = { groupingPolicyState.value },
             measured = { gridState.measuredItems() },
             scrollToGridItem = { index, offsetPx -> gridState.scrollToItem(index, offsetPx) },
