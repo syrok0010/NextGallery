@@ -14,13 +14,14 @@ import org.junit.Test
 class LibraryHubTest {
     @get:Rule val rule = createComposeRule()
 
-    @Test fun freeSpaceActionIsVisibleButDisabled() {
+    @Test fun freeSpaceActionIsVisibleAndEnabled() {
         rule.setContent {
             NextGalleryTheme {
                 LibraryHub(
                     visible = true,
                     onDismiss = {},
                     onTransfers = {},
+                    onFreeSpace = {},
                     onRefresh = {},
                     onLogout = {},
                     logoutEnabled = true,
@@ -32,7 +33,7 @@ class LibraryHubTest {
         rule
             .onNodeWithText(string(R.string.library_hub_free_space_subtitle))
             .assertIsDisplayed()
-        rule.onNodeWithTag("library_hub_free_space").assertIsNotEnabled()
+        rule.onNodeWithTag("library_hub_free_space").assertIsEnabled()
         rule.onNodeWithText(string(R.string.action_refresh)).assertIsDisplayed()
         rule.onNodeWithText(string(R.string.action_logout)).assertIsDisplayed()
     }
@@ -44,6 +45,7 @@ class LibraryHubTest {
                     visible = true,
                     onDismiss = {},
                     onTransfers = {},
+                    onFreeSpace = {},
                     onRefresh = {},
                     onLogout = {},
                     logoutEnabled = true,
@@ -62,6 +64,7 @@ class LibraryHubTest {
                     visible = true,
                     onDismiss = {},
                     onTransfers = {},
+                    onFreeSpace = {},
                     onRefresh = { refreshes++ },
                     onLogout = {},
                     logoutEnabled = true,
@@ -115,6 +118,7 @@ class LibraryHubTest {
                     visible = true,
                     onDismiss = {},
                     onTransfers = {},
+                    onFreeSpace = {},
                     onRefresh = {},
                     onLogout = {},
                     logoutEnabled = true,

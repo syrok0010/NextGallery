@@ -261,6 +261,52 @@ internal class MediaDeletionRepository(
         }
     }
 
+    /** Records a completed permanent phone deletion and updates the local identity index. */
+    fun deleteLocalCopies(targets: DeletionTargets) {
+        if (targets.contentUris.isEmpty()) return
+        val mediaIds = targets.mediaIds.map(::MediaId)
+        mutableState.update { state ->
+            DeletionProgress(
+                queued = state.running?.queued.orEmpty() + mediaIds,
+                total = state.running?.total ?: 0,
+                processed = state.running?.processed ?: 0,
+                requests = (state.running?.requests ?: 0) + 1,
+            ).let { state.copy(running = it) }
+        }
+        scope.launch(operationParent) {
+            deletionMutex.withLock {
+                val sources = targets.phoneSources.values.toSet()
+                val result = try {
+                    updates.removeLocalCopies(sources)
+                    identities.forget(
+                        sources.map { MediaSourceIdentity(MediaSourceKind.Local, it) },
+                    )
+                    DeletionResult(phoneTrashed = sources.size, cloud = CloudDeleteResult(0, 0))
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    updates.refreshLocal()
+                    DeletionResult(
+                        phoneTrashed = 0,
+                        cloud = CloudDeleteResult(0, 0),
+                        phoneFailed = sources.size,
+                    )
+                }
+                mutableState.update { state ->
+                    state.copy(
+                        running = state.running
+                            ?.copy(
+                                queued = state.running.queued.withoutOnce(mediaIds),
+                                requests = state.running.requests - 1,
+                            )
+                            ?.takeIf { it.requests > 0 },
+                        unseen = state.unseen?.plus(result) ?: result,
+                    )
+                }
+            }
+        }
+    }
+
     /** Called once the UI has shown the result. */
     fun consume() {
         mutableState.update { it.copy(unseen = null) }
