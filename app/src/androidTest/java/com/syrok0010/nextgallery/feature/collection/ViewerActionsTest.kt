@@ -145,6 +145,7 @@ class ViewerActionsTest {
                         null
                     }
                     MediaCollectionScreen(
+                        tileActivity = { null },
                         slots = items.value.groupBy { it.dayId }.flatMap { (_, dayItems) ->
                             dayItems.mapIndexed { index, item ->
                                 MediaSlot(MediaSlotKey(item.dayId, index), item.dayId, index, item)

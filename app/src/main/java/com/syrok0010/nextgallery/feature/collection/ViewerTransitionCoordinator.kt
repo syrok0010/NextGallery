@@ -20,7 +20,7 @@ internal interface ViewerTransitionCoordinator {
 
     fun onCurrentItemChanged(mediaId: MediaId, isTimelineTargetAvailable: Boolean)
 
-    fun onTimelineMediaRevealed()
+    fun onTimelineMediaRevealed(mediaId: MediaId)
 
     fun registerTimelineTile(mediaId: MediaId, boundsProvider: () -> Rect?): () -> Unit
 
@@ -69,8 +69,8 @@ internal class DefaultViewerTransitionCoordinator(
         syncRevealTarget(mediaId, isTimelineTargetAvailable)
     }
 
-    override fun onTimelineMediaRevealed() {
-        revealMediaId = null
+    override fun onTimelineMediaRevealed(mediaId: MediaId) {
+        if (revealMediaId == mediaId) revealMediaId = null
     }
 
     override fun registerTimelineTile(mediaId: MediaId, boundsProvider: () -> Rect?): () -> Unit {
