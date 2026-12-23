@@ -22,6 +22,8 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -64,7 +66,6 @@ internal fun BoxScope.SelectionActionBar(
     val visibleActions = actions.filter { it.visibleFor(selectedItems) }
     val expandable = visibleActions.size > MAX_COLLAPSED_SLOTS
     val isExpanded = expandable && expanded
-    val placement = placeSelectionActions(visibleActions, expanded = isExpanded)
     val enabled = selectedCount > 0
     val cardColor = MaterialTheme.colorScheme.surfaceContainerHigh
 
@@ -134,6 +135,16 @@ internal fun BoxScope.SelectionActionBar(
                 }
             }
 
+            val singleAction = visibleActions.singleOrNull()
+            if (singleAction != null) {
+                SingleActionButton(singleAction, enabled) {
+                    expanded = false
+                    onPerform(singleAction)
+                }
+                return@Column
+            }
+
+            val placement = placeSelectionActions(visibleActions, expanded = isExpanded)
             val slots = buildList {
                 placement.buttons.forEach { add(ActionSlot.Item(it)) }
                 if (placement.overflow.isNotEmpty()) {
@@ -233,6 +244,28 @@ private fun SelectedPreviewStack(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun SingleActionButton(action: SelectionAction, enabled: Boolean, onClick: () -> Unit) {
+    Button(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = Modifier.fillMaxWidth(),
+        colors = if (action.isDestructive && !action.isPrimary) {
+            ButtonDefaults.buttonColors(
+                containerColor = MaterialTheme.colorScheme.errorContainer,
+                contentColor = MaterialTheme.colorScheme.onErrorContainer,
+            )
+        } else {
+            ButtonDefaults.buttonColors()
+        },
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+    ) {
+        Icon(action.icon, contentDescription = null, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.size(6.dp))
+        Text(action.label, fontWeight = FontWeight.SemiBold)
     }
 }
 

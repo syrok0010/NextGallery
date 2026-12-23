@@ -47,6 +47,27 @@ class SelectionActionBarTest {
         rule.runOnIdle { assertSame(actions[1], performed) }
     }
 
+    @Test fun singleVisibleActionCentersTheLabelBesideTheIconAndPerformsOnlyThatAction() {
+        val hidden = SelectionAction(
+            icon = ColorPainter(Color.Black),
+            label = "В облако",
+            visibleFor = { false },
+        ) { _, _ -> }
+        val download = action("Скачать")
+        val performed = mutableListOf<SelectionAction>()
+        show(listOf(hidden, download), onPerform = { performed += it })
+
+        rule.onNodeWithText(hidden.label).assertDoesNotExist()
+        val button = rule.onNodeWithText(download.label)
+        val label = rule.onNodeWithText(download.label, useUnmergedTree = true)
+        val buttonCenter = button.fetchSemanticsNode().boundsInRoot.center
+        val labelCenter = label.fetchSemanticsNode().boundsInRoot.center
+        assertEquals(buttonCenter.y, labelCenter.y, 1f)
+        assertTrue(labelCenter.x > buttonCenter.x)
+        button.performClick()
+        rule.runOnIdle { assertEquals(listOf(download), performed) }
+    }
+
     @Test fun fiveActionsExpandAndCollapseViaAllLessAndMoreTile() {
         val actions = listOf(
             action("Удалить"),
