@@ -446,6 +446,41 @@ class MediaDeletionTest {
         }
     }
 
+    @Test fun `permanent local deletion delegates confirmed sources to the local updater`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val updates = RecordingUpdates()
+            val repository = MediaDeletionRepository(
+                SessionStore(FixedCredentials(AccountCredentials("https://cloud.example", "anna", "password", "anna"))).requireCredentials(),
+                MediaLibraryIndex(),
+                CloudTrash { _, _ -> error("no cloud copy to delete") },
+                InMemoryMediaIdentityRegistry(),
+                { error("permanent deletion does not check the trash") },
+                scope,
+                updates,
+            )
+
+            repository.deleteLocalCopies(
+                DeletionTargets(
+                    contentUris = listOf("content://media/external/images/media/5"),
+                    fileIds = emptyList(),
+                    phoneSources = mapOf("content://media/external/images/media/5" to "source-5"),
+                    mediaIds = listOf("phone-5"),
+                ),
+            )
+
+            val result = withTimeout(5_000) {
+                repository.state.map { it.unseen }.filterNotNull().first()
+            }
+            assertEquals(1, result.phoneTrashed)
+            assertEquals(setOf("source-5"), updates.local)
+            withTimeout(5_000) { repository.state.first { it.running == null } }
+            assertEquals(null, repository.state.value.running)
+        } finally {
+            scope.cancel()
+        }
+    }
+
     @Test fun `an unreadable phone trash check counts the confirmed copies as trashed`() = runBlocking {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         try {

@@ -32,6 +32,7 @@ internal fun LibraryHeader(
     navigator: AppNavigator = koinInject(),
     title: String? = null,
     visible: Boolean = true,
+    titleAction: @Composable (() -> Unit)? = null,
 ) {
     AnimatedVisibility(
         visible = visible,
@@ -68,6 +69,7 @@ internal fun LibraryHeader(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
+            titleAction?.invoke()
         }
     }
 }

@@ -50,6 +50,7 @@ internal fun LibraryHub(
     visible: Boolean,
     onDismiss: () -> Unit,
     onTransfers: () -> Unit,
+    onFreeSpace: () -> Unit,
     onRefresh: () -> Unit,
     onLogout: () -> Unit,
     logoutEnabled: Boolean,
@@ -146,8 +147,7 @@ internal fun LibraryHub(
                         subtitle = stringResource(R.string.library_hub_free_space_subtitle),
                         color = MaterialTheme.colorScheme.surfaceContainer,
                         contentColor = MaterialTheme.colorScheme.onSurface,
-                        onClick = {},
-                        enabled = false,
+                        onClick = onFreeSpace,
                         testTag = "library_hub_free_space",
                     )
                 }
