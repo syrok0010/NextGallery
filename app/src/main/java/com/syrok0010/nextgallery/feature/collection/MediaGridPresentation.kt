@@ -5,6 +5,7 @@ internal fun interface MediaGridGroupingPolicy {
 }
 
 internal class MediaGridPresentation(
+    val zoomRange: MediaGridZoomRange,
     val groupingPolicy: MediaGridGroupingPolicy,
     val tileContentFactory: MediaTileContentFactory,
 )

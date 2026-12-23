@@ -4,6 +4,7 @@ import com.syrok0010.nextgallery.core.media.MediaItem
 
 internal fun timelineMediaGridPresentation(tileActivity: (MediaItem) -> MediaTileActivity?) =
     MediaGridPresentation(
+        zoomRange = MediaGridZoomRange.Full,
         groupingPolicy = TimelineMediaGridGroupingPolicy,
         tileContentFactory = TimelineMediaTileContentFactory(tileActivity),
     )

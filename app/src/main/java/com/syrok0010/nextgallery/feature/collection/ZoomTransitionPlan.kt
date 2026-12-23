@@ -89,12 +89,12 @@ private fun tileWidthForColumns(
  * snapping onto an integer level never swaps the composed plan right before handoff.
  */
 @VisibleForTesting
-internal fun resolveZoomSegment(
+internal fun MediaGridZoomRange.resolveZoomSegment(
     rawZ: Float,
     previousSegment: Int?,
     preferLowerAtBoundary: Boolean = false,
 ): Int {
-    val lastSegment = MediaGridZoomLevel.entries.lastIndex - 1
+    val lastSegment = lastLevel.ordinal - 1
     if (previousSegment != null) {
         val minAllowed = if (previousSegment == 0) {
             Float.NEGATIVE_INFINITY
@@ -109,7 +109,6 @@ internal fun resolveZoomSegment(
         if (rawZ in minAllowed..maxAllowed) return previousSegment
     }
 
-    val maxZ = MediaGridZoomLevel.entries.lastIndex.toFloat()
     val effectiveZ = if (preferLowerAtBoundary && rawZ > 0f && rawZ <= maxZ) {
         (rawZ - SegmentBoundaryEpsilon * 2f).coerceAtLeast(0f)
     } else {
@@ -119,13 +118,12 @@ internal fun resolveZoomSegment(
 }
 
 @VisibleForTesting
-internal fun zoomTileSizePx(
+internal fun MediaGridZoomRange.zoomTileSizePx(
     rawZ: Float,
     segment: Int,
     fromTileSizePx: Float,
     toTileSizePx: Float,
 ): Float {
-    val maxZ = MediaGridZoomLevel.entries.lastIndex.toFloat()
     val t = (rawZ - segment.toFloat()).coerceIn(0f, 1f)
     var tileSize = lerp(fromTileSizePx, toTileSizePx, t)
     if (rawZ < 0f) {
