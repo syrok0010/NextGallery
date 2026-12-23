@@ -28,6 +28,7 @@ class LogoutMenuTest {
                         hubOpen.value = false
                         navigator.open(NextGalleryRoute.Transfers)
                     },
+                    onFreeSpace = {},
                     onRefresh = {},
                     onLogout = {},
                     logoutEnabled = true,
@@ -51,6 +52,7 @@ class LogoutMenuTest {
                     visible = true,
                     onDismiss = {},
                     onTransfers = {},
+                    onFreeSpace = {},
                     onRefresh = {},
                     onLogout = { logouts++ },
                     logoutEnabled = !running.value,

@@ -32,6 +32,7 @@ internal fun LibraryScreenScaffold(
     isSubscreen: Boolean = false,
     title: String? = null,
     scrolled: Boolean = false,
+    titleAction: @Composable (() -> Unit)? = null,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val operations = LocalOperationStatus.current
@@ -54,6 +55,7 @@ internal fun LibraryScreenScaffold(
                 isSubscreen = isSubscreen,
                 title = title,
                 visible = !scrolled || isSubscreen,
+                titleAction = titleAction,
             )
         }
         AnimatedVisibility(
