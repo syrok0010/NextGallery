@@ -1,35 +1,27 @@
 package com.syrok0010.nextgallery.app.ui
 
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -75,11 +67,9 @@ internal fun FreeSpaceScreen(
     deletion: MediaDeletionRepository = koinInject(),
 ) {
     val items by library.state.collectAsStateWithLifecycle()
-    var sortName by androidx.compose.runtime.saveable.rememberSaveable {
-        mutableStateOf(FreeSpaceSort.SizeDescending.name)
-    }
-    val sort = remember(sortName) { FreeSpaceSort.valueOf(sortName) }
+    var sort by rememberSaveable { mutableStateOf(FreeSpaceSort.SizeDescending) }
     val candidates = remember(items, sort) { sortFreeSpaceCandidates(items.values, sort) }
+    val totalBytes = remember(candidates) { candidates.sumOf { it.localCopy?.sizeBytes ?: 0L } }
     val slots = remember(candidates) { candidates.toFreeSpaceSlots() }
     val selection = rememberMediaSelection()
     val selectedItems = remember(candidates, selection.selectedIds) {
@@ -151,8 +141,12 @@ internal fun FreeSpaceScreen(
         Box(Modifier.fillMaxSize()) {
             Column(Modifier.fillMaxSize()) {
                 if (candidates.isNotEmpty()) {
-                    FreeSpaceSummary(candidates)
-                    FreeSpaceSortChips(sort = sort, onSort = { sortName = it.name })
+                    FreeSpaceSummary(
+                        sizeBytes = totalBytes,
+                        count = candidates.size,
+                        sort = sort,
+                        onSort = { sort = it },
+                    )
                 }
                 Box(Modifier.weight(1f)) {
                     MediaGridPanel(
@@ -171,81 +165,6 @@ internal fun FreeSpaceScreen(
                     onPerform = { it.perform(selectedItems, selection::clear) },
                     selectedItems = selectedItems,
                 )
-            }
-        }
-    }
-
-}
-
-@Composable
-private fun FreeSpaceSummary(candidates: List<MediaItem>) {
-    val total = candidates.sumOf { it.localCopy?.sizeBytes ?: 0L }.formatBytes()
-    Surface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 14.dp, vertical = 4.dp),
-        shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.surfaceContainer,
-    ) {
-        Row(
-            Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(
-                painter = androidx.compose.ui.res.painterResource(R.drawable.ic_cloud_done),
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(16.dp),
-            )
-            Spacer(Modifier.size(5.dp))
-            Text(
-                stringResource(R.string.free_space_cloud_copy),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.primary,
-            )
-            Spacer(Modifier.weight(1f))
-            Text(
-                "${stringResource(R.string.free_space_available)}: $total (${candidates.size})",
-                style = MaterialTheme.typography.bodyMedium,
-            )
-        }
-    }
-}
-
-@Composable
-private fun FreeSpaceSortChips(sort: FreeSpaceSort, onSort: (FreeSpaceSort) -> Unit) {
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 14.dp, vertical = 2.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        FreeSpaceSort.entries.forEach { option ->
-            Surface(
-                onClick = { onSort(option) },
-                shape = RoundedCornerShape(8.dp),
-                color = if (option == sort) {
-                    MaterialTheme.colorScheme.secondaryContainer
-                } else {
-                    Color.Transparent
-                },
-                contentColor = if (option == sort) {
-                    MaterialTheme.colorScheme.onSecondaryContainer
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                },
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-            ) {
-                Row(
-                    Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    if (option == sort) {
-                        Icon(Icons.Default.Check, null, Modifier.size(13.dp))
-                        Spacer(Modifier.size(3.dp))
-                    }
-                    Text(stringResource(option.label), style = MaterialTheme.typography.labelMedium)
-                }
             }
         }
     }
@@ -296,13 +215,6 @@ private fun List<MediaItem>.toFreeSpaceSlots(): List<MediaSlot> {
         MediaSlot(MediaSlotKey(item.dayId, index), item.dayId, index, item)
     }
 }
-
-private val FreeSpaceSort.label: Int
-    get() = when (this) {
-        FreeSpaceSort.SizeDescending -> R.string.free_space_sort_size
-        FreeSpaceSort.DateOldest -> R.string.free_space_sort_oldest
-        FreeSpaceSort.DateNewest -> R.string.free_space_sort_newest
-    }
 
 private fun Long?.formatDate(formatter: DateTimeFormatter): String =
     this?.let {

@@ -88,9 +88,14 @@
     <string name="library_hub_refresh_subtitle">Перечитать медиатеку</string>
     <string name="library_hub_logout_subtitle">Сбросить данные приложения</string>
     <string name="free_space_title">Освободить место</string>
-    <string name="free_space_summary">Можно освободить %2$s в %1$d объектах</string>
+    <plurals name="free_space_summary">
+        <item quantity="one">%1$s · %2$d файл</item>
+        <item quantity="few">%1$s · %2$d файла</item>
+        <item quantity="many">%1$s · %2$d файлов</item>
+        <item quantity="other">%1$s · %2$d файла</item>
+    </plurals>
+    <string name="free_space_summary_compact">%1$s (%2$d)</string>
     <string name="free_space_cloud_copy">В Nextcloud</string>
-    <string name="free_space_available">Доступно</string>
     <string name="free_space_empty_title">Место освобождено</string>
     <string name="free_space_empty_message">На телефоне не осталось локальных копий с подтверждённой облачной копией.</string>
     <string name="free_space_selected_count">Выбрано: %1$d объектов</string>
@@ -100,8 +105,12 @@
     <string name="free_space_action">Освободить %1$s</string>
     <string name="free_space_select_all">Выделить все</string>
     <string name="free_space_clear_all">Снять выделение</string>
-    <string name="free_space_sort">Сортировка</string>
-    <string name="free_space_sort_size">Сначала большие</string>
+    <string name="free_space_sort">Сортировка: %1$s</string>
+    <string name="free_space_sort_by_size">По размеру</string>
+    <string name="free_space_sort_size_compact">Размер ↓</string>
+    <string name="free_space_sort_oldest_compact">Старые</string>
+    <string name="free_space_sort_newest_compact">Новые</string>
+    <string name="free_space_sort_size">Сначала крупные</string>
     <string name="free_space_sort_oldest">Сначала старые</string>
     <string name="free_space_sort_newest">Сначала новые</string>
     <string name="free_space_date_pattern">d MMM yyyy</string>
