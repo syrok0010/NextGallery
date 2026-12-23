@@ -47,15 +47,12 @@ import com.syrok0010.nextgallery.feature.collection.rememberMediaSelection
 import com.syrok0010.nextgallery.feature.deletion.FreeSpaceSelection
 import com.syrok0010.nextgallery.feature.deletion.FreeSpaceSort
 import com.syrok0010.nextgallery.feature.deletion.MediaDeletionRepository
-import com.syrok0010.nextgallery.feature.deletion.freeSpaceDateEpochSeconds
 import com.syrok0010.nextgallery.feature.deletion.freeSpaceDeleteChunks
 import com.syrok0010.nextgallery.feature.deletion.PhoneDeletionMode
 import com.syrok0010.nextgallery.feature.deletion.rememberPhoneDeletionAction
 import com.syrok0010.nextgallery.feature.deletion.sortFreeSpaceCandidates
 import com.syrok0010.nextgallery.feature.library.MediaLibraryIndex
 import com.syrok0010.nextgallery.core.ui.rememberDateFormatter
-import java.time.Instant
-import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import org.koin.compose.koinInject
@@ -200,9 +197,7 @@ private class FreeSpaceTileContentFactory(
         val local = item.localCopy ?: return MediaTileContent()
         return MediaTileContent(
             primaryText = local.sizeBytes.formatBytes(),
-            secondaryText = item.freeSpaceDateEpochSeconds()
-                .formatDate(dateFormatter)
-                .takeIf { showDateOnTile },
+            secondaryText = if (showDateOnTile) item.day.format(dateFormatter) else null,
         )
     }
 }
@@ -215,11 +210,6 @@ private fun List<MediaItem>.toFreeSpaceSlots(): List<MediaSlot> {
         MediaSlot(MediaSlotKey(item.dayId, index), item.dayId, index, item)
     }
 }
-
-private fun Long?.formatDate(formatter: DateTimeFormatter): String =
-    this?.let {
-        Instant.ofEpochSecond(it).atZone(ZoneId.systemDefault()).toLocalDate().format(formatter)
-    } ?: "—"
 
 internal fun Long.formatBytes(): String {
     if (this < 1_000L) return "$this B"

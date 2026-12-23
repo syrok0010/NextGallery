@@ -22,31 +22,24 @@ internal data class FreeSpaceSelection(val items: List<MediaItem>) {
 internal fun freeSpaceCandidates(items: Collection<MediaItem>): List<MediaItem> =
     items.filter { it.localCopy != null && it.remoteCopy != null }
 
-internal fun MediaItem.freeSpaceDateEpochSeconds(): Long? =
-    takenAtEpochSeconds ?: localCopy?.modifiedAtEpochSeconds
-
 internal fun sortFreeSpaceCandidates(
     items: Collection<MediaItem>,
     sort: FreeSpaceSort,
-): List<MediaItem> =
-    freeSpaceCandidates(items).sortedWith(
-        when (sort) {
-            FreeSpaceSort.SizeDescending ->
-                compareByDescending<MediaItem> { it.localCopy?.sizeBytes ?: 0L }
-                    .thenByDescending { it.freeSpaceDateEpochSeconds() ?: Long.MIN_VALUE }
-                    .thenBy { it.mediaId.value }
+): List<MediaItem> {
+    val largestFirst = compareByDescending<MediaItem> { it.localCopy?.sizeBytes }
+    val newestFirst = compareByDescending<MediaItem> { it.dayId }
+        .thenByDescending { it.takenAtEpochSeconds }
+    val order = when (sort) {
+        FreeSpaceSort.SizeDescending -> largestFirst.then(newestFirst)
 
-            FreeSpaceSort.DateOldest ->
-                compareBy<MediaItem> { it.freeSpaceDateEpochSeconds() ?: Long.MAX_VALUE }
-                    .thenByDescending { it.localCopy?.sizeBytes ?: 0L }
-                    .thenBy { it.mediaId.value }
+        FreeSpaceSort.DateNewest -> newestFirst.then(largestFirst)
 
-            FreeSpaceSort.DateNewest ->
-                compareByDescending<MediaItem> { it.freeSpaceDateEpochSeconds() ?: Long.MIN_VALUE }
-                    .thenByDescending { it.localCopy?.sizeBytes ?: 0L }
-                    .thenBy { it.mediaId.value }
-        },
-    )
+        FreeSpaceSort.DateOldest -> compareBy<MediaItem> { it.dayId }
+            .thenBy(nullsLast(), MediaItem::takenAtEpochSeconds)
+            .then(largestFirst)
+    }
+    return freeSpaceCandidates(items).sortedWith(order.thenBy { it.mediaId.value })
+}
 
 internal fun freeSpaceDeleteChunks(
     items: Collection<MediaItem>,
