@@ -2,9 +2,7 @@ package com.syrok0010.nextgallery.feature.library
 
 import com.syrok0010.nextgallery.core.media.MediaAssetRef
 import com.syrok0010.nextgallery.core.media.MediaId
-import com.syrok0010.nextgallery.core.media.MediaItem
 import com.syrok0010.nextgallery.core.network.memories.MemoriesPhotoDto
-import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -22,33 +20,52 @@ class MediaLibraryProjectionTest {
         assetRef = MediaAssetRef.LocalContent("content://media/external/images/media/7", 100, 1),
     )
 
-    @Test fun `album metadata enriches a local slot without moving it or adding slots`() =
-        runTest {
-            val outside = remote.copy(
-                mediaId = MediaId("outside"),
-                assetRef = MediaAssetRef.MemoriesFile(7),
-            )
-            val library = projectMediaLibrary(listOf(local), emptyList())
-                .withObservedCopies(listOf(remote.copy(isFavorite = true), outside))
-            val combined = MediaAssetRef.LocalFirst(
-                local.assetRef as MediaAssetRef.LocalContent,
-                remote.assetRef as MediaAssetRef.MemoriesFile,
-            )
-            assertEquals(
-                remote.copy(assetRef = combined, isFavorite = true),
-                library.byId[remote.mediaId],
-            )
-            assertEquals(outside, library.byId[outside.mediaId])
-            assertEquals(listOf(local.copy(assetRef = combined, isFavorite = true)), library.items)
-        }
+    @Test fun `album metadata enriches a local slot without moving it or adding slots`() {
+        val outside = remote.copy(
+            mediaId = MediaId("outside"),
+            assetRef = MediaAssetRef.MemoriesFile(7),
+        )
+        val updated = remote.copy(etag = "album", isFavorite = true)
+        val library = MediaLibraryProjection().project(
+            listOf(local),
+            mapOf(42L to updated, 7L to outside),
+            emptyList(),
+        )
+        val combined = MediaAssetRef.LocalFirst(
+            local.assetRef as MediaAssetRef.LocalContent,
+            remote.assetRef as MediaAssetRef.MemoriesFile,
+        )
+        assertEquals(
+            updated.copy(assetRef = combined),
+            library.byId[remote.mediaId],
+        )
+        assertEquals(outside, library.byId[outside.mediaId])
+        assertEquals(
+            listOf(local.copy(assetRef = combined, isFavorite = true, etag = "album")),
+            library.items,
+        )
+    }
 
-    @Test fun `losing phone access keeps an observed copy outside the timeline`() =
-        runTest {
-            val library = projectMediaLibrary(
-                emptyList(),
-                emptyList(),
-            ).withObservedCopies(listOf(remote))
-            assertTrue(library.items.isEmpty())
-            assertEquals(remote, library.byId[remote.mediaId])
-        }
+    @Test fun `metadata changes reach the index and existing slots with the same membership`() {
+        val projection = MediaLibraryProjection()
+        val locals = listOf(local)
+        val slots = listOf(42L)
+        val initial = projection.project(locals, mapOf(42L to remote), slots)
+        val changed = remote.copy(etag = "new", isFavorite = true)
+        val updated = projection.project(locals, mapOf(42L to changed), slots)
+        val item = initial.items.single().copy(etag = "new", isFavorite = true)
+        assertEquals(item, updated.byFileId[42L])
+        assertEquals(item, updated.byId[local.mediaId])
+        assertEquals(item, updated.items.single())
+    }
+
+    @Test fun `losing phone access keeps an observed copy outside the timeline`() {
+        val library = MediaLibraryProjection().project(
+            emptyList(),
+            mapOf(42L to remote),
+            emptyList(),
+        )
+        assertTrue(library.items.isEmpty())
+        assertEquals(remote, library.byId[remote.mediaId])
+    }
 }

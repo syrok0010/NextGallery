@@ -21,7 +21,7 @@ class CloudCatalogTest {
         source.details = emptyList()
         catalog.refresh()
         runCurrent()
-        assertSame(original, catalog.state.value.outsideTimeline().single())
+        assertSame(original, catalog.state.value.files.values.single())
         assertEquals(setOf(1L), catalog.state.value.files.keys)
     }
 
@@ -36,7 +36,7 @@ class CloudCatalogTest {
         val observed = catalog.state.value
         assertSame(original, observed.files[1L])
         assertEquals(listOf(1L), observed.timeline!!.fileIds)
-        assertEquals(listOf(album), observed.outsideTimeline())
+        assertEquals(album, observed.files[2L])
 
         source.details = listOf(mediaItem(3L, 10))
         catalog.refresh()
@@ -49,7 +49,23 @@ class CloudCatalogTest {
         assertEquals(setOf(1L, 2L), catalog.state.value.files.keys)
         catalog.removeFiles(setOf(1L, 2L))
         assertTrue(catalog.state.value.files.isEmpty())
-        assertTrue(catalog.state.value.outsideTimeline().isEmpty())
+    }
+
+    @Test fun `upload assigns an existing slot to the phone while preserving all server fields`() = runTest {
+        val catalog = workflow(Source())
+        runCurrent()
+        val before = catalog.state.value
+        val server = before.files.getValue(1L)
+        val phone = server.copy(
+            mediaId = MediaId("phone"),
+            displayName = "local.jpg",
+            etag = null,
+            assetRef = MediaAssetRef.LocalContent("content://phone", null, 1),
+        )
+        catalog.recordUpload(phone, 1L)
+        val after = catalog.state.value
+        assertSame(before.timeline, after.timeline)
+        assertEquals(server.copy(mediaId = phone.mediaId), after.timelineItems().single())
     }
 
     @Test fun `refresh keeps the visible day while loading and on error until details replace it`() = runTest {

@@ -3,11 +3,10 @@ package com.syrok0010.nextgallery.app.library
 import com.syrok0010.nextgallery.core.media.localCopy
 import com.syrok0010.nextgallery.feature.deletion.DeletionUpdates
 import com.syrok0010.nextgallery.feature.library.LocalLibraryStatus
+import com.syrok0010.nextgallery.feature.library.MediaLibraryProjection
 import com.syrok0010.nextgallery.feature.library.local.LocalMediaIndexState
 import com.syrok0010.nextgallery.feature.library.local.LocalMediaPermissionMode
 import com.syrok0010.nextgallery.feature.library.local.LocalMediaSource
-import com.syrok0010.nextgallery.feature.library.projectMediaLibrary
-import com.syrok0010.nextgallery.feature.library.withObservedCopies
 import com.syrok0010.nextgallery.feature.timeline.CloudCatalog
 import com.syrok0010.nextgallery.feature.timeline.CloudCatalogState
 import kotlinx.coroutines.Dispatchers
@@ -21,7 +20,6 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.transformLatest
 import kotlinx.coroutines.launch
@@ -69,18 +67,15 @@ internal class MediaLibraryCoordinator(
                     .onEach { store.publishLocalStatus(it.toLibraryStatus()) }
                     .map { it.items }
                     .distinctUntilChanged { a, b -> a === b }
-                // Resolving identity is expensive. Album pages and loading status do not change it.
-                val timelines = cloud.state
-                    .distinctUntilChanged { a, b -> a.timeline === b.timeline }
-                val base = combine(timelines, localItems) { remote, items -> remote to items }
-                    .mapLatest { (remote, items) ->
-                        remote.timeline to projectMediaLibrary(items, remote.timelineItems())
-                    }.flowOn(Dispatchers.Default)
+                val projection = MediaLibraryProjection()
                 val media = cloud.state.distinctUntilChanged(CloudCatalogState::sameMedia)
-                val projected = combine(media, base) { remote, (timeline, library) ->
-                    if (remote.timeline !== timeline) return@combine null
-                    remote to library.withObservedCopies(remote.outsideTimeline())
-                }.filterNotNull().flowOn(Dispatchers.Default)
+                val projected = combine(media, localItems) { remote, items ->
+                    remote to projection.project(
+                        items,
+                        remote.files,
+                        remote.timeline?.fileIds.orEmpty(),
+                    )
+                }.flowOn(Dispatchers.Default)
                 combine(cloud.state, projected) { remote, (source, library) ->
                     if (!remote.sameMedia(source)) return@combine null
                     if (!remote.sameMedia(cloud.state.value)) return@combine null
@@ -109,7 +104,7 @@ internal class MediaLibraryCoordinator(
         val local = store.current.byId.values.firstOrNull {
             it.localCopy?.contentUri == uri
         } ?: return
-        if (local.remoteFileId == null) cloud.recordUpload(local, fileId)
+        cloud.recordUpload(local, fileId)
     }
 
     fun refreshAll() {

@@ -1,5 +1,6 @@
 package com.syrok0010.nextgallery.feature.timeline
 
+import com.syrok0010.nextgallery.core.media.MediaAssetRef
 import com.syrok0010.nextgallery.core.media.MediaItem
 
 /** Only loaded slots need an ID. Day counts supply the remaining placeholders. */
@@ -25,8 +26,15 @@ internal data class CloudCatalogState(
 
     fun timelineItems(): List<MediaItem> = timeline?.fileIds.orEmpty().map(files::getValue)
 
-    fun outsideTimeline(): List<MediaItem> =
-        retainedIds.filterNot { it in timeline?.membership.orEmpty() }.map(files::getValue)
+    fun linkUpload(local: MediaItem, fileId: Long): CloudCatalogState {
+        val known = files[fileId]
+        val remote = when {
+            known == null -> local.copy(assetRef = MediaAssetRef.MemoriesFile(fileId))
+            known.mediaId == local.mediaId -> known
+            else -> known.copy(mediaId = local.mediaId)
+        }
+        return copy(files = files + (fileId to remote), retainedIds = retainedIds + fileId)
+    }
 
     fun retain(ids: Set<Long>): CloudCatalogState =
         copy(retainedIds = retainedIds + ids.filter(files::containsKey))

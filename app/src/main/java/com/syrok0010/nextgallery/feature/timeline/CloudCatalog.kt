@@ -1,6 +1,5 @@
 package com.syrok0010.nextgallery.feature.timeline
 
-import com.syrok0010.nextgallery.core.media.MediaAssetRef
 import com.syrok0010.nextgallery.core.media.MediaItem
 import com.syrok0010.nextgallery.core.session.AccountCredentials
 import com.syrok0010.nextgallery.feature.library.AlbumFiles
@@ -66,12 +65,7 @@ internal class CloudCatalog(
 
     /** The receipt supplies an exact link but must never replace server metadata. */
     fun recordUpload(local: MediaItem, fileId: Long) {
-        mutableState.update { current ->
-            val remote = current.files[fileId] ?: local.copy(
-                assetRef = MediaAssetRef.MemoriesFile(fileId),
-            )
-            current.observe(listOf(remote))
-        }
+        mutableState.update { it.linkUpload(local, fileId) }
     }
 
     fun removeFiles(fileIds: Set<Long>) {
