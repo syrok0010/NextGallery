@@ -13,12 +13,10 @@ internal object TimelineMediaGridGroupingPolicy : MediaGridGroupingPolicy {
 internal class MediaGridPresentation(
     val groupingPolicy: MediaGridGroupingPolicy,
     val tileContentFactory: MediaTileContentFactory,
-    val tileActivity: ((MediaItem) -> MediaTileActivity?)? = null,
 )
 
 internal fun timelineMediaGridPresentation(tileActivity: (MediaItem) -> MediaTileActivity?) =
     MediaGridPresentation(
         groupingPolicy = TimelineMediaGridGroupingPolicy,
-        tileContentFactory = TimelineMediaTileContentFactory,
-        tileActivity = tileActivity,
+        tileContentFactory = TimelineMediaTileContentFactory(tileActivity),
     )
