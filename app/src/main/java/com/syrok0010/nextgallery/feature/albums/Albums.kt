@@ -17,8 +17,6 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.emitAll
@@ -47,14 +45,34 @@ internal class Albums(
 ) : OperationStatusSource {
     private val mutations = Mutex()
     private val catalogRefreshes = MutableStateFlow(0)
-    private val mutableCatalog = MutableStateFlow(AlbumsUiState())
+    private val remoteCatalog = MutableStateFlow(AlbumSourceState())
     private val entries = mutableMapOf<AlbumLocation.Remote, Entry>()
     private val additionState = MutableStateFlow<AlbumAdditionState>(AlbumAdditionState.Idle)
     private var additionJob: Job? = null
     private val removalState = MutableStateFlow<AlbumRemovalState>(AlbumRemovalState.Idle)
     private var removalJob: Job? = null
 
-    val catalog: StateFlow<AlbumsUiState> = mutableCatalog.asStateFlow()
+    val catalog: StateFlow<AlbumsUiState> = combine(
+        remoteCatalog,
+        library.changes,
+        library.localStatus,
+    ) { current, known, status ->
+        val local = if (!status.hasAccess) {
+            AlbumSourceState()
+        } else {
+            AlbumSourceState(
+                items = localAlbumSummaries(known.byId.values),
+                loading = status.loading,
+                failed = status.failed,
+            )
+        }
+        val albums = current.items.map { album ->
+            val cover = album.cover as? AlbumCover.Remote ?: return@map album
+            val file = known.byFileId[cover.fileId] ?: return@map album
+            album.copy(cover = cover.copy(etag = file.etag))
+        }
+        AlbumsUiState(current.copy(items = albums), local, status.hasAccess)
+    }.stateIn(scope, SharingStarted.Eagerly, AlbumsUiState())
     val state: StateFlow<AlbumsUiState> get() = catalog
     val adding: StateFlow<Boolean> = additionState
         .map { it is AlbumAdditionState.Running }
@@ -86,20 +104,6 @@ internal class Albums(
     init {
         scope.launch {
             catalogRefreshes.collectLatest { loadRemoteCatalog() }
-        }
-        scope.launch {
-            combine(library.changes, library.localStatus) { known, status ->
-                val local = if (!status.hasAccess) {
-                    AlbumSourceState()
-                } else {
-                    AlbumSourceState(
-                        items = localAlbumSummaries(known.byId.values),
-                        loading = status.loading,
-                        failed = status.failed,
-                    )
-                }
-                mutableCatalog.update { it.copy(local = local, localAccess = status.hasAccess) }
-            }.collect()
         }
     }
 
@@ -414,15 +418,15 @@ internal class Albums(
         val stream = remote.loadContents(location)
         entry.job = scope.launch {
             try {
-                var latest = entry.state.value.fileIds
+                val received = linkedSetOf<Long>()
                 stream.collect { batch ->
                     if (entry.generation != generation) return@collect
                     files.observeAlbum(batch.items)
-                    latest = batch.items.map { requireNotNull(it.remoteFileId) }.distinct()
+                    batch.items.mapTo(received) { requireNotNull(it.remoteFileId) }
                     if (!hadItems) {
                         entry.state.value = Membership(
-                            fileIds = latest,
-                            total = maxOf(batch.total, latest.size),
+                            fileIds = received.toList(),
+                            total = maxOf(batch.total, received.size),
                             loading = true,
                         )
                     }
@@ -430,6 +434,7 @@ internal class Albums(
                 if (entry.generation == generation) {
                     entry.loaded = true
                     entry.stale = false
+                    val latest = received.toList()
                     entry.state.value = Membership(latest)
                     updateCatalogSummary(location, latest)
                 }
@@ -444,16 +449,16 @@ internal class Albums(
     }
 
     private fun updateCatalogSummary(location: AlbumLocation.Remote, fileIds: List<Long>) {
-        mutableCatalog.update { current ->
-            val updated = current.remote.items.map { album ->
+        remoteCatalog.update { current ->
+            val updated = current.items.map { album ->
                 if (album.location == location) album.withContents(fileIds) else album
             }
-            current.copy(remote = current.remote.copy(items = updated))
+            current.copy(items = updated)
         }
     }
 
     private suspend fun loadRemoteCatalog() {
-        mutableCatalog.update { it.copy(remote = it.remote.copy(loading = true, failed = false)) }
+        remoteCatalog.update { it.copy(loading = true, failed = false) }
         try {
             val result = remote.loadCatalog()
             val synced = result.albums.map { album ->
@@ -463,17 +468,11 @@ internal class Albums(
                 } ?: return@map album
                 album.withContents(cached.state.value.fileIds)
             }
-            mutableCatalog.update {
-                it.copy(remote = AlbumSourceState(synced, supported = result.supported))
-            }
+            remoteCatalog.value = AlbumSourceState(synced, supported = result.supported)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
-            mutableCatalog.update {
-                it.copy(
-                    remote = it.remote.copy(loading = false, failed = true),
-                )
-            }
+            remoteCatalog.update { it.copy(loading = false, failed = true) }
         }
     }
 
@@ -481,9 +480,7 @@ internal class Albums(
         val previous = cover as? AlbumCover.Remote
         val id = previous?.fileId?.takeIf { it in fileIds } ?: fileIds.firstOrNull()
         val next = id?.let {
-            val previousTag = previous?.takeIf { it.fileId == id }?.etag
-            val etag = library.findByRemoteFileId(it)?.etag ?: previousTag
-            AlbumCover.Remote(it, etag)
+            previous?.takeIf { it.fileId == id } ?: AlbumCover.Remote(it, null)
         }
         return copy(count = fileIds.size, cover = next)
     }

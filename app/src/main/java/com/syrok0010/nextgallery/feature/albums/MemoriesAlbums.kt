@@ -1,7 +1,6 @@
 package com.syrok0010.nextgallery.feature.albums
 
 import com.syrok0010.nextgallery.core.media.MediaIdentityRegistry
-import com.syrok0010.nextgallery.core.media.MediaItem
 import com.syrok0010.nextgallery.core.network.dav.AddToAlbumResult
 import com.syrok0010.nextgallery.core.network.dav.AlbumPath
 import com.syrok0010.nextgallery.core.network.dav.CreateAlbumResult
@@ -84,29 +83,12 @@ internal class MemoriesAlbums(
         flow {
             val days = memories.albumDays(location.clusterId).distinctBy { it.dayid }
             val total = days.sumOf { it.count }
-            val items = linkedMapOf<Long, MediaItem>()
-            suspend fun add(photos: List<MemoriesPhotoDto>) {
-                ingestRemotePhotos(photos, identities).forEach { item ->
-                    item.remoteFileId?.let { items[it] = item }
-                }
-            }
+            suspend fun batch(photos: List<MemoriesPhotoDto>) =
+                AlbumContentsBatch(ingestRemotePhotos(photos, identities), total)
 
-            fun batch() =
-                AlbumContentsBatch(
-                    items.values
-                        .sortedWith(
-                            compareByDescending<MediaItem> { it.dayId }
-                                .thenByDescending { it.takenAtEpochSeconds }
-                                .thenByDescending { it.remoteFileId },
-                        ).distinctBy { it.mediaId },
-                    total,
-                    items.size,
-                )
-            add(days.flatMap { it.detail })
-            emit(batch())
+            emit(batch(days.flatMap { it.detail }))
             days.filter { it.count > it.detail.size }.map { it.dayid }.chunked(10).forEach { ids ->
-                add(memories.albumPhotos(ids.joinToString(","), location.clusterId))
-                emit(batch())
+                emit(batch(memories.albumPhotos(ids.joinToString(","), location.clusterId)))
             }
         }.flowOn(Dispatchers.Default)
 

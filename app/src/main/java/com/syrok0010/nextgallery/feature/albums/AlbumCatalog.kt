@@ -63,10 +63,10 @@ internal data class AlbumsUiState(
     val items: List<AlbumSummary> get() = albumCatalog(remote.items, local.items)
 }
 
+/** Photos returned in this response only. Membership accumulates across responses. */
 internal data class AlbumContentsBatch(
     val items: List<MediaItem>,
     val total: Int,
-    val loaded: Int = items.size,
 )
 
 internal data class AlbumContentsState(
