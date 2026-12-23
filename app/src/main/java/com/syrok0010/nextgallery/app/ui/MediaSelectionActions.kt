@@ -75,6 +75,7 @@ internal fun rememberMediaActions(
     val delete = rememberDeleteAction(deletions::delete, onStarted = selection::clear)
     val actions = buildMediaActions(
         context = context,
+        favorites = rememberFavoriteActions(),
         transfers = rememberTransferActions(context, askForNotifications),
         addToAlbum = SelectionAction(
             icon = painterResource(R.drawable.ic_albums),
@@ -180,6 +181,7 @@ internal fun rememberMediaActions(
 internal fun buildMediaActions(
     context: MediaActionContext,
     transfers: TransferActions,
+    favorites: FavoriteActions,
     addToAlbum: SelectionAction,
     removeFromAlbum: SelectionAction,
     delete: SelectionAction,
@@ -203,14 +205,15 @@ internal fun buildMediaActions(
 
         is MediaActionContext.PhoneFolder -> listOfNotNull(addToAlbum, transfers.upload, delete)
     }
-    return MediaActions(selection) { item ->
+    return MediaActions(selection + listOf(favorites.add, favorites.remove)) { item ->
         if (readOnly) {
-            listOfNotNull(transfers.forViewer(item))
+            listOfNotNull(transfers.forViewer(item), favorites.forViewer(item))
         } else {
             listOfNotNull(
                 remove?.forViewer(item),
                 addToAlbum.forViewer(item),
                 transfers.forViewer(item),
+                favorites.forViewer(item),
                 delete.forViewer(item),
             )
         }

@@ -65,14 +65,23 @@ internal class MediaLibraryIndex : OperationStatusSource {
             copy(published = items.associateBy { it.mediaId })
         }
 
+    internal fun updateFavorites(fileIds: Set<Long>, favorite: Boolean) {
+        fun Map<MediaId, MediaItem>.updated() =
+            mapValues { (_, item) ->
+                if (item.remoteFileId in fileIds) item.copy(isFavorite = favorite) else item
+            }
+        update { copy(published = published.updated(), observedRemote = observedRemote.updated()) }
+    }
+
     /** Album observations change copies, not the membership or dates of timeline slots. */
     internal fun applyIndexedCopies(library: CanonicalMediaLibrary): CanonicalMediaLibrary {
         val current = synchronized(this) { snapshot }
         if (current.observedRemote.isEmpty()) return library
         val items = library.items.map { item ->
-            val copies = current.items[item.mediaId]?.assetRef as? MediaAssetRef.LocalFirst ?: return@map item
+            val indexed = current.items[item.mediaId] ?: return@map item
+            val copies = indexed.assetRef as? MediaAssetRef.LocalFirst ?: return@map item
             if (item.assetRef != copies.local) return@map item
-            item.copy(assetRef = copies)
+            item.copy(assetRef = copies, isFavorite = indexed.isFavorite)
         }
         return library.copy(items = items)
     }
@@ -116,7 +125,7 @@ internal class MediaLibraryIndex : OperationStatusSource {
                         if (item.remoteFileId !in fileIds) {
                             item
                         } else {
-                            item.localCopy?.let { item.copy(assetRef = it) }
+                            item.localCopy?.let { item.copy(assetRef = it, isFavorite = false) }
                         }
                     }.associateBy { it.mediaId },
                 observedRemote = observedRemote.filterValues { it.remoteFileId !in fileIds },
@@ -227,7 +236,13 @@ private fun LocalLibraryStatus.toOperationSnapshots(): List<OperationStatusSnaps
     } else {
         uiText(R.string.local_indexing_reindexing)
     }
-    val details = if (initial) listOf(uiText(R.string.local_indexing_one_time_note)) else emptyList()
+    val details = if (initial) {
+        listOf(
+            uiText(R.string.local_indexing_one_time_note),
+        )
+    } else {
+        emptyList()
+    }
     return listOf(
         OperationStatusSnapshot(
             kind = OperationKind.LocalIndexing,

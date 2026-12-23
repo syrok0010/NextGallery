@@ -302,6 +302,26 @@ class TimelineWorkflowTest {
         assertEquals(3, after.slots.count { it.mediaItem == null })
     }
 
+    @Test fun `a late refresh cannot undo a confirmed favorite`() = runTest {
+        val source = Source()
+        val late = CompletableDeferred<Unit>()
+        val original = timelineSnapshot(source.days, mapOf(10 to listOf(mediaItem(1, 10))), setOf(10))
+        source.initialAnswers += { original }
+        source.initialAnswers += {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { late.await() }
+            original
+        }
+        val workflow = workflow(source)
+        runCurrent()
+        workflow.refresh()
+        runCurrent()
+        source.initialFailure = true
+        workflow.updateFavorites(setOf(1L), true)
+        late.complete(Unit)
+        runCurrent()
+        assertEquals(true, workflow.state.value.snapshot?.items?.single()?.isFavorite)
+    }
+
     private fun TestScope.workflow(source: Source) =
         TimelineWorkflow(credentials(), source, backgroundScope)
 

@@ -33,9 +33,6 @@ class PhotosAlbumsDavClient(
     private val transport: NextcloudTransport,
     private val credentials: () -> AccountCredentials,
 ) {
-    private val strictClient =
-        transport.baseClient.newBuilder().followRedirects(false).followSslRedirects(false).build()
-
     suspend fun createAlbum(album: AlbumPath): CreateAlbumResult {
         val response = transport.dav(credentials(), MKCOL) { albumUrl(it, album) }
         return when {
@@ -117,7 +114,7 @@ class PhotosAlbumsDavClient(
                 encodeDav(PropFind()).toRequestBody("application/xml; charset=utf-8".toMediaType()),
             ).header("Depth", "1")
                 .build()
-            val members = strictClient.newCall(request).awaitUse { response ->
+            val members = transport.strictClient.newCall(request).awaitUse { response ->
                 if (response.code != 207) throw DavHttpException(response.code, PROPFIND)
                 response.body.byteStream().use { body ->
                     withMultistatusResponses(body) { responses ->
@@ -136,7 +133,7 @@ class PhotosAlbumsDavClient(
                                     .authenticatedRequestBuilder(account, url.toString(), "*/*")
                                     .delete()
                                     .build()
-                                strictClient.newCall(delete).awaitUse { it.isSuccessful }
+                                transport.strictClient.newCall(delete).awaitUse { it.isSuccessful }
                             } catch (cancelled: CancellationException) {
                                 throw cancelled
                             } catch (_: Exception) {

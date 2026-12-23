@@ -25,10 +25,17 @@ class NextcloudTransport(
     internal val baseClient: OkHttpClient = defaultBaseClient(),
 ) {
 
+    internal val strictClient by lazy {
+        baseClient.newBuilder().followRedirects(false).followSslRedirects(false).build()
+    }
+
     fun normalizeBaseUrl(input: String): String = normalizeServerOrigin(input) + "/"
 
-    fun authenticatedClient(credentials: AccountCredentials): OkHttpClient =
-        baseClient
+    fun authenticatedClient(
+        credentials: AccountCredentials,
+        client: OkHttpClient = baseClient,
+    ): OkHttpClient =
+        client
             .newBuilder()
             .addInterceptor { chain ->
                 val originalRequest = chain.request()

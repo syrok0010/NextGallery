@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.ResponseBody
 import okhttp3.coroutines.executeAsync
@@ -51,7 +52,7 @@ class MemoriesApiClient(
     suspend fun albums(): List<MemoriesAlbumDto> = api().albums()
 
     suspend fun imageInfo(fileId: Long, clusters: String? = null): MemoriesImageInfoDto =
-        api().imageInfo(fileId, clusters)
+        api(transport.strictClient).imageInfo(fileId, clusters)
 
     /**
      * Streams previews of [fileIds] at [width]×[height], aspect ratio kept, in server order as
@@ -135,12 +136,12 @@ class MemoriesApiClient(
             }
         }
 
-    private fun api(): MemoriesApi {
+    private fun api(client: OkHttpClient = transport.baseClient): MemoriesApi {
         val account = credentials()
         return transport
             .retrofit(
                 transport.normalizeBaseUrl(account.serverUrl),
-                transport.authenticatedClient(account),
+                transport.authenticatedClient(account, client),
             ).create(MemoriesApi::class.java)
     }
 }

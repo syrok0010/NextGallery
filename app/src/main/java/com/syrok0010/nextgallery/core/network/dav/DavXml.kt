@@ -41,6 +41,21 @@ internal data class RequestedFileProps(
     val fileId: Requested = Requested,
 )
 
+@Serializable
+@XmlSerialName("propertyupdate", DAV, "d")
+internal data class PropertyUpdate(@XmlElement val set: SetProperties)
+
+@Serializable
+@XmlSerialName("set", DAV, "d")
+internal data class SetProperties(@XmlElement val prop: FavoriteProperty)
+
+@Serializable
+@XmlSerialName("prop", DAV, "d")
+internal data class FavoriteProperty(
+    @XmlElement @XmlSerialName("favorite", OWNCLOUD, "oc")
+    val favorite: Int,
+)
+
 /** An empty element naming a property to return. */
 @Serializable
 internal data object Requested
@@ -137,6 +152,8 @@ internal data class FileProps(
     val etag: String? = null,
     @XmlElement @XmlSerialName("fileid", OWNCLOUD, "oc")
     val fileId: String? = null,
+    @XmlElement @XmlSerialName("favorite", OWNCLOUD, "oc")
+    val favorite: String? = null,
 )
 
 private val davXml = XML.v1 {
@@ -150,6 +167,9 @@ private val davXml = XML.v1 {
 }
 
 internal fun encodeDav(body: PropFind): String = davXml.encodeToString(PropFind.serializer(), body)
+
+internal fun encodeDav(body: PropertyUpdate): String =
+    davXml.encodeToString(PropertyUpdate.serializer(), body)
 
 internal fun encodeDav(body: SearchRequest): String =
     davXml.encodeToString(SearchRequest.serializer(), body)

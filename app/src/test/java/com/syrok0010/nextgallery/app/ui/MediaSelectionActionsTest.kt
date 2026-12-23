@@ -43,15 +43,15 @@ class MediaSelectionActionsTest {
             actions.filter { it.visibleFor(listOf(localOnly)) }.map { it.label },
         )
         assertEquals(
-            listOf("Delete", "To album", "Download"),
+            listOf("Delete", "To album", "Download", "Favorite"),
             actions.filter { it.visibleFor(listOf(cloudOnly)) }.map { it.label },
         )
         assertEquals(
-            listOf("Delete", "To album", "Download", "Upload"),
+            listOf("Delete", "To album", "Download", "Upload", "Favorite"),
             actions.filter { it.visibleFor(listOf(localOnly, cloudOnly)) }.map { it.label },
         )
         assertEquals(
-            listOf("Delete", "To album"),
+            listOf("Delete", "To album", "Favorite"),
             actions.filter { it.visibleFor(listOf(both)) }.map { it.label },
         )
     }
@@ -64,11 +64,11 @@ class MediaSelectionActionsTest {
         assertNotNull(forLocal[1].onClick)
 
         val forCloud = actions(cloudOnly)
-        assertEquals(listOf("To album", "Download", "Delete"), forCloud.map { it.label })
+        assertEquals(listOf("To album", "Download", "Favorite", "Delete"), forCloud.map { it.label })
         assertNotNull(forCloud[1].onClick)
 
         val forBoth = actions(both)
-        assertEquals(listOf("To album", "Everywhere", "Delete"), forBoth.map { it.label })
+        assertEquals(listOf("To album", "Everywhere", "Favorite", "Delete"), forBoth.map { it.label })
         assertNull(forBoth[1].onClick)
     }
 
@@ -96,7 +96,7 @@ class MediaSelectionActionsTest {
             ),
         )
         assertEquals(
-            listOf("Remove", "To album", "Download", "Delete"),
+            listOf("Remove", "To album", "Download", "Delete", "Favorite"),
             ownRemote.selectionActions.filter { it.visibleFor(listOf(cloudOnly)) }.map { it.label },
         )
 
@@ -110,7 +110,7 @@ class MediaSelectionActionsTest {
             ),
         )
         assertEquals(
-            listOf("Download"),
+            listOf("Download", "Favorite"),
             readOnlyRemote.selectionActions
                 .filter { it.visibleFor(listOf(cloudOnly)) }
                 .map { it.label },
@@ -124,6 +124,11 @@ class MediaSelectionActionsTest {
         assertEquals(
             listOf("To album", "Upload", "Delete"),
             folder.selectionActions.filter { it.visibleFor(listOf(localOnly)) }.map { it.label },
+        )
+        val mixed = listOf(localOnly, both.copy(isFavorite = true))
+        assertEquals(
+            listOf("To album", "Upload", "Delete", "Unfavorite"),
+            folder.selectionActions.filter { it.visibleFor(mixed) }.map { it.label },
         )
     }
 
@@ -149,7 +154,7 @@ class MediaSelectionActionsTest {
                 assertEquals(false, download in actions.selectionActions)
                 assertEquals(false, actions.viewerActions(cloudOnly).any { it.label == "Download" })
             }
-            assertEquals(emptyList<SelectionAction>(), actionsFor(shared, mode).selectionActions)
+            assertEquals(listOf("Favorite"), actionsFor(shared, mode).selectionActions.filter { it.visibleFor(listOf(cloudOnly)) }.map { it.label })
         }
     }
 
@@ -160,6 +165,7 @@ class MediaSelectionActionsTest {
         downloading: Set<MediaId> = emptySet(),
     ) = buildMediaActions(
         context = context,
+        favorites = FavoriteActions(icon, icon, "Favorite", "Unfavorite", "Saving", emptySet()) { _, _ -> true },
         transfers = TransferActions(
             context, mode, upload, download,
             ViewerAction(icon, "Uploading"),

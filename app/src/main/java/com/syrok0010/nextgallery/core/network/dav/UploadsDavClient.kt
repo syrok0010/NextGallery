@@ -19,7 +19,12 @@ class UploadsDavClient(
     /** Sizes of the stored parts by number; null when the upload does not exist. */
     suspend fun parts(id: String): Map<Int, Long>? {
         val credentials = credentials()
-        return transport.propfind(credentials, upload(credentials, id), depth = 1, ::storedParts)
+        return transport.propfind(
+            credentials,
+            upload(credentials, id),
+            depth = 1,
+            read = ::storedParts,
+        )
     }
 
     /**

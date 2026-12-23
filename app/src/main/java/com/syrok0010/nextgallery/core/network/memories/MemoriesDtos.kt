@@ -128,6 +128,9 @@ data class MemoriesImageInfoDto(
     val address: String? = null,
     val exif: MemoriesExifDto? = null,
     val clusters: MemoriesImageClustersDto? = null,
+    val fileid: Long? = null,
+    @SerialName("owneruid") val ownerUid: String? = null,
+    val permissions: String? = null,
 )
 
 @Serializable
