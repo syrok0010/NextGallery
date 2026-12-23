@@ -43,6 +43,27 @@ class FreeSpaceTest {
         )
     }
 
+    @Test fun `calendar day outranks timestamp and missing times come last within their day`() {
+        val early = item("early", local("early", 20), takenAt = 100)
+        val late = item("late", local("late", 20), takenAt = 200)
+        val unknown = item("unknown", local("unknown", 20)).copy(takenAtEpochSeconds = null)
+        val nextDay = item("next", local("next", 20), takenAt = 50).copy(dayId = 2)
+        val items = listOf(unknown, late, nextDay, early)
+
+        assertEquals(
+            listOf(early, late, unknown, nextDay),
+            sortFreeSpaceCandidates(items, FreeSpaceSort.DateOldest),
+        )
+        assertEquals(
+            listOf(nextDay, late, early, unknown),
+            sortFreeSpaceCandidates(items, FreeSpaceSort.DateNewest),
+        )
+        assertEquals(
+            listOf(nextDay, late, early, unknown),
+            sortFreeSpaceCandidates(items, FreeSpaceSort.SizeDescending),
+        )
+    }
+
     @Test fun `delete requests are split into MediaStore sized chunks`() {
         val items = (0 until MAX_MEDIASTORE_REQUEST + 1).map { index ->
             item("media-$index", local("content-$index", index.toLong() + 1))
