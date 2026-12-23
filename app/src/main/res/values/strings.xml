@@ -217,8 +217,8 @@
     <string name="delete_phone_limit">You can delete at most %1$d items from the phone at once</string>
     <string name="delete_done_cloud">Deleted from the cloud: %1$d</string>
     <string name="delete_done_failed">Couldn\'t delete from the cloud: %1$d</string>
-    <string name="free_space_confirm_title">Delete local copies permanently?</string>
-    <string name="free_space_confirm_message">%1$s will be freed from %2$d local copies. The copies are removed without the Android trash. Originals remain in Nextcloud.</string>
+    <string name="free_space_confirm_title">Free up %1$s?</string>
+    <string name="free_space_confirm_message">Selected files: %1$d\n\nThese files will be permanently deleted from your phone without going to the trash. Your copies in Nextcloud will remain.</string>
     <string name="free_space_confirm">Delete permanently</string>
     <string name="free_space_delete_failed">Couldn\'t start permanent deletion. The files may have changed.</string>
     <plurals name="operations_running">

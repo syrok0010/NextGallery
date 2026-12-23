@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -22,7 +21,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -41,8 +39,6 @@ import com.syrok0010.nextgallery.feature.collection.MediaTileContentFactory
 import com.syrok0010.nextgallery.feature.collection.MediaTileMode
 import com.syrok0010.nextgallery.feature.collection.MediaSlot
 import com.syrok0010.nextgallery.feature.collection.MediaSlotKey
-import com.syrok0010.nextgallery.feature.collection.SelectionAction
-import com.syrok0010.nextgallery.feature.collection.SelectionActionBar
 import com.syrok0010.nextgallery.feature.collection.rememberMediaSelection
 import com.syrok0010.nextgallery.feature.deletion.FreeSpaceSelection
 import com.syrok0010.nextgallery.feature.deletion.FreeSpaceSort
@@ -81,14 +77,6 @@ internal fun FreeSpaceScreen(
         },
         onStarted = {},
     )
-    val deleteAction = SelectionAction(
-        icon = rememberVectorPainter(Icons.Default.Delete),
-        label = stringResource(R.string.free_space_action, selected.sizeBytes.formatBytes()),
-        isPrimary = true,
-        isDestructive = true,
-    ) { selectedForDelete, _ ->
-        delete(freeSpaceDeleteChunks(selectedForDelete))
-    }
     val dateFormatter = rememberDateFormatter(R.string.free_space_date_pattern)
     val presentation = remember(dateFormatter, sort) {
         val grouping = if (sort == FreeSpaceSort.SizeDescending) {
@@ -155,12 +143,10 @@ internal fun FreeSpaceScreen(
                 }
             }
             if (selection.active) {
-                SelectionActionBar(
-                    selectedCount = selectedItems.size,
+                FreeSpaceSelectionBar(
+                    selected = selected,
                     onCancel = selection::clear,
-                    actions = listOf(deleteAction),
-                    onPerform = { it.perform(selectedItems, selection::clear) },
-                    selectedItems = selectedItems,
+                    onConfirm = { delete(freeSpaceDeleteChunks(it)) },
                 )
             }
         }

@@ -231,8 +231,8 @@
     <string name="delete_phone_limit">За один раз можно удалить с телефона не больше %1$d объектов</string>
     <string name="delete_done_cloud">Удалено из облака: %1$d</string>
     <string name="delete_done_failed">Не удалось удалить из облака: %1$d</string>
-    <string name="free_space_confirm_title">Удалить локальные копии навсегда?</string>
-    <string name="free_space_confirm_message">Будет освобождено %1$s в %2$d локальных копиях. Копии удалятся без корзины Android. Оригиналы останутся в Nextcloud.</string>
+    <string name="free_space_confirm_title">Освободить %1$s?</string>
+    <string name="free_space_confirm_message">Выбрано файлов: %1$d\n\nФайлы удалятся с телефона навсегда, без перемещения в корзину. Копии в Nextcloud останутся.</string>
     <string name="free_space_confirm">Удалить навсегда</string>
     <string name="free_space_delete_failed">Не удалось начать постоянное удаление. Возможно, файлы изменились.</string>
     <plurals name="operations_running">
