@@ -30,14 +30,3 @@ internal interface MediaTileContentFactory {
 /** Track snapshot reads per tile so an operation on another item does not invalidate this one. */
 internal fun MediaTileContentFactory.contentState(item: MediaItem, mode: MediaTileMode) =
     derivedStateOf(structuralEqualityPolicy()) { create(item, mode) }
-
-internal class TimelineMediaTileContentFactory(
-    private val activityFor: (MediaItem) -> MediaTileActivity?,
-) : MediaTileContentFactory {
-    override fun create(item: MediaItem, mode: MediaTileMode): MediaTileContent =
-        MediaTileContent(
-            showCopyBadges = mode == MediaTileMode.Detailed,
-            showVideoBadge = mode == MediaTileMode.Detailed,
-            activity = if (mode == MediaTileMode.Dense) null else activityFor(item),
-        )
-}
