@@ -6,6 +6,7 @@ import com.syrok0010.nextgallery.core.network.dav.FilesDavClient
 import com.syrok0010.nextgallery.core.network.dav.PhotosAlbumsDavClient
 import com.syrok0010.nextgallery.core.network.memories.MemoriesApiClient
 import com.syrok0010.nextgallery.core.session.AccountCredentials
+import com.syrok0010.nextgallery.feature.timeline.CloudCatalogState
 import com.syrok0010.nextgallery.feature.timeline.remote.InMemoryMediaIdentityRegistry
 import java.net.URLDecoder
 import kotlinx.coroutines.flow.toList
@@ -20,10 +21,10 @@ class MemoriesAlbumContentsTest {
         Fixture().use { fixture ->
             val batches = fixture.load()
             // Two server files with one AUID stay two objects.
-            assertEquals(3, batches.last().items.size)
-            assertEquals(3, batches.last().loaded)
-            assertEquals(listOf(3L, 2L, 1L), batches.last().items.map { it.remoteFileId })
-            assertEquals(3, batches.last().items.map { it.mediaId }.toSet().size)
+            val photos = batches.flatMap { it.items }
+            assertEquals(3, photos.size)
+            assertEquals(setOf(1L, 2L, 3L), photos.map { it.remoteFileId }.toSet())
+            assertEquals(3, photos.map { it.mediaId }.toSet().size)
             assertEquals(3, batches.last().total)
             assertEquals(2, fixture.requests.size)
             fixture.requests.forEach { request ->
@@ -33,13 +34,24 @@ class MemoriesAlbumContentsTest {
             assertTrue(fixture.requests.last().target.contains("/days/20?"))
         }
     }
+
+    @Test fun `a later page cannot replay old metadata over a newer observation from another album`() = runBlocking {
+        Fixture().use { fixture ->
+            val (first, next) = fixture.load()
+            val photo = first.items.single()
+            val otherAlbum = photo.copy(etag = "new")
+            val catalog = CloudCatalogState().observe(first.items).observe(listOf(otherAlbum)).observe(next.items)
+            assertEquals(otherAlbum, catalog.files[1L])
+            assertEquals(setOf(1L, 2L, 3L), catalog.files.keys)
+        }
+    }
+
     @Test fun `failed day request propagates failure after initial progress`() = runBlocking {
         Fixture(fail = true).use { fixture ->
             fixture.contents().test {
                 // The day index is shown before the request for the remaining photos fails.
                 val shown = awaitItem()
                 assertEquals(listOf(1L), shown.items.map { it.remoteFileId })
-                assertEquals(1, shown.loaded)
                 assertEquals(3, shown.total)
                 val error = awaitError()
                 assertTrue(error is HttpException)
@@ -50,9 +62,9 @@ class MemoriesAlbumContentsTest {
     private class Fixture(fail: Boolean = false) : AutoCloseable {
         private val server = NextcloudFixture { request ->
             if (request.target.contains("/days?")) {
-                200 to """[{"dayid":20,"count":3,"detail":[{"fileid":1,"dayid":20,"epoch":1716768000,"size":2048}]}]"""
+                200 to """[{"dayid":21,"count":1,"detail":[{"fileid":1,"dayid":21,"epoch":1716768000,"size":2048}]},{"dayid":20,"count":2,"detail":[]}]"""
             } else {
-                val day = """[{"fileid":1,"dayid":20,"epoch":1716768000,"size":2048},{"fileid":2,"dayid":20,"epoch":1716768000,"size":2048},{"fileid":3,"dayid":20,"epoch":1716768000,"isvideo":1}]"""
+                val day = """[{"fileid":2,"dayid":20,"epoch":1716768000,"size":2048},{"fileid":3,"dayid":20,"epoch":1716768000,"isvideo":1}]"""
                 (if (fail) 503 else 200) to day
             }
         }

@@ -339,7 +339,7 @@ class AlbumsTest {
     @Test fun `completed read with mismatched total succeeds without failing`() = scenario { harness, scope ->
         val albums = harness.albums(
             scope,
-            remoteContents = { flowOf(AlbumContentsBatch(listOf(first), total = 2, loaded = 1)) },
+            remoteContents = { flowOf(AlbumContentsBatch(listOf(first), total = 2)) },
         )
         val state = albums.observeContents(album).first { !it.loading }
         assertFalse(state.failed)
@@ -539,6 +539,43 @@ class AlbumsTest {
         val projected = albums.catalog.first { it.remote.items.singleOrNull()?.count == 1 }.remote.items.single()
         assertEquals(AlbumCover.Remote(2L, null), projected.cover)
         assertEquals(0, localReads.get())
+    }
+
+    @Test fun `album cover follows delayed publication and later metadata changes`() = scenario { harness, scope ->
+        val library = MediaLibraryStore()
+        val page = CompletableDeferred<List<MediaItem>>()
+        val albums = harness.albums(
+            scope,
+            library = library,
+            catalog = { RemoteAlbumsCatalog(listOf(summary.copy(cover = AlbumCover.Remote(1, "old")))) },
+            remoteContents = { flowOf(AlbumContentsBatch(listOf(first.copy(etag = "new")), 1)) },
+            observeCopies = { page.complete(it) },
+        )
+        albums.catalog.first { it.remote.items.size == 1 }
+        val contents = albums.observeContents(album)
+        contents.first { it.total == 1 }
+        albums.catalog.first { it.remote.items.single().count == 1 }
+        library.seed(page.await())
+        assertEquals("new", contents.first { !it.loading }.items.single().etag)
+        albums.catalog.first { it.remote.items.single().cover == AlbumCover.Remote(1, "new") }
+        library.seed(listOf(first.copy(etag = "updated")))
+        albums.catalog.first { it.remote.items.single().cover == AlbumCover.Remote(1, "updated") }
+    }
+
+    @Test fun `album collects membership across pages and deduplicates overlapping files`() = scenario { harness, scope ->
+        val albums = harness.albums(
+            scope,
+            remoteContents = {
+                flowOf(
+                    AlbumContentsBatch(listOf(first), 2),
+                    AlbumContentsBatch(listOf(second), 2),
+                    AlbumContentsBatch(listOf(second), 2),
+                )
+            },
+        )
+        val contents = albums.observeContents(album).first { !it.loading }
+        assertEquals(2, contents.loaded)
+        assertEquals(setOf(1L, 2L), contents.items.map { it.remoteFileId }.toSet())
     }
 
     private class Harness {
