@@ -4,6 +4,7 @@ import androidx.room.withTransaction
 import com.syrok0010.nextgallery.core.media.MediaAlias
 import com.syrok0010.nextgallery.core.media.MediaAliasKind
 import com.syrok0010.nextgallery.core.media.MediaId
+import com.syrok0010.nextgallery.core.media.MediaIdentityBindings
 import com.syrok0010.nextgallery.core.media.MediaIdentityCandidate
 import com.syrok0010.nextgallery.core.media.MediaIdentityConflict
 import com.syrok0010.nextgallery.core.media.MediaIdentityRegistry
@@ -11,19 +12,40 @@ import com.syrok0010.nextgallery.core.media.MediaIdentityResolution
 import com.syrok0010.nextgallery.core.media.MediaSourceIdentity
 import com.syrok0010.nextgallery.core.media.MediaSourceKind
 import com.syrok0010.nextgallery.core.media.reconcileMediaIdentities
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 class RoomMediaIdentityRegistry(
     private val database: NextGalleryDatabase,
     private val mediaIdFactory: () -> MediaId = MediaId::generate,
 ) : MediaIdentityRegistry {
     private val dao = database.mediaIdentityDao()
+    private val writes = Mutex()
+    private val mutableBindings = MutableStateFlow(MediaIdentityBindings())
+    override val bindings = mutableBindings.asStateFlow()
+
+    // Keep commits and publications in the same order, including cancellation after a commit.
+    private suspend fun <T> commit(
+        write: suspend (MediaIdentityBindings) -> Pair<T, MediaIdentityBindings>,
+    ): T =
+        writes.withLock {
+            withContext(NonCancellable) {
+                val (result, next) = database.withTransaction { write(bindings.value) }
+                mutableBindings.value = next
+                result
+            }
+        }
 
     override suspend fun resolve(
         candidates: List<MediaIdentityCandidate>,
     ): MediaIdentityResolution {
         if (candidates.isEmpty()) return MediaIdentityResolution(emptyMap(), emptyList())
 
-        return database.withTransaction {
+        return commit { current ->
             val known = lookupKnownIdentities(candidates)
             val reconciliation = reconcileMediaIdentities(
                 candidates = candidates,
@@ -35,7 +57,7 @@ class RoomMediaIdentityRegistry(
             )
 
             persistReconciliation(candidates, reconciliation)
-            reconciliation.resolution
+            reconciliation.resolution to current.resolved(reconciliation)
         }
     }
 
@@ -127,7 +149,7 @@ class RoomMediaIdentityRegistry(
 
     override suspend fun forget(sources: Collection<MediaSourceIdentity>) {
         if (sources.isEmpty()) return
-        database.withTransaction {
+        commit { current ->
             sources.groupBy({ it.source }, { it.sourceKey }).forEach { (source, keys) ->
                 keys.distinct().chunked(QUERY_CHUNK_SIZE).forEach { chunk ->
                     if (source == MediaSourceKind.Memories) {
@@ -139,6 +161,7 @@ class RoomMediaIdentityRegistry(
                     dao.deleteConflicts(source, chunk)
                 }
             }
+            Unit to current.forgotten(sources)
         }
     }
 
@@ -146,12 +169,12 @@ class RoomMediaIdentityRegistry(
         existing: MediaSourceIdentity,
         linked: MediaSourceIdentity,
     ): Boolean =
-        database.withTransaction {
+        commit { current ->
             val mediaId = dao
                 .identifiers(existing.source, listOf(existing.sourceKey))
                 .singleOrNull()
                 ?.mediaId
-                ?: return@withTransaction false
+                ?: return@commit false to current
             val previousEntity = dao
                 .identifiers(
                     linked.source,
@@ -160,7 +183,7 @@ class RoomMediaIdentityRegistry(
             val previous = previousEntity?.mediaId
             if (previous == mediaId) {
                 dao.deleteConflict(linked.source, linked.sourceKey)
-                return@withTransaction true
+                return@commit true to current.linked(linked, MediaId(mediaId))
             }
 
             // A link is permanent for the lifetime of these source identities. Do not replace a
@@ -169,7 +192,7 @@ class RoomMediaIdentityRegistry(
                 .identifiersForMediaIds(listOf(mediaId))
                 .filter { it.source == linked.source }
             if (existingLinkedCopies.isNotEmpty()) {
-                return@withTransaction false
+                return@commit false to current
             }
 
             if (previous != null && previous != mediaId) {
@@ -177,7 +200,7 @@ class RoomMediaIdentityRegistry(
                 // An unlinked server object may have been indexed between PUT and this follow-up.
                 // Merge that object, but never take a link away from another local object.
                 if (previousSources.any { it.toSourceIdentity() != linked }) {
-                    return@withTransaction false
+                    return@commit false to current
                 }
                 dao.reassignMediaId(previous, mediaId)
             }
@@ -189,7 +212,7 @@ class RoomMediaIdentityRegistry(
                         ?: MediaIdentifierEntity(linked.source, linked.sourceKey, mediaId),
                 ),
             )
-            true
+            true to current.linked(linked, MediaId(mediaId))
         }
 
     suspend fun conflicts(): List<MediaIdentityConflict> =
