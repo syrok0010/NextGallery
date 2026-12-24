@@ -2,32 +2,40 @@ package com.syrok0010.nextgallery.feature.timeline
 
 import com.syrok0010.nextgallery.core.media.MediaItem
 import com.syrok0010.nextgallery.core.session.AccountCredentials
-import com.syrok0010.nextgallery.feature.library.AlbumFiles
+import com.syrok0010.nextgallery.feature.library.CanonicalMediaLibrary
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.receiveAsFlow
-import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
 
-/** Owns the partially loaded Memories timeline and copies known outside its slots. */
+/** Each completed load updates the day structure and its files in one publication. */
+internal interface TimelineUpdates {
+    val cloudState: CloudCatalogState
+    val current: CanonicalMediaLibrary
+    suspend fun refreshTimeline(
+        snapshot: TimelineSnapshot,
+        atStart: CanonicalMediaLibrary = current,
+    )
+    suspend fun loadDays(items: List<MediaItem>, dayIds: Set<Int>, atStart: CanonicalMediaLibrary)
+    suspend fun removeCloudFiles(ids: Set<Long>)
+    suspend fun setDayStatus(loading: Set<Int>, failed: Set<Int>? = null)
+}
+
+/** Owns requests, viewport and invalidation for the partially loaded Memories timeline. */
 @OptIn(FlowPreview::class)
 internal class CloudCatalog(
     private val credentials: AccountCredentials,
     private val source: RemoteTimelineSource,
     private val scope: CoroutineScope,
+    private val library: TimelineUpdates,
     private val debounceMillis: Long = 450,
-) : AlbumFiles {
-    private val mutableState = MutableStateFlow(CloudCatalogState())
-    val state = mutableState.asStateFlow()
+) {
     private var refreshJob: Job? = null
     private var hydrationJob: Job? = null
     private var requestedDays: List<Int>? = null
@@ -44,7 +52,7 @@ internal class CloudCatalog(
                     if (request?.debounced == true) debounceMillis else 0L
                 }.collectLatest { request ->
                     hydrationJob?.cancel()
-                    mutableState.update { it.copy(loadingDayIds = emptySet()) }
+                    library.setDayStatus(emptySet())
                     if (request == null || refreshJob?.isActive == true) return@collectLatest
                     val version = ++hydrationVersion
                     hydrationJob = scope.launch { hydrate(request, version) }
@@ -53,28 +61,12 @@ internal class CloudCatalog(
         refresh()
     }
 
-    fun updateMetadata(fileId: Long, transform: (MediaItem) -> MediaItem) {
-        mutableState.update { it.updateMetadata(fileId, transform) }
-    }
-
-    override fun observeAlbum(items: List<MediaItem>) {
-        if (items.isEmpty()) return
-        mutableState.update { it.observe(items) }
-    }
-
-    override fun retainAlbumFiles(fileIds: Set<Long>): Set<Long> {
-        val retained = mutableState.updateAndGet { it.retain(fileIds) }
-        return fileIds.intersect(retained.files.byFileId.keys)
-    }
-
-    /** Use phone metadata only until the first server observation. */
-    fun recordUpload(local: MediaItem, fileId: Long) {
-        mutableState.update { it.recordUpload(local, fileId) }
-    }
-
-    fun removeFiles(fileIds: Set<Long>) {
-        mutableState.update { it.withoutFiles(fileIds) }
-        // Invalidate outstanding day loads and reconcile counts for unmaterialized days.
+    suspend fun removeFiles(fileIds: Set<Long>) {
+        // Invalidate reads before waiting for a library write.
+        ++generation
+        refreshJob?.cancel()
+        cancelHydration()
+        library.removeCloudFiles(fileIds)
         refresh()
     }
 
@@ -82,20 +74,20 @@ internal class CloudCatalog(
         val currentGeneration = ++generation
         cancelHydration()
         refreshJob?.cancel()
-        mutableState.update { it.copy(loadingDayIds = emptySet(), failedDayIds = emptySet()) }
         refreshJob = scope.launch(start = CoroutineStart.LAZY) {
             try {
-                if (state.value.timeline == null) {
+                library.setDayStatus(emptySet(), emptySet())
+                if (library.cloudState.timeline == null) {
+                    val beforeCache = library.current
                     source.loadCachedTimeline(credentials)?.let { cached ->
                         if (currentGeneration != generation) return@launch
-                        mutableState.update { it.refresh(cached) }
+                        library.refreshTimeline(cached, beforeCache)
                     }
                 }
+                val beforeRefresh = library.current
                 val remote = source.loadInitialTimeline(credentials)
                 if (currentGeneration != generation) return@launch
-                mutableState.update {
-                    it.refresh(remote)
-                }
+                library.refreshTimeline(remote, beforeRefresh)
                 if (requestedDays == null) {
                     requestedDays = remote.slots.take(24).map { it.dayId }.distinct()
                 }
@@ -131,38 +123,31 @@ internal class CloudCatalog(
         lastRequest = null
         hydrationJob?.cancel()
         hydrationJob = null
-        mutableState.update { it.copy(loadingDayIds = emptySet()) }
         hydrationRequests.trySend(null)
     }
 
     private suspend fun hydrate(request: HydrationRequest, version: Long) {
         while (version == hydrationVersion) {
-            val snapshot = state.value.timeline ?: return
+            val snapshot = library.cloudState.timeline ?: return
             val dayIds = nextDayBatch(
                 requestedDays = request.dayIds,
                 snapshot = snapshot,
-                failedDayIds = state.value.failedDayIds,
+                failedDayIds = library.cloudState.failedDayIds,
             )
             if (dayIds.isEmpty()) return
 
             val requestedDayIds = dayIds.toSet()
-            mutableState.update { it.copy(loadingDayIds = requestedDayIds) }
+            library.setDayStatus(requestedDayIds)
             try {
+                val beforeLoad = library.current
                 val items = source.loadTimelineDays(credentials, dayIds)
                 if (version != hydrationVersion) return
-                mutableState.update { current ->
-                    current.loadDays(items, requestedDayIds).copy(loadingDayIds = emptySet())
-                }
+                library.loadDays(items, requestedDayIds, beforeLoad)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
                 if (version != hydrationVersion) return
-                mutableState.update {
-                    it.copy(
-                        loadingDayIds = emptySet(),
-                        failedDayIds = it.failedDayIds + requestedDayIds,
-                    )
-                }
+                library.setDayStatus(emptySet(), library.cloudState.failedDayIds + requestedDayIds)
             }
         }
     }

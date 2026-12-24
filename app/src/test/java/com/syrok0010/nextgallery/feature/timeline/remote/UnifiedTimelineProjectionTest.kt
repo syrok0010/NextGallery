@@ -1,16 +1,16 @@
 package com.syrok0010.nextgallery.feature.timeline.remote
 
+import com.syrok0010.nextgallery.app.library.TimelineSnapshotProjection
 import com.syrok0010.nextgallery.core.media.MediaAssetRef
 import com.syrok0010.nextgallery.core.media.MediaId
 import com.syrok0010.nextgallery.core.media.MediaItem
 import com.syrok0010.nextgallery.core.media.MediaSourceIdentity
 import com.syrok0010.nextgallery.core.media.MediaSourceKind
+import com.syrok0010.nextgallery.core.media.hasRemoteCopy
 import com.syrok0010.nextgallery.core.media.mediaIdentityCandidate
 import com.syrok0010.nextgallery.feature.library.projectMediaLibrary
-import com.syrok0010.nextgallery.app.library.TimelineSnapshotProjection
-import com.syrok0010.nextgallery.core.media.hasRemoteCopy
-import com.syrok0010.nextgallery.feature.timeline.MemoriesConfig
 import com.syrok0010.nextgallery.feature.timeline.CloudCatalogState
+import com.syrok0010.nextgallery.feature.timeline.MemoriesConfig
 import com.syrok0010.nextgallery.feature.timeline.TimelineDay
 import com.syrok0010.nextgallery.feature.timeline.TimelineSnapshot
 import com.syrok0010.nextgallery.feature.timeline.TimelineSnapshotAssembler
@@ -169,7 +169,7 @@ class UnifiedTimelineProjectionTest {
 
         val withDetails = CloudCatalogState().refresh(remoteIndex).loadDays(listOf(remote), setOf(remote.dayId))
         val merged = requireNotNull(TimelineSnapshotProjection.project(
-            withDetails.timeline, projectMediaLibrary(listOf(local), withDetails.timelineItems()),
+            withDetails.timeline, projectMediaLibrary(listOf(local), listOf(remote)),
         ))
 
         val item = merged.items.single()

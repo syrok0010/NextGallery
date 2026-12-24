@@ -35,57 +35,26 @@ internal class CanonicalMediaLibrary(
         else item.copy(dayId = position.dayId, takenAtEpochSeconds = position.takenAt)
     }
 
-    fun withMetadata(files: CloudFiles, changed: Set<Long>): CanonicalMediaLibrary {
-        var next = byId
-        for (fileId in changed) {
-            val old = findByRemoteFileId(fileId) ?: continue
-            val file = files.byFileId.getValue(fileId)
-            if (old.etag != file.etag || old.isFavorite != file.isFavorite) {
-                next = next.put(old.mediaId, old.copy(etag = file.etag, isFavorite = file.isFavorite))
-            }
-        }
-        return if (next === byId) this else CanonicalMediaLibrary(structure, next)
+    fun withMetadata(file: MediaItem): CanonicalMediaLibrary {
+        val old = findByRemoteFileId(requireNotNull(file.remoteFileId)) ?: return this
+        val updated = old.copy(etag = file.etag, isFavorite = file.isFavorite)
+        return CanonicalMediaLibrary(structure, byId.put(old.mediaId, updated))
     }
 }
 
-internal class MediaLibraryProjection {
-    private var previousLocal: List<MediaItem>? = null
-    private var previousBindings: MediaIdentityBindings? = null
-    private var previousTimeline: List<Long>? = null
-    private var previousFiles = CloudFiles(emptyMap())
-    private var previous = CanonicalMediaLibrary()
-
+/** Structural projection. Only the registry may assign or change a copy's MediaId. */
+internal object MediaLibraryProjection {
     fun project(
         localItems: List<MediaItem>,
-        files: CloudFiles,
+        files: Map<Long, MediaItem>,
         timelineIds: List<Long>,
         bindings: MediaIdentityBindings,
-    ): CanonicalMediaLibrary {
-        val changed = if (localItems === previousLocal && bindings === previousBindings &&
-            timelineIds === previousTimeline
-        ) files.changesSince(previousFiles) else null
-        previous = if (changed != null) {
-            previous.withMetadata(files, changed)
-        } else {
-            rebuild(localItems, files, timelineIds, bindings)
-        }
-        previousLocal = localItems
-        previousBindings = bindings
-        previousTimeline = timelineIds
-        previousFiles = files
-        return previous
-    }
-
-    private fun rebuild(
-        localItems: List<MediaItem>,
-        files: CloudFiles,
-        timelineIds: List<Long>,
-        bindings: MediaIdentityBindings,
+        previous: CanonicalMediaLibrary = CanonicalMediaLibrary(),
     ): CanonicalMediaLibrary {
         val local = localItems.mapNotNull(bindings::current)
         val known = local.associateByTo(persistentHashMapOf<MediaId, MediaItem>().builder()) { it.mediaId }
         val remote = buildMap {
-            for ((fileId, copy) in files.byFileId) {
+            for ((fileId, copy) in files) {
                 val item = bindings.current(copy) ?: continue
                 val phone = known[item.mediaId]?.localCopy
                 known[item.mediaId] = if (phone == null) item else item.copy(

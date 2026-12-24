@@ -1,38 +1,32 @@
 package com.syrok0010.nextgallery.app.library
 
-import com.syrok0010.nextgallery.core.media.MediaIdentityRegistry
-import com.syrok0010.nextgallery.core.media.localCopy
 import com.syrok0010.nextgallery.feature.deletion.DeletionUpdates
 import com.syrok0010.nextgallery.feature.library.LocalLibraryStatus
-import com.syrok0010.nextgallery.feature.library.MediaLibraryProjection
 import com.syrok0010.nextgallery.feature.library.local.LocalMediaIndexState
 import com.syrok0010.nextgallery.feature.library.local.LocalMediaPermissionMode
 import com.syrok0010.nextgallery.feature.library.local.LocalMediaSource
 import com.syrok0010.nextgallery.feature.timeline.CloudCatalog
-import com.syrok0010.nextgallery.feature.timeline.CloudCatalogState
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.filterNotNull
-import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.transformLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.withContext
 
-/** Owns a session's indexers and publishes their reconciled canonical media identities. */
+/** Runs local indexing and registry observation for the session. */
 @OptIn(ExperimentalCoroutinesApi::class)
 internal class MediaLibraryCoordinator(
     private val store: MediaLibraryStore,
     private val cloud: CloudCatalog,
     private val localMedia: LocalMediaSource,
-    private val identities: MediaIdentityRegistry,
     private val permissions: StateFlow<LocalMediaPermissionMode?>,
     private val updateAlbums: (Set<Long>) -> Unit,
 ) : DeletionUpdates {
@@ -64,56 +58,25 @@ internal class MediaLibraryCoordinator(
                         status.takeIf { visible }
                     }.collect(store::publishLocalOperation)
                 }
-                val localItems = localMedia
+                launch { store.observeBindings() }
+                localMedia
                     .updates(reconcileRequests = localRefresh, access = permissions)
                     .onEach { store.publishLocalStatus(it.toLibraryStatus()) }
                     .map { it.items }
                     .distinctUntilChanged { a, b -> a === b }
-                val projection = MediaLibraryProjection()
-                val media = cloud.state.distinctUntilChanged(CloudCatalogState::sameMedia)
-                val projected = combine(
-                    media,
-                    localItems,
-                    identities.bindings,
-                ) { remote, items, bindings ->
-                    val library = projection.project(
-                        items,
-                        remote.files,
-                        remote.timeline?.fileIds.orEmpty(),
-                        bindings,
-                    )
-                    Triple(remote, bindings, library)
-                }.flowOn(Dispatchers.Default)
-                combine(cloud.state, projected) { remote, (source, bindings, library) ->
-                    if (bindings !== identities.bindings.value) return@combine null
-                    if (!remote.sameMedia(source)) return@combine null
-                    if (!remote.sameMedia(cloud.state.value)) return@combine null
-                    MediaLibraryState(
-                        library,
-                        remote.timeline,
-                        remote.loadingDayIds,
-                        remote.failedDayIds,
-                    )
-                }.filterNotNull().collect(store::publish)
+                    .collect(store::replaceLocal)
             }
         } finally {
-            store.clear()
+            withContext(NonCancellable) { store.clear() }
             running.unlock()
         }
     }
 
     override suspend fun removeLocalCopies(uris: Set<String>) = localMedia.removeLocalCopies(uris)
 
-    override fun removeRemoteCopies(fileIds: Set<Long>) {
-        cloud.removeFiles(fileIds)
+    override suspend fun removeRemoteCopies(fileIds: Set<Long>) {
         updateAlbums(fileIds)
-    }
-
-    fun recordUpload(uri: String, fileId: Long) {
-        val local = store.current.byId.values.firstOrNull {
-            it.localCopy?.contentUri == uri
-        } ?: return
-        cloud.recordUpload(local, fileId)
+        cloud.removeFiles(fileIds)
     }
 
     fun refreshAll() {

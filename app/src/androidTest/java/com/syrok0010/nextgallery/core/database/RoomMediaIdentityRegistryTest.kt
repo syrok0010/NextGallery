@@ -13,7 +13,6 @@ import com.syrok0010.nextgallery.core.media.MediaItem
 import com.syrok0010.nextgallery.core.media.MediaSourceIdentity
 import com.syrok0010.nextgallery.core.media.MediaSourceKind
 import com.syrok0010.nextgallery.core.session.AccountCredentials
-import com.syrok0010.nextgallery.feature.library.CloudFiles
 import com.syrok0010.nextgallery.feature.library.MediaLibraryProjection
 import com.syrok0010.nextgallery.feature.library.local.LocalMediaBatch
 import com.syrok0010.nextgallery.feature.library.local.LocalMediaChangeObserver
@@ -234,8 +233,8 @@ class RoomMediaIdentityRegistryTest {
         )
         val localRepository = LocalMediaProjectionRepository(database)
         localRepository.saveLocalMediaBatch(listOf(local))
-        val projected = MediaLibraryProjection().project(
-            listOf(local), CloudFiles(mapOf(FILE_ID to cached)), listOf(FILE_ID), registry.bindings.value,
+        val projected = MediaLibraryProjection.project(
+            listOf(local), mapOf(FILE_ID to cached), listOf(FILE_ID), registry.bindings.value,
         )
         assertEquals(local.mediaId, projected.timelineItems().single().mediaId)
         assertTrue(projected.findByRemoteFileId(FILE_ID)?.assetRef is MediaAssetRef.LocalFirst)
@@ -288,8 +287,8 @@ class RoomMediaIdentityRegistryTest {
         val remoteId = registry.resolve(listOf(MediaIdentityCandidate(other, aliases = setOf(alias))))
             .mediaIds.getValue(other)
         val remote = mediaItem(remoteId).copy(auid = alias.value)
-        val library = MediaLibraryProjection().project(
-            local, CloudFiles(mapOf(FILE_ID to remote)), listOf(FILE_ID), registry.bindings.value,
+        val library = MediaLibraryProjection.project(
+            local, mapOf(FILE_ID to remote), listOf(FILE_ID), registry.bindings.value,
         )
         assertEquals(2, library.timelineItems().size)
         assertNull(library.byId.getValue(phoneId).remoteFileId)

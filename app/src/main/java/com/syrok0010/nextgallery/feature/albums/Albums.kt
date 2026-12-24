@@ -351,7 +351,7 @@ internal class Albums(
             }
         }
 
-    private fun applyAdded(location: AlbumLocation.Remote, ids: Set<Long>) {
+    private suspend fun applyAdded(location: AlbumLocation.Remote, ids: Set<Long>) {
         if (ids.isEmpty()) return
         val entry = entries[location]
         if (entry == null) {
@@ -359,8 +359,9 @@ internal class Albums(
             return
         }
         entry.job?.cancel()
-        entry.generation++
+        val generation = ++entry.generation
         val resolved = files.retainAlbumFiles(ids)
+        if (generation != entry.generation) return
         val merged = (entry.state.value.fileIds + resolved).distinct()
         val complete = entry.loaded && resolved.size == ids.size
         entry.state.value = entry.state.value.copy(
@@ -428,13 +429,15 @@ internal class Albums(
             loading = true,
             failed = false,
         )
+        val beforeLoad = library.current
         val stream = remote.loadContents(location)
         entry.job = scope.launch {
             try {
                 val received = linkedSetOf<Long>()
                 stream.collect { batch ->
                     if (entry.generation != generation) return@collect
-                    files.observeAlbum(batch.items)
+                    files.observeAlbum(batch.items, beforeLoad)
+                    if (entry.generation != generation) return@collect
                     batch.items.mapTo(received) { requireNotNull(it.remoteFileId) }
                     if (!hadItems) {
                         entry.state.value = Membership(

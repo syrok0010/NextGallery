@@ -1,12 +1,12 @@
 package com.syrok0010.nextgallery.feature.albums
 
 import app.cash.turbine.test
+import com.syrok0010.nextgallery.app.library.MediaLibraryStore
 import com.syrok0010.nextgallery.core.network.NextcloudFixture
 import com.syrok0010.nextgallery.core.network.dav.FilesDavClient
 import com.syrok0010.nextgallery.core.network.dav.PhotosAlbumsDavClient
 import com.syrok0010.nextgallery.core.network.memories.MemoriesApiClient
 import com.syrok0010.nextgallery.core.session.AccountCredentials
-import com.syrok0010.nextgallery.feature.timeline.CloudCatalogState
 import com.syrok0010.nextgallery.feature.timeline.remote.InMemoryMediaIdentityRegistry
 import java.net.URLDecoder
 import kotlinx.coroutines.flow.toList
@@ -40,9 +40,12 @@ class MemoriesAlbumContentsTest {
             val (first, next) = fixture.load()
             val photo = first.items.single()
             val otherAlbum = photo.copy(etag = "new")
-            val catalog = CloudCatalogState().observe(first.items).observe(listOf(otherAlbum)).observe(next.items)
-            assertEquals(otherAlbum, catalog.files.byFileId[1L])
-            assertEquals(setOf(1L, 2L, 3L), catalog.files.byFileId.keys)
+            val library = MediaLibraryStore()
+            library.observeAlbum(first.items)
+            library.observeAlbum(listOf(otherAlbum))
+            library.observeAlbum(next.items)
+            assertEquals(otherAlbum, library.findByRemoteFileId(1L))
+            assertEquals(setOf(1L, 2L, 3L), library.current.byFileId.keys)
         }
     }
 
