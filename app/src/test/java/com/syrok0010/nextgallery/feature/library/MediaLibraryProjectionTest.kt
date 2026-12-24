@@ -28,9 +28,9 @@ class MediaLibraryProjectionTest {
             assetRef = MediaAssetRef.MemoriesFile(7),
         )
         val updated = remote.copy(etag = "album", isFavorite = true)
-        val library = MediaLibraryProjection().project(
+        val library = MediaLibraryProjection.project(
             listOf(local),
-            CloudFiles(mapOf(42L to updated, 7L to outside)),
+            mapOf(42L to updated, 7L to outside),
             emptyList(),
             bindings,
         )
@@ -49,42 +49,6 @@ class MediaLibraryProjectionTest {
         )
     }
 
-    @Test fun `metadata changes reach the index and existing slots with the same membership`() {
-        val projection = MediaLibraryProjection()
-        val locals = listOf(local)
-        val slots = listOf(42L)
-        val files = CloudFiles(mapOf(42L to remote))
-        val initial = projection.project(locals, files, slots, bindings)
-        val changed = remote.copy(etag = "new", isFavorite = true)
-        val updated = projection.project(locals, files.observe(mapOf(42L to changed)), slots, bindings)
-        assertTrue(initial.byFileId === updated.byFileId)
-        assertTrue(initial.timeline === updated.timeline)
-        val item = initial.timelineItems().single().copy(etag = "new", isFavorite = true)
-        assertEquals(item, updated.findByRemoteFileId(42L))
-        assertEquals(item, updated.byId[local.mediaId])
-        assertEquals(item, updated.timelineItems().single())
-    }
-
-    @Test fun `skipped metadata publications are recovered and a changed date rebuilds the order`() {
-        val projection = MediaLibraryProjection()
-        val second = remote.copy(mediaId = MediaId("second"), assetRef = MediaAssetRef.MemoriesFile(7))
-        val files = CloudFiles(mapOf(42L to remote, 7L to second))
-        val slots = listOf(42L, 7L)
-        val initial = projection.project(emptyList(), files, slots, bindings)
-        val edited = files.observe(mapOf(7L to second.copy(isFavorite = true)))
-            .observe(mapOf(42L to remote.copy(etag = "new")))
-        val updated = projection.project(emptyList(), edited, slots, bindings)
-        assertTrue(initial.structure === updated.structure)
-        assertEquals(true, updated.findByRemoteFileId(7L)?.isFavorite)
-        assertEquals("new", updated.findByRemoteFileId(42L)?.etag)
-        assertEquals(second, initial.findByRemoteFileId(7L))
-
-        val moved = edited.observe(mapOf(42L to remote.copy(dayId = 99)))
-        val rebuilt = projection.project(emptyList(), moved, slots, bindings)
-        assertTrue(updated.structure !== rebuilt.structure)
-        assertEquals(99, rebuilt.timeline.first().dayId)
-    }
-
     @Test fun `identical aliases cannot override separate registry assignments`() {
         val phone = local.copy(mediaId = MediaId("other"), auid = "same", buid = "same")
         val cloud = remote.copy(auid = "same", buid = "same")
@@ -94,9 +58,9 @@ class MediaLibraryProjectionTest {
     }
 
     @Test fun `losing phone access keeps an observed copy outside the timeline`() {
-        val library = MediaLibraryProjection().project(
+        val library = MediaLibraryProjection.project(
             emptyList(),
-            CloudFiles(mapOf(42L to remote)),
+            mapOf(42L to remote),
             emptyList(),
             bindings,
         )

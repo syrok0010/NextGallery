@@ -143,7 +143,7 @@ class MediaDeletionTest {
         )
     }
 
-    @Test fun `repository skips objects gone from the library and keeps the prepared copies stable`() {
+    @Test fun `repository skips objects gone from the library and keeps the prepared copies stable`() = runBlocking {
         NextcloudFixture(::server).use { fixture ->
             val index = MediaLibraryStore()
             index.seed(listOf(item("both", MediaAssetRef.LocalFirst(local(2), MediaAssetRef.MemoriesFile(20)))))
@@ -593,6 +593,6 @@ private class RecordingUpdates : DeletionUpdates {
     val remote = mutableSetOf<Long>()
     var refreshes = 0
     override suspend fun removeLocalCopies(uris: Set<String>) { local += uris }
-    override fun removeRemoteCopies(fileIds: Set<Long>) { remote += fileIds }
+    override suspend fun removeRemoteCopies(fileIds: Set<Long>) { remote += fileIds }
     override fun refreshLocal() { refreshes++ }
 }

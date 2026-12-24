@@ -116,13 +116,20 @@ internal fun authenticatedModule() =
             scoped<MemoriesAlbums>() bind RemoteAlbums::class
             scoped<LocalMediaPermissionCoordinator>()
             scoped<MemoriesFiles>()
-            scoped { CloudCatalog(get(), get<MemoriesRepository>(), get()) }
+            scoped {
+                CloudCatalog(
+                    get(),
+                    get<MemoriesRepository>(),
+                    get(),
+                    get<MediaLibraryStore>(),
+                )
+            }
             scoped { UploadSource(get<Context>().contentResolver) }
             scoped {
                 Albums(
                     credentials = get(),
                     remote = get(),
-                    files = get<CloudCatalog>(),
+                    files = get<MediaLibraryStore>(),
                     library = get(),
                     scope = get(),
                     enqueueUploads = { ids, album -> get<UploadQueue>().submit(ids, album) },
@@ -143,7 +150,11 @@ internal fun authenticatedModule() =
             scoped<OperationStatusSource>(
                 named<MediaDeletionRepository>(),
             ) { get<MediaDeletionRepository>() }
-            scoped<MediaLibraryStore>() bind MediaLibraryIndex::class
+            scoped {
+                MediaLibraryStore(
+                    get<MediaIdentityRegistry>().bindings,
+                )
+            } bind MediaLibraryIndex::class
             scoped<OperationStatusSource>(named<MediaLibraryStore>()) { get<MediaLibraryStore>() }
             scoped<TimelineProjectionStore>()
             scoped { create(::libraryCoordinator) }
@@ -231,7 +242,7 @@ private fun capabilitiesClient(transport: NextcloudTransport, credentials: Accou
     NextcloudCapabilitiesClient(transport) { credentials }
 private fun uploadQueue(
     credentials: AccountCredentials,
-    library: MediaLibraryIndex,
+    library: MediaLibraryStore,
     scope: CoroutineScope,
     journal: UploadJournal,
     source: UploadSource,
@@ -247,7 +258,7 @@ private fun uploadQueue(
         journal,
         source::snapshot,
         UploadFollowUps(
-            UploadedCopiesFollowUp(identities, coordinator::recordUpload),
+            UploadedCopiesFollowUp(identities, library::recordUpload),
             AlbumUploadFollowUp(albums),
         ),
         refreshLibrary = { scope.launch { coordinator.refreshRemote() } },
@@ -297,14 +308,12 @@ private fun libraryCoordinator(
     library: MediaLibraryStore,
     cloud: CloudCatalog,
     local: LocalMediaSource,
-    identities: MediaIdentityRegistry,
     permissions: LocalMediaPermissionCoordinator,
     albums: Albums,
 ) = MediaLibraryCoordinator(
     library,
     cloud,
     local,
-    identities,
     permissions.mode,
     albums::removeRemoteCopies,
 )

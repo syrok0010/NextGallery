@@ -141,7 +141,7 @@ class TimelineSnapshotAssemblerTest {
         )
 
         assertEquals(firstKey.dayId, updated.timeline!!.days.first().dayId)
-        assertEquals(listOf(42L, 43L), updated.timelineItems().map { it.remoteFileId })
+        assertEquals(listOf(42L, 43L), updated.timeline.fileIds)
         assertEquals(setOf(19870, 19869), updated.timeline.loadedDayIds)
     }
 
@@ -159,8 +159,8 @@ class TimelineSnapshotAssemblerTest {
             dayIds = setOf(19870),
         )
 
-        assertEquals(listOf(43L), updated.timelineItems().map { it.remoteFileId })
-        assertEquals(setOf(19870), updated.timeline!!.loadedDayIds)
+        assertEquals(listOf(43L), updated.timeline!!.fileIds)
+        assertEquals(setOf(19870), updated.timeline.loadedDayIds)
     }
 
     @Test
