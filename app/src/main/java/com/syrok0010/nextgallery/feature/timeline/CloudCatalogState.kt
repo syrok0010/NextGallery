@@ -26,14 +26,9 @@ internal data class CloudCatalogState(
 
     fun timelineItems(): List<MediaItem> = timeline?.fileIds.orEmpty().map(files::getValue)
 
-    fun linkUpload(local: MediaItem, fileId: Long): CloudCatalogState {
-        val known = files[fileId]
-        val remote = when {
-            known == null -> local.copy(assetRef = MediaAssetRef.MemoriesFile(fileId))
-            known.mediaId == local.mediaId -> known
-            else -> known.copy(mediaId = local.mediaId)
-        }
-        return copy(files = files + (fileId to remote), retainedIds = retainedIds + fileId)
+    fun recordUpload(local: MediaItem, fileId: Long): CloudCatalogState {
+        if (fileId in files) return retain(setOf(fileId))
+        return observe(listOf(local.copy(assetRef = MediaAssetRef.MemoriesFile(fileId))))
     }
 
     fun retain(ids: Set<Long>): CloudCatalogState =

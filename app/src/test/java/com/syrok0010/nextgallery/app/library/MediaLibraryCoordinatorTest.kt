@@ -6,7 +6,14 @@ import com.syrok0010.nextgallery.core.media.MediaSourceKind
 import com.syrok0010.nextgallery.core.media.mediaIdentityCandidate
 import com.syrok0010.nextgallery.feature.deletion.DeletionPreparation
 import com.syrok0010.nextgallery.feature.upload.UploadedCopiesFollowUp
-import com.syrok0010.nextgallery.feature.library.MediaLibraryProjection
+import com.syrok0010.nextgallery.core.network.NextcloudFixture
+import com.syrok0010.nextgallery.core.network.dav.PhotosAlbumsDavClient
+import com.syrok0010.nextgallery.feature.albums.AlbumLocation
+import com.syrok0010.nextgallery.feature.albums.MemoriesAlbums
+import com.syrok0010.nextgallery.feature.albums.albums
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.distinctUntilChanged
 import com.syrok0010.nextgallery.core.media.MediaAssetRef
 import com.syrok0010.nextgallery.core.media.MediaId
 import com.syrok0010.nextgallery.core.media.MediaItem
@@ -84,6 +91,7 @@ class MediaLibraryCoordinatorTest {
             identityRegistry = identities,
             changeObserver = LocalMediaChangeObserver { emptyFlow() },
         ),
+        identities = identities,
         permissions = permissions,
         updateAlbums = {},
     )
@@ -451,17 +459,67 @@ class MediaLibraryCoordinatorTest {
         assertEquals(other, index.findByRemoteFileId(8L))
     }
 
-    @Test fun albumBeforePhoneScanUsesTheReassignedIdentity() = runBlocking {
+    @Test fun openAlbumFollowsPhoneScanWithoutReadingItsContentsAgain() {
+        val gate = CompletableDeferred<Unit>()
+        localReadGate = gate
+        phoneIds.addFirst("cloud:8")
+        running {
+            val albumScope = CoroutineScope(coroutineContext + SupervisorJob())
+            val epoch = requireNotNull(phoneFiles.single().dateTakenMillis) / 1000
+            NextcloudFixture {
+                200 to """[{"dayid":19700,"count":1,"detail":[{"fileid":8,"dayid":19700,"epoch":$epoch,"size":1}]}]"""
+            }.use { server ->
+                val adapter = MemoriesAlbums(
+                    server.credentials,
+                    server.memories,
+                    PhotosAlbumsDavClient(server.transport) { server.credentials },
+                    server.dav,
+                    identities,
+                )
+                val albums = server.albums(albumScope, index, files = cloud, contents = adapter::loadContents)
+                try {
+                    albums.observeContents(AlbumLocation.Remote("anna/photos"))
+                        .filter { !it.loading }
+                        .map { it.items.single() }
+                        .distinctUntilChanged()
+                        .test {
+                            val original = awaitItem()
+                            assertEquals(MediaId("cloud:8"), original.mediaId)
+                            gate.complete(Unit)
+                            // The registry commits before the scanner publishes the phone batch.
+                            val reassigned = awaitItem()
+                            assertEquals(MediaId(PHONE_FILE), reassigned.mediaId)
+                            val joined = if (reassigned.assetRef is MediaAssetRef.LocalFirst) reassigned else awaitItem()
+                            assertEquals(MediaId(PHONE_FILE), joined.mediaId)
+                            assertTrue(joined.assetRef is MediaAssetRef.LocalFirst)
+                            assertEquals(joined, index.findByRemoteFileId(8L))
+                            assertEquals(null, index[original.mediaId])
+                            permissions.value = LocalMediaPermissionMode.Denied
+                            val cloudOnly = awaitItem()
+                            assertEquals(original.copy(mediaId = joined.mediaId), cloudOnly)
+                            assertEquals(1, server.requests.size)
+                        }
+                } finally {
+                    albumScope.cancel()
+                }
+            }
+        }
+    }
+
+    @Test fun downloadLinkAndForgetUpdateAlreadyPublishedCopiesWithoutReindexing() = running {
+        waitFor { PHONE_FILE in shown() && CLOUD_PHOTO in shown() }
         val server = ingest(cloudItem("cloud:8"))
-        val key = MediaSourceIdentity(MediaSourceKind.Local, PHONE_FILE)
-        val resolved = identities.resolve(listOf(mediaIdentityCandidate(key, null, server.auid, server.buid)))
-        val local = server.copy(
-            mediaId = resolved.mediaIds.getValue(key),
-            assetRef = MediaAssetRef.LocalContent(PHONE_FILE, null, 1),
-        )
-        assertEquals(local.mediaId, ingest(server).mediaId)
-        val projected = MediaLibraryProjection().project(listOf(local), mapOf(8L to server), emptyList())
-        assertEquals(local.mediaId, projected.byFileId.getValue(8L).mediaId)
+        cloud.observeAlbum(listOf(server))
+        waitFor { index[server.mediaId] == server }
+        val remoteKey = MediaSourceIdentity(MediaSourceKind.Memories, "8")
+        val localKey = MediaSourceIdentity(MediaSourceKind.Local, PHONE_FILE)
+        assertTrue(identities.link(remoteKey, localKey))
+        waitFor { index[server.mediaId]?.assetRef is MediaAssetRef.LocalFirst }
+        assertEquals(null, index[MediaId(PHONE_FILE)])
+        identities.forget(listOf(localKey))
+        waitFor { index[server.mediaId] == server }
+        assertEquals(null, index[MediaId(PHONE_FILE)])
+        assertEquals(1, reads.get())
     }
 
     private fun running(block: suspend CoroutineScope.() -> Unit) =

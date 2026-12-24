@@ -297,12 +297,14 @@ private fun libraryCoordinator(
     library: MediaLibraryStore,
     cloud: CloudCatalog,
     local: LocalMediaSource,
+    identities: MediaIdentityRegistry,
     permissions: LocalMediaPermissionCoordinator,
     albums: Albums,
 ) = MediaLibraryCoordinator(
     library,
     cloud,
     local,
+    identities,
     permissions.mode,
     albums::removeRemoteCopies,
 )

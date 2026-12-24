@@ -51,7 +51,7 @@ class CloudCatalogTest {
         assertTrue(catalog.state.value.files.isEmpty())
     }
 
-    @Test fun `upload assigns an existing slot to the phone while preserving all server fields`() = runTest {
+    @Test fun `upload leaves the server observation intact when the slot already exists`() = runTest {
         val catalog = workflow(Source())
         runCurrent()
         val before = catalog.state.value
@@ -65,7 +65,7 @@ class CloudCatalogTest {
         catalog.recordUpload(phone, 1L)
         val after = catalog.state.value
         assertSame(before.timeline, after.timeline)
-        assertEquals(server.copy(mediaId = phone.mediaId), after.timelineItems().single())
+        assertSame(server, after.timelineItems().single())
     }
 
     @Test fun `refresh keeps the visible day while loading and on error until details replace it`() = runTest {

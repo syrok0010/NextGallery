@@ -1,5 +1,6 @@
 package com.syrok0010.nextgallery.app.library
 
+import com.syrok0010.nextgallery.core.media.MediaIdentityRegistry
 import com.syrok0010.nextgallery.core.media.localCopy
 import com.syrok0010.nextgallery.feature.deletion.DeletionUpdates
 import com.syrok0010.nextgallery.feature.library.LocalLibraryStatus
@@ -31,6 +32,7 @@ internal class MediaLibraryCoordinator(
     private val store: MediaLibraryStore,
     private val cloud: CloudCatalog,
     private val localMedia: LocalMediaSource,
+    private val identities: MediaIdentityRegistry,
     private val permissions: StateFlow<LocalMediaPermissionMode?>,
     private val updateAlbums: (Set<Long>) -> Unit,
 ) : DeletionUpdates {
@@ -69,14 +71,21 @@ internal class MediaLibraryCoordinator(
                     .distinctUntilChanged { a, b -> a === b }
                 val projection = MediaLibraryProjection()
                 val media = cloud.state.distinctUntilChanged(CloudCatalogState::sameMedia)
-                val projected = combine(media, localItems) { remote, items ->
-                    remote to projection.project(
+                val projected = combine(
+                    media,
+                    localItems,
+                    identities.bindings,
+                ) { remote, items, bindings ->
+                    val library = projection.project(
                         items,
                         remote.files,
                         remote.timeline?.fileIds.orEmpty(),
+                        bindings,
                     )
+                    Triple(remote, bindings, library)
                 }.flowOn(Dispatchers.Default)
-                combine(cloud.state, projected) { remote, (source, library) ->
+                combine(cloud.state, projected) { remote, (source, bindings, library) ->
+                    if (bindings !== identities.bindings.value) return@combine null
                     if (!remote.sameMedia(source)) return@combine null
                     if (!remote.sameMedia(cloud.state.value)) return@combine null
                     MediaLibraryState(
