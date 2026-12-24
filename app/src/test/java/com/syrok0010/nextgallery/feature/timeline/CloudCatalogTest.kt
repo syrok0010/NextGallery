@@ -35,17 +35,30 @@ class CloudCatalogTest {
         assertEquals("updated", after.library.findByRemoteFileId(2L)?.etag)
     }
 
-    @Test fun `an older album page keeps confirmed fields and new reads can replace them`() = runTest {
-        val original = mediaItem(1, 10)
-        library.observeAlbum(listOf(original))
-        val before = library.current
-        library.updateMetadata(1) { it.copy(isFavorite = true) }
-        val returned = original.copy(etag = "refreshed")
-        library.observeAlbum(listOf(returned), before)
-        assertSame(before.structure, library.current.structure)
-        assertEquals(returned.copy(isFavorite = true), library.findByRemoteFileId(1L))
-        library.observeAlbum(listOf(returned))
-        assertEquals(returned, library.findByRemoteFileId(1L))
+    @Test fun `late cache fills gaps without overwriting network photos or moving them back to a cached day`() = runTest {
+        val cached = mediaItem(1, 10).copy(takenAtEpochSeconds = 864_003)
+        val network = cached.copy(displayName = "live.jpg", etag = "live", isFavorite = true)
+        val other = mediaItem(2, 10).copy(takenAtEpochSeconds = 864_002)
+        val moved = mediaItem(3, 10).copy(takenAtEpochSeconds = 864_001)
+        val source = Source()
+        source.cached = timelineSnapshot(
+            listOf(TimelineDay(10, 3)),
+            mapOf(10 to listOf(cached, other, moved)),
+            setOf(10),
+        )
+        source.cacheGate = CompletableDeferred()
+        source.initialFailure = true
+        workflow(source)
+        runCurrent()
+        val latest = moved.copy(dayId = 11, takenAtEpochSeconds = 950_401)
+        library.observeAlbum(listOf(network, latest))
+        source.cacheGate!!.complete(Unit)
+        runCurrent()
+        assertEquals(network, library.findByRemoteFileId(1))
+        assertEquals(other, library.findByRemoteFileId(2))
+        assertEquals(latest, library.findByRemoteFileId(3))
+        assertEquals(listOf(11, 10), library.state.value.timeline!!.days.map { it.dayId })
+        assertEquals(listOf(latest, network, other), library.current.timelineItems())
     }
 
     @Test fun `confirmed album addition retains only existing ids without replacing their metadata`() = runTest {
@@ -134,31 +147,25 @@ class CloudCatalogTest {
         assertTrue(library.current.timelineItems().isEmpty())
     }
 
-    @Test fun `an older day response cannot revert fields confirmed while it was loading`() = runTest {
+    @Test fun `day details take precedence as a whole over a concurrent album response`() = runTest {
+        val original = mediaItem(1, 10).copy(etag = "v0")
+        library.observeAlbum(listOf(original))
         val source = Source()
-        val catalog = workflow(source)
-        runCurrent()
-        val day = CompletableDeferred<Unit>()
-        source.blocked = day
-        catalog.refresh()
+        source.blocked = CompletableDeferred()
+        workflow(source)
         runCurrent()
         assertEquals(setOf(10), library.state.value.loadingDayIds)
 
-        library.updateMetadata(1L) { it.copy(isFavorite = true, etag = "confirmed") }
-        source.details = listOf(mediaItem(1L, 10).copy(displayName = "new.jpg"))
-        day.complete(Unit)
+        val album = original.copy(etag = "v1", isFavorite = true)
+        library.observeAlbum(listOf(album))
+        val day = original.copy(displayName = "new.jpg", etag = "v2")
+        source.details = listOf(day)
+        source.blocked!!.complete(Unit)
         runCurrent()
-
-        val item = requireNotNull(library.findByRemoteFileId(1L))
-        assertEquals("new.jpg", item.displayName)
-        assertTrue(item.isFavorite)
-        assertEquals("confirmed", item.etag)
-        assertEquals(setOf(10), library.state.value.timeline!!.loadedDayIds)
-
-        // The next read starts after the confirmation and can supersede it.
-        catalog.refresh()
-        runCurrent()
-        assertEquals(source.details!!.single(), library.findByRemoteFileId(1L))
+        assertEquals(day, library.findByRemoteFileId(1))
+        assertEquals(listOf(day), library.current.timelineItems())
+        library.observeAlbum(listOf(album))
+        assertEquals(day, library.findByRemoteFileId(1))
     }
 
     @Test fun `partial index keeps older details only for incomplete days without duplicating moved files`() = runTest {
@@ -394,6 +401,22 @@ class CloudCatalogTest {
         assertEquals(listOf(listOf(20)), source.requests)
     }
 
+    @Test fun `deleting an album photo during startup cannot restore it from an old cache`() = runTest {
+        val photo = mediaItem(1, 10).copy(takenAtEpochSeconds = 864_001)
+        val source = Source()
+        source.cacheGate = CompletableDeferred()
+        source.cached = timelineSnapshot(listOf(TimelineDay(10, 1)), mapOf(10 to listOf(photo)), setOf(10))
+        source.initialFailure = true
+        val catalog = workflow(source)
+        runCurrent()
+        library.observeAlbum(listOf(photo))
+        catalog.removeFiles(setOf(1L))
+        source.cacheGate!!.complete(Unit)
+        runCurrent()
+        assertNull(library.findByRemoteFileId(1))
+        assertTrue(library.current.timeline.isEmpty())
+    }
+
     @Test fun `deletion invalidates an older response even when the next refresh fails`() = runTest {
         val source = Source()
         val original = timelineSnapshot(
@@ -433,6 +456,7 @@ class CloudCatalogTest {
         var ignoreCancellation = false
         var cached: TimelineSnapshot? = null
         var cacheReads = 0
+        var cacheGate: CompletableDeferred<Unit>? = null
 
         /** Answers of the timeline structure, one per load; [days] once they run out. */
         val initialAnswers = ArrayDeque<suspend () -> TimelineSnapshot>()
@@ -440,6 +464,7 @@ class CloudCatalogTest {
         val requests = mutableListOf<List<Int>>()
         override suspend fun loadCachedTimeline(credentials: AccountCredentials): TimelineSnapshot? {
             cacheReads++
+            cacheGate?.await()
             return cached
         }
         override suspend fun loadInitialTimeline(credentials: AccountCredentials): TimelineSnapshot {

@@ -6,7 +6,6 @@ import com.syrok0010.nextgallery.core.media.MediaItem
 import com.syrok0010.nextgallery.core.network.NextcloudFixture
 import com.syrok0010.nextgallery.core.transfer.EnqueueResult
 import com.syrok0010.nextgallery.feature.library.AlbumFiles
-import com.syrok0010.nextgallery.feature.library.CanonicalMediaLibrary
 import com.syrok0010.nextgallery.feature.library.LocalLibraryStatus
 import com.syrok0010.nextgallery.feature.library.seed
 import com.syrok0010.nextgallery.feature.upload.UploadAlbum
@@ -53,9 +52,7 @@ internal fun MediaLibraryStore.observeAlbumForTest(items: List<MediaItem>) {
 internal fun MediaLibraryStore.albumFiles(
     observe: (List<MediaItem>) -> Unit = this::observeAlbumForTest,
 ) = object : AlbumFiles {
-    override val current get() = this@albumFiles.current
-    override suspend fun observeAlbum(items: List<MediaItem>, atStart: CanonicalMediaLibrary) =
-        observe(items)
+    override suspend fun observeAlbum(items: List<MediaItem>) = observe(items)
 
     override suspend fun retainAlbumFiles(fileIds: Set<Long>) =
         fileIds.intersect(current.byFileId.keys)

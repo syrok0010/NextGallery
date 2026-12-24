@@ -429,14 +429,13 @@ internal class Albums(
             loading = true,
             failed = false,
         )
-        val beforeLoad = library.current
         val stream = remote.loadContents(location)
         entry.job = scope.launch {
             try {
                 val received = linkedSetOf<Long>()
                 stream.collect { batch ->
                     if (entry.generation != generation) return@collect
-                    files.observeAlbum(batch.items, beforeLoad)
+                    files.observeAlbum(batch.items)
                     if (entry.generation != generation) return@collect
                     batch.items.mapTo(received) { requireNotNull(it.remoteFileId) }
                     if (!hadItems) {

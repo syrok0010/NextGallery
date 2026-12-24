@@ -49,12 +49,15 @@ internal data class CloudCatalogState(
         val files = buildMap {
             for (entry in days) {
                 val day = entry.dayId
-                val kept = if (keep(day)) {
-                    timeline?.filesByDay?.get(day).orEmpty().filterNot(fresh::containsKey)
+                val added = byDay[day]
+                val previous = timeline?.filesByDay?.get(day)
+                if (added == null && previous == null) continue
+                val kept = if (previous != null && keep(day)) {
+                    previous.filterNot(fresh::containsKey)
                 } else {
                     emptyList()
                 }
-                val ids = byDay[day].orEmpty() + kept
+                val ids = added.orEmpty() + kept
                 if (ids.isNotEmpty()) put(day, ids)
             }
         }

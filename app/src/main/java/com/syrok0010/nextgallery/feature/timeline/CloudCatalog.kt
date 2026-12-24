@@ -2,7 +2,6 @@ package com.syrok0010.nextgallery.feature.timeline
 
 import com.syrok0010.nextgallery.core.media.MediaItem
 import com.syrok0010.nextgallery.core.session.AccountCredentials
-import com.syrok0010.nextgallery.feature.library.CanonicalMediaLibrary
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -17,12 +16,9 @@ import kotlinx.coroutines.launch
 /** Each completed load updates the day structure and its files in one publication. */
 internal interface TimelineUpdates {
     val cloudState: CloudCatalogState
-    val current: CanonicalMediaLibrary
-    suspend fun refreshTimeline(
-        snapshot: TimelineSnapshot,
-        atStart: CanonicalMediaLibrary = current,
-    )
-    suspend fun loadDays(items: List<MediaItem>, dayIds: Set<Int>, atStart: CanonicalMediaLibrary)
+    suspend fun restoreTimeline(snapshot: TimelineSnapshot)
+    suspend fun refreshTimeline(snapshot: TimelineSnapshot)
+    suspend fun loadDays(items: List<MediaItem>, dayIds: Set<Int>)
     suspend fun removeCloudFiles(ids: Set<Long>)
     suspend fun setDayStatus(loading: Set<Int>, failed: Set<Int>? = null)
 }
@@ -42,6 +38,7 @@ internal class CloudCatalog(
     private var lastRequest: HydrationRequest? = null
     private var hydrationVersion = 0L
     private var generation = 0L
+    private var cacheInvalidated = false
     private val hydrationRequests = Channel<HydrationRequest?>(Channel.UNLIMITED)
 
     init {
@@ -62,7 +59,9 @@ internal class CloudCatalog(
     }
 
     suspend fun removeFiles(fileIds: Set<Long>) {
-        // Invalidate reads before waiting for a library write.
+        // An album file can be deleted while the initial Room read is still pending.
+        // A subsequent refresh must not restart that read from the same stale cache.
+        cacheInvalidated = true
         ++generation
         refreshJob?.cancel()
         cancelHydration()
@@ -77,17 +76,15 @@ internal class CloudCatalog(
         refreshJob = scope.launch(start = CoroutineStart.LAZY) {
             try {
                 library.setDayStatus(emptySet(), emptySet())
-                if (library.cloudState.timeline == null) {
-                    val beforeCache = library.current
+                if (!cacheInvalidated && library.cloudState.timeline == null) {
                     source.loadCachedTimeline(credentials)?.let { cached ->
                         if (currentGeneration != generation) return@launch
-                        library.refreshTimeline(cached, beforeCache)
+                        library.restoreTimeline(cached)
                     }
                 }
-                val beforeRefresh = library.current
                 val remote = source.loadInitialTimeline(credentials)
                 if (currentGeneration != generation) return@launch
-                library.refreshTimeline(remote, beforeRefresh)
+                library.refreshTimeline(remote)
                 if (requestedDays == null) {
                     requestedDays = remote.slots.take(24).map { it.dayId }.distinct()
                 }
@@ -139,10 +136,9 @@ internal class CloudCatalog(
             val requestedDayIds = dayIds.toSet()
             library.setDayStatus(requestedDayIds)
             try {
-                val beforeLoad = library.current
                 val items = source.loadTimelineDays(credentials, dayIds)
                 if (version != hydrationVersion) return
-                library.loadDays(items, requestedDayIds, beforeLoad)
+                library.loadDays(items, requestedDayIds)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
