@@ -122,8 +122,8 @@ internal class UploadQueue(
     /** The user knows the server is reachable again and does not want to wait out the backoff. */
     fun retryNow() =
         command {
-            if (!paused.value) return@command
-            backoff.value = false
+            // The UI can still show the pause after another tap has claimed this retry.
+            if (!paused.value || !backoff.compareAndSet(true, false)) return@command
             try {
                 restart()
             } catch (cancelled: CancellationException) {
