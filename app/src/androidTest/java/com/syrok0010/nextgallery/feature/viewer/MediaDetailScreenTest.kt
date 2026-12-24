@@ -145,15 +145,10 @@ class MediaDetailScreenTest {
         val first = mediaItem("first")
         val second = mediaItem("second")
         val prepended = mediaItem("prepended")
-        val sequenceState = mutableStateOf(
-            ViewerSequence(
-                items = listOf(first, second),
-                pageIndexByMediaId = mapOf(first.mediaId to 0, second.mediaId to 1),
-            ),
-        )
+        val sequenceState = mutableStateOf(sequenceOf(first, second))
         var closed: MediaItem? = null
         rule.setContent {
-            MediaTestContext {
+            MediaTestContext(items = listOf(first, second, prepended)) {
                 MediaDetailScreen(
                     initialMediaId = first.mediaId,
                     sequence = sequenceState.value,
@@ -166,14 +161,7 @@ class MediaDetailScreenTest {
         rule.onNodeWithText("first.jpg").assertIsDisplayed()
 
         rule.runOnIdle {
-            sequenceState.value = ViewerSequence(
-                items = listOf(prepended, first, second),
-                pageIndexByMediaId = mapOf(
-                    prepended.mediaId to 0,
-                    first.mediaId to 1,
-                    second.mediaId to 2,
-                ),
-            )
+            sequenceState.value = sequenceOf(prepended, first, second)
         }
         rule.waitForIdle()
 
@@ -190,7 +178,7 @@ class MediaDetailScreenTest {
         val sequence = mutableStateOf(sequenceOf(current, neighbor))
         var closed: MediaItem? = null
         rule.setContent {
-            MediaTestContext {
+            MediaTestContext(items = listOf(current, neighbor)) {
                 MediaDetailScreen(
                     initialMediaId = current.mediaId,
                     sequence = sequence.value,
@@ -234,7 +222,7 @@ class MediaDetailScreenTest {
         val neighbor = mediaItem("sdr")
         val sequence = mutableStateOf(sequenceOf(current, neighbor))
         rule.setContent {
-            MediaTestContext {
+            MediaTestContext(items = listOf(current, neighbor)) {
                 MediaDetailScreen(
                     initialMediaId = current.mediaId,
                     sequence = sequence.value,
@@ -265,11 +253,7 @@ class MediaDetailScreenTest {
         rule.runOnIdle { assertEquals(ActivityInfo.COLOR_MODE_HDR, rule.activity.window.colorMode) }
     }
 
-    private fun sequenceOf(vararg items: MediaItem) =
-        ViewerSequence(
-            items = items.toList(),
-            pageIndexByMediaId = items.mapIndexed { index, item -> item.mediaId to index }.toMap(),
-        )
+    private fun sequenceOf(vararg items: MediaItem) = ViewerSequence(items.map { it.mediaId })
 
     private fun showViewer(
         items: List<MediaItem>,
@@ -277,12 +261,9 @@ class MediaDetailScreenTest {
         onCurrent: (MediaItem) -> Unit = {},
         onClose: (MediaItem) -> Unit,
     ) {
-        val sequence = ViewerSequence(
-            items = items,
-            pageIndexByMediaId = items.mapIndexed { index, item -> item.mediaId to index }.toMap(),
-        )
+        val sequence = ViewerSequence(items.map { it.mediaId })
         rule.setContent {
-            MediaTestContext {
+            MediaTestContext(items = items) {
                 MediaDetailScreen(
                     initialMediaId = items.first().mediaId,
                     sequence = sequence,

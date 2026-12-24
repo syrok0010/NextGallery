@@ -3,35 +3,20 @@ package com.syrok0010.nextgallery.feature.collection
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import com.syrok0010.nextgallery.core.media.MediaId
-import com.syrok0010.nextgallery.core.media.MediaItem
 import com.syrok0010.nextgallery.feature.viewer.ViewerSequence
 
 @Composable
 internal fun rememberViewerSequence(slots: List<MediaSlot>): ViewerSequence =
     remember(slots) { slots.toViewerSequence() }
 
-internal fun List<MediaSlot>.toViewerSequence(): ViewerSequence {
-    if (isEmpty()) return ViewerSequence.Empty
-    val items = ArrayList<MediaItem>(size)
-    val pageIndexByMediaId = LinkedHashMap<MediaId, Int>()
-
-    forEach { slot ->
-        val item = slot.mediaItem ?: return@forEach
-        pageIndexByMediaId[item.mediaId] = items.size
-        items += item
-    }
-
-    return ViewerSequence(
-        items = items,
-        pageIndexByMediaId = pageIndexByMediaId,
-    )
-}
+internal fun List<MediaSlot>.toViewerSequence(): ViewerSequence =
+    ViewerSequence(mapNotNull { it.mediaId })
 
 /** App-owned mapping: viewer never needs timeline slots or hydration policy. */
 internal class ViewerMediaIndex(slots: List<MediaSlot>) {
     private val slotsByMediaId = buildMap {
         slots.forEachIndexed { index, slot ->
-            slot.mediaItem?.let { put(it.mediaId, index) }
+            slot.mediaId?.let { put(it, index) }
         }
     }
 

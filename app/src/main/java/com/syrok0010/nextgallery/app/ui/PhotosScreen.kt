@@ -29,19 +29,19 @@ internal fun PhotosScreen(
         selection = selection,
     )
     MediaCollectionScreen(
-        slots = state.snapshot?.slots.orEmpty(),
+        slots = state.slots,
         emptyContent = { Text(stringResource(R.string.timeline_empty)) },
         onViewportObservation = {
             coordinator.requestDays(
-                state.snapshot
-                    ?.daysForSlots(
+                state.slots
+                    .daysForSlots(
                         it.firstVisibleSlotIndex..it.lastVisibleSlotIndex,
-                    ).orEmpty(),
+                    ),
                 it.loadingMode == MediaViewportLoadingMode.Debounced,
             )
         },
         onViewerRange = {
-            coordinator.requestDays(state.snapshot?.daysForSlots(it).orEmpty())
+            coordinator.requestDays(state.slots.daysForSlots(it))
         },
         onViewerVisibilityChanged = onViewerVisibilityChanged,
         onSelectionModeChanged = onSelectionModeChanged,

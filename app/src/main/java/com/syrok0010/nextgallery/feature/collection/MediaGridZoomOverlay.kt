@@ -23,6 +23,7 @@ import androidx.compose.ui.util.lerp
 import com.syrok0010.nextgallery.feature.images.MediaAssetImage
 import com.syrok0010.nextgallery.feature.images.MediaImagePurpose
 import com.syrok0010.nextgallery.feature.images.MediaImageRequestFactory
+import com.syrok0010.nextgallery.feature.library.rememberMediaItem
 import kotlin.math.roundToInt
 import org.koin.compose.koinInject
 
@@ -263,7 +264,7 @@ private fun ZoomTile(
     imagePurpose: MediaImagePurpose,
     requestFactory: MediaImageRequestFactory,
 ) {
-    val item = slot.mediaItem
+    val item = rememberMediaItem(slot.mediaId)
     if (item == null) {
         Box(
             modifier = Modifier

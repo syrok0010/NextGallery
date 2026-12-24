@@ -2,12 +2,12 @@ package com.syrok0010.nextgallery.feature.viewer
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.statusBars
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.runtime.Composable
@@ -23,13 +23,14 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.graphics.Color
 import com.syrok0010.nextgallery.core.media.MediaId
 import com.syrok0010.nextgallery.core.media.MediaItem
+import com.syrok0010.nextgallery.feature.library.rememberMediaItem
 import kotlinx.coroutines.launch
 
 internal data class ActiveViewerPageState(
@@ -50,7 +51,7 @@ internal fun MediaDetailScreen(
     actions: (@Composable (MediaItem) -> Unit)? = null,
     status: @Composable (visible: Boolean) -> Unit = {},
 ) {
-    val items = sequence.items
+    val items = sequence.ids
     val initialPage = sequence.pageIndex(initialMediaId) ?: 0
     val pagerState = rememberPagerState(initialPage = initialPage) { items.size }
     val coroutineScope = rememberCoroutineScope()
@@ -61,11 +62,11 @@ internal fun MediaDetailScreen(
     val currentPage = displayedKey?.let { sequence.pageIndex(MediaId(it)) }
         // Deleted pages have no surviving key; show the page that took their place.
         ?: pagerState.currentPage.coerceAtMost(items.lastIndex)
-    val currentItem = items.getOrNull(currentPage)
+    val currentItem = rememberMediaItem(items.getOrNull(currentPage))
     val details = rememberViewerDetailsState()
     val playback = rememberViewerPlaybackState(currentItem)
     val latestSequence by rememberUpdatedState(sequence)
-    val filmstrip = rememberViewerFilmstripState(items, currentItem?.mediaId, onSelected = { id ->
+    val filmstrip = rememberViewerFilmstripState(sequence, currentItem?.mediaId, onSelected = { id ->
         coroutineScope.launch {
             latestSequence.pageIndex(id)?.let { pagerState.scrollToPage(it) }
         }
@@ -93,10 +94,8 @@ internal fun MediaDetailScreen(
     var headerBottom by remember { mutableFloatStateOf(defaultHeaderBottom) }
     val photoMarginPx = with(density) { 16.dp.toPx() }
 
-    SideEffect(currentPage, items) {
-        val item = items.getOrNull(currentPage) ?: return@SideEffect onEmpty()
-        onCurrentItemChange(item)
-
+    SideEffect(currentPage, sequence, currentItem?.mediaId) {
+        if (items.isEmpty()) onEmpty() else currentItem?.let(onCurrentItemChange)
     }
 
     Box(
@@ -139,7 +138,7 @@ internal fun MediaDetailScreen(
                 beyondViewportPageCount = 1,
                 key = sequence::pageKey,
             ) { page ->
-                val item = items[page]
+                val item = rememberMediaItem(items[page]) ?: return@HorizontalPager
                 MediaViewerPage(
                     item = item,
                     isCurrentPage = item.mediaId == currentItem?.mediaId,

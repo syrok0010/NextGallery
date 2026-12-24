@@ -5,6 +5,8 @@ import com.syrok0010.nextgallery.core.media.MediaItem
 import com.syrok0010.nextgallery.feature.library.local.LocalMediaIndexProgress
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 
 internal data class LocalLibraryStatus(
     val hasAccess: Boolean = false,
@@ -20,7 +22,11 @@ internal interface MediaLibraryIndex {
     val changes: Flow<CanonicalMediaLibrary>
     val localStatus: StateFlow<LocalLibraryStatus>
 
+    val structures: Flow<CanonicalMediaLibrary>
+
+    fun observe(id: MediaId): Flow<MediaItem?> = changes.map { it.byId[id] }.distinctUntilChanged()
+
     operator fun get(mediaId: MediaId): MediaItem? = current.byId[mediaId]
 
-    fun findByRemoteFileId(fileId: Long): MediaItem? = current.byFileId[fileId]
+    fun findByRemoteFileId(fileId: Long): MediaItem? = current.findByRemoteFileId(fileId)
 }

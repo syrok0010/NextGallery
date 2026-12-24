@@ -51,6 +51,7 @@ import com.syrok0010.nextgallery.core.media.hasLocalCopy
 import com.syrok0010.nextgallery.core.media.hasRemoteCopy
 import com.syrok0010.nextgallery.core.ui.rememberDateFormatter
 import com.syrok0010.nextgallery.feature.images.MediaAssetImage
+import com.syrok0010.nextgallery.feature.library.rememberMediaItem
 import java.time.LocalDate
 import java.time.YearMonth
 
@@ -91,7 +92,7 @@ internal fun MediaSlotTile(
     context: MediaTileContext,
     deferUncachedImage: Boolean,
 ) {
-    val item = slot.mediaItem
+    val item = rememberMediaItem(slot.mediaId)
     if (item == null) {
         PlaceholderMediaTile()
         return

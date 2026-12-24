@@ -30,7 +30,7 @@ class MediaLibraryProjectionTest {
         val updated = remote.copy(etag = "album", isFavorite = true)
         val library = MediaLibraryProjection().project(
             listOf(local),
-            mapOf(42L to updated, 7L to outside),
+            CloudFiles(mapOf(42L to updated, 7L to outside)),
             emptyList(),
             bindings,
         )
@@ -45,7 +45,7 @@ class MediaLibraryProjectionTest {
         assertEquals(outside, library.byId[outside.mediaId])
         assertEquals(
             listOf(local.copy(assetRef = combined, isFavorite = true, etag = "album")),
-            library.items,
+            library.timelineItems(),
         )
     }
 
@@ -53,31 +53,54 @@ class MediaLibraryProjectionTest {
         val projection = MediaLibraryProjection()
         val locals = listOf(local)
         val slots = listOf(42L)
-        val initial = projection.project(locals, mapOf(42L to remote), slots, bindings)
+        val files = CloudFiles(mapOf(42L to remote))
+        val initial = projection.project(locals, files, slots, bindings)
         val changed = remote.copy(etag = "new", isFavorite = true)
-        val updated = projection.project(locals, mapOf(42L to changed), slots, bindings)
-        val item = initial.items.single().copy(etag = "new", isFavorite = true)
-        assertEquals(item, updated.byFileId[42L])
+        val updated = projection.project(locals, files.observe(mapOf(42L to changed)), slots, bindings)
+        assertTrue(initial.byFileId === updated.byFileId)
+        assertTrue(initial.timeline === updated.timeline)
+        val item = initial.timelineItems().single().copy(etag = "new", isFavorite = true)
+        assertEquals(item, updated.findByRemoteFileId(42L))
         assertEquals(item, updated.byId[local.mediaId])
-        assertEquals(item, updated.items.single())
+        assertEquals(item, updated.timelineItems().single())
+    }
+
+    @Test fun `skipped metadata publications are recovered and a changed date rebuilds the order`() {
+        val projection = MediaLibraryProjection()
+        val second = remote.copy(mediaId = MediaId("second"), assetRef = MediaAssetRef.MemoriesFile(7))
+        val files = CloudFiles(mapOf(42L to remote, 7L to second))
+        val slots = listOf(42L, 7L)
+        val initial = projection.project(emptyList(), files, slots, bindings)
+        val edited = files.observe(mapOf(7L to second.copy(isFavorite = true)))
+            .observe(mapOf(42L to remote.copy(etag = "new")))
+        val updated = projection.project(emptyList(), edited, slots, bindings)
+        assertTrue(initial.structure === updated.structure)
+        assertEquals(true, updated.findByRemoteFileId(7L)?.isFavorite)
+        assertEquals("new", updated.findByRemoteFileId(42L)?.etag)
+        assertEquals(second, initial.findByRemoteFileId(7L))
+
+        val moved = edited.observe(mapOf(42L to remote.copy(dayId = 99)))
+        val rebuilt = projection.project(emptyList(), moved, slots, bindings)
+        assertTrue(updated.structure !== rebuilt.structure)
+        assertEquals(99, rebuilt.timeline.first().dayId)
     }
 
     @Test fun `identical aliases cannot override separate registry assignments`() {
         val phone = local.copy(mediaId = MediaId("other"), auid = "same", buid = "same")
         val cloud = remote.copy(auid = "same", buid = "same")
         val library = projectMediaLibrary(listOf(phone), listOf(cloud))
-        assertEquals(listOf(cloud, phone), library.items)
-        assertEquals(cloud, library.byFileId[42L])
+        assertEquals(listOf(cloud, phone), library.timelineItems())
+        assertEquals(cloud, library.findByRemoteFileId(42L))
     }
 
     @Test fun `losing phone access keeps an observed copy outside the timeline`() {
         val library = MediaLibraryProjection().project(
             emptyList(),
-            mapOf(42L to remote),
+            CloudFiles(mapOf(42L to remote)),
             emptyList(),
             bindings,
         )
-        assertTrue(library.items.isEmpty())
+        assertTrue(library.timelineItems().isEmpty())
         assertEquals(remote, library.byId[remote.mediaId])
     }
 }

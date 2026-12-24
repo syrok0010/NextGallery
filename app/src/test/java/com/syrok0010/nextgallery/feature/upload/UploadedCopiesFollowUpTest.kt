@@ -45,7 +45,7 @@ class UploadedCopiesFollowUpTest {
                 localItems = listOf(localItem(localId)),
                 remoteItems = listOf(remoteItem(remoteId)),
             )
-            assertTrue(library.items.single().assetRef is MediaAssetRef.LocalFirst)
+            assertTrue(library.timelineItems().single().assetRef is MediaAssetRef.LocalFirst)
         }
 
     private suspend fun resolveLocal(): MediaId {

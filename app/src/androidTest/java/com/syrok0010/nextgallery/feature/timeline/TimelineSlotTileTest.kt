@@ -166,7 +166,7 @@ class TimelineSlotTileTest {
 
     private fun showSlot(mediaItem: MediaItem?) {
         composeRule.setContent {
-            MediaTestContext {
+            MediaTestContext(items = listOfNotNull(mediaItem)) {
                 MaterialTheme {
                     val slot = MediaSlot(MediaSlotKey(DAY_ID, 0), DAY_ID, 0, mediaItem)
                     MediaGridPanel(

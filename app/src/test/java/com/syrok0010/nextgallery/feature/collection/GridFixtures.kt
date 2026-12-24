@@ -17,7 +17,7 @@ internal fun headerKey(dayId: Int) = "day-header:$dayId"
 
 internal fun ids(vararg names: String) = names.mapTo(HashSet(), ::MediaId)
 
-private fun media(id: String, dayId: Int) =
+internal fun media(id: String, dayId: Int) =
     MediaItem(
         mediaId = MediaId(id),
         dayId = dayId,

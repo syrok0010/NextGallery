@@ -33,7 +33,7 @@ class MediaGridPrefetchTest {
 
         assertEquals(
             listOf(MediaId("l3"), MediaId("lf5"), MediaId("l7"), MediaId("l0")),
-            candidates.map { it.mediaId },
+            candidates,
         )
     }
 
@@ -57,7 +57,7 @@ class MediaGridPrefetchTest {
 
         assertEquals(
             listOf(MediaId("l1"), MediaId("l0"), MediaId("l4"), MediaId("l5")),
-            candidates.map { it.mediaId },
+            candidates,
         )
     }
 
@@ -103,11 +103,11 @@ class MediaGridPrefetchTest {
         assertTrue(layout.mediaBefore(slotIndex = 5, limit = 5, scanLimit = 0).isEmpty())
         assertEquals(
             listOf(MediaId("l3"), MediaId("l4")),
-            layout.mediaAfter(slotIndex = 2, limit = 5, scanLimit = 2).map(MediaItem::mediaId),
+            layout.mediaAfter(slotIndex = 2, limit = 5, scanLimit = 2),
         )
         assertEquals(
             listOf(MediaId("l4"), MediaId("l3")),
-            layout.mediaBefore(slotIndex = 5, limit = 5, scanLimit = 2).map(MediaItem::mediaId),
+            layout.mediaBefore(slotIndex = 5, limit = 5, scanLimit = 2),
         )
     }
 
@@ -123,7 +123,7 @@ class MediaGridPrefetchTest {
         )
 
         assertEquals(candidates.toString(), 18, candidates.size)
-        assertEquals(candidates.toString(), MediaId("l19"), candidates.first().mediaId)
+        assertEquals(candidates.toString(), MediaId("l19"), candidates.first())
     }
 
     @Test

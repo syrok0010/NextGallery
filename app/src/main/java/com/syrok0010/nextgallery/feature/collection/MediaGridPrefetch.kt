@@ -8,9 +8,9 @@ import coil3.ImageLoader
 import coil3.request.Disposable
 import com.syrok0010.nextgallery.core.media.MediaId
 import com.syrok0010.nextgallery.core.media.MediaItem
-import com.syrok0010.nextgallery.core.media.localCopy
 import com.syrok0010.nextgallery.feature.images.MediaImagePurpose
 import com.syrok0010.nextgallery.feature.images.MediaImageRequestFactory
+import com.syrok0010.nextgallery.feature.library.MediaLibraryIndex
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
@@ -26,11 +26,12 @@ internal fun MediaGridPrefetchEffect(
     layout: MediaGridLayout,
     zoomLevel: MediaGridZoomLevel,
     enabled: Boolean,
+    library: MediaLibraryIndex = koinInject(),
     requestFactory: MediaImageRequestFactory = koinInject(),
     imageLoader: ImageLoader = koinInject(),
 ) {
     if (!enabled) return
-    LaunchedEffect(layout, zoomLevel, requestFactory, imageLoader) {
+    LaunchedEffect(layout, zoomLevel, library, requestFactory, imageLoader) {
         // Yield briefly after fast fling, scrollbar drag, or zoom so the visible viewport gets
         // priority on disk/decode slots before off-screen prefetch starts.
         delay(PREFETCH_SETTLE_DELAY_MILLIS)
@@ -59,7 +60,7 @@ internal fun MediaGridPrefetchEffect(
                     )
                     reconcilePrefetchRequests(
                         activeRequests = activeRequests,
-                        candidates = candidates,
+                        candidates = candidates.mapNotNull(library.current.byId::get),
                         purpose = zoomLevel.imagePurpose,
                         requestFactory = requestFactory,
                         imageLoader = imageLoader,
@@ -102,14 +103,14 @@ internal fun selectLocalPrefetchCandidates(
     visibleSlots: IntRange,
     columns: Int,
     scrollingDown: Boolean,
-): List<MediaItem> {
+): List<MediaId> {
     if (visibleSlots.isEmpty() || columns <= 0) return emptyList()
     val visibleCount = (visibleSlots.last - visibleSlots.first + 1).coerceAtLeast(columns * 4)
     val aheadBudget = (visibleCount * 2).coerceIn(0, MAX_PREFETCH_AHEAD)
     val behindBudget = (visibleCount / 2).coerceIn(0, MAX_PREFETCH_BEHIND)
     val aheadScanLimit = physicalScanLimit(aheadBudget, columns)
     val behindScanLimit = physicalScanLimit(behindBudget, columns)
-    val isLocal: (MediaItem) -> Boolean = { it.localCopy != null }
+    val isLocal = MediaSlot::hasLocalCopy
     return if (scrollingDown) {
         layout.mediaAfter(visibleSlots.last, aheadBudget, isLocal, aheadScanLimit) +
             layout.mediaBefore(visibleSlots.first, behindBudget, isLocal, behindScanLimit)

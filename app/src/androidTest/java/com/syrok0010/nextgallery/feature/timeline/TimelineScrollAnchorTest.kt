@@ -268,7 +268,7 @@ class TimelineScrollAnchorTest {
 
     private fun List<MediaGridItem>.indexOfMedia(mediaId: MediaId): Int =
         indexOfFirst { item ->
-            item is MediaGridItem.Slot && item.slot.mediaItem?.mediaId == mediaId
+            item is MediaGridItem.Slot && item.slot.mediaId == mediaId
         }
 
     private fun mediaItem(id: String, dayId: Int, takenAtEpochSeconds: Long) =

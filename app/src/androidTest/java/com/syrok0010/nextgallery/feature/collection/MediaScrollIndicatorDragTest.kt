@@ -9,7 +9,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performTouchInput
-import androidx.compose.ui.test.swipeUp
+import androidx.compose.ui.test.swipe
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.syrok0010.nextgallery.core.media.MediaAssetRef
@@ -89,15 +89,11 @@ class MediaScrollIndicatorDragTest {
 
         // Swipe vertically near the right edge, well below the thumb at the top of the screen.
         grid.performTouchInput {
-            swipeUp(
-                startY = gridBounds.height * 0.75f,
-                endY = gridBounds.height * 0.45f,
+            swipe(
+                start = Offset(rightEdgeX, gridBounds.height * 0.75f),
+                end = Offset(rightEdgeX, gridBounds.height * 0.45f),
                 durationMillis = 300,
             )
-            // Also verify direct touch-drag at the exact right-edge X of the scrollbar below the thumb.
-            down(Offset(rightEdgeX, gridBounds.height * 0.75f))
-            moveTo(Offset(rightEdgeX, gridBounds.height * 0.55f))
-            up()
         }
         rule.waitForIdle()
 
@@ -148,7 +144,7 @@ class MediaScrollIndicatorDragTest {
 
     private fun showGrid(slots: List<MediaSlot>, gridState: LazyGridState) {
         rule.setContent {
-            MediaTestContext {
+            MediaTestContext(items = photos) {
                 NextGalleryTheme {
                     Box(Modifier.width(360.dp).height(640.dp)) {
                         MediaGridPanel(
@@ -163,6 +159,8 @@ class MediaScrollIndicatorDragTest {
             }
         }
     }
+
+    private val photos = mutableListOf<MediaItem>()
 
     private fun makeSlots(dayCount: Int, itemsPerDay: Int): List<MediaSlot> =
         buildList {
@@ -190,6 +188,7 @@ class MediaScrollIndicatorDragTest {
                         isHidden = false,
                         assetRef = MediaAssetRef.LocalContent("content://scroll/$id", null, 1),
                     )
+                    photos += item
                     add(MediaSlot(MediaSlotKey(dayId, indexInDay), dayId, indexInDay, item))
                 }
             }

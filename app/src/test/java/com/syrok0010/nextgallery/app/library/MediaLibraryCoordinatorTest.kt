@@ -1,25 +1,26 @@
 package com.syrok0010.nextgallery.app.library
 
 import app.cash.turbine.test
-import com.syrok0010.nextgallery.core.media.MediaSourceIdentity
-import com.syrok0010.nextgallery.core.media.MediaSourceKind
-import com.syrok0010.nextgallery.core.media.mediaIdentityCandidate
-import com.syrok0010.nextgallery.feature.deletion.DeletionPreparation
-import com.syrok0010.nextgallery.feature.upload.UploadedCopiesFollowUp
-import com.syrok0010.nextgallery.core.network.NextcloudFixture
-import com.syrok0010.nextgallery.core.network.dav.PhotosAlbumsDavClient
-import com.syrok0010.nextgallery.feature.albums.AlbumLocation
-import com.syrok0010.nextgallery.feature.albums.MemoriesAlbums
-import com.syrok0010.nextgallery.feature.albums.albums
-import kotlinx.coroutines.flow.filter
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.distinctUntilChanged
 import com.syrok0010.nextgallery.core.media.MediaAssetRef
 import com.syrok0010.nextgallery.core.media.MediaId
 import com.syrok0010.nextgallery.core.media.MediaItem
+import com.syrok0010.nextgallery.core.media.MediaSourceIdentity
+import com.syrok0010.nextgallery.core.media.MediaSourceKind
+import com.syrok0010.nextgallery.core.media.mediaIdentityCandidate
+import com.syrok0010.nextgallery.core.network.NextcloudFixture
+import com.syrok0010.nextgallery.core.network.dav.PhotosAlbumsDavClient
 import com.syrok0010.nextgallery.core.session.AccountCredentials
 import com.syrok0010.nextgallery.core.session.CredentialsStore
 import com.syrok0010.nextgallery.core.session.SessionStore
+import com.syrok0010.nextgallery.feature.albums.AlbumContentsBatch
+import com.syrok0010.nextgallery.feature.albums.AlbumLocation
+import com.syrok0010.nextgallery.feature.albums.MemoriesAlbums
+import com.syrok0010.nextgallery.feature.albums.albums
+import com.syrok0010.nextgallery.feature.collection.toViewerSequence
+import com.syrok0010.nextgallery.feature.deletion.CloudTrash
+import com.syrok0010.nextgallery.feature.deletion.DeletionPreparation
+import com.syrok0010.nextgallery.feature.deletion.DeletionScope
+import com.syrok0010.nextgallery.feature.deletion.MediaDeletionRepository
 import com.syrok0010.nextgallery.feature.library.local.LocalMediaBatch
 import com.syrok0010.nextgallery.feature.library.local.LocalMediaChangeObserver
 import com.syrok0010.nextgallery.feature.library.local.LocalMediaIndexProgress
@@ -28,34 +29,42 @@ import com.syrok0010.nextgallery.feature.library.local.LocalMediaPermissionMode
 import com.syrok0010.nextgallery.feature.library.local.LocalMediaProjectionStore
 import com.syrok0010.nextgallery.feature.library.local.LocalMediaReader
 import com.syrok0010.nextgallery.feature.library.local.LocalMediaSource
-import com.syrok0010.nextgallery.feature.timeline.MemoriesConfig
 import com.syrok0010.nextgallery.feature.timeline.CloudCatalog
+import com.syrok0010.nextgallery.feature.timeline.MemoriesConfig
 import com.syrok0010.nextgallery.feature.timeline.RemoteTimelineSource
 import com.syrok0010.nextgallery.feature.timeline.TimelineDay
 import com.syrok0010.nextgallery.feature.timeline.TimelineSnapshot
 import com.syrok0010.nextgallery.feature.timeline.TimelineSnapshotAssembler
 import com.syrok0010.nextgallery.feature.timeline.remote.InMemoryMediaIdentityRegistry
-import com.syrok0010.nextgallery.feature.deletion.CloudTrash
-import com.syrok0010.nextgallery.feature.deletion.DeletionScope
-import com.syrok0010.nextgallery.feature.deletion.MediaDeletionRepository
-import com.syrok0010.nextgallery.feature.collection.toViewerSequence
-import org.junit.Assert.assertFalse
+import com.syrok0010.nextgallery.feature.upload.UploadedCopiesFollowUp
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
@@ -105,7 +114,7 @@ class MediaLibraryCoordinatorTest {
             val after = awaitItem()
             val publication = index.state.value
             assertTrue(after === publication.library)
-            assertTrue(before.items === after.items)
+            assertTrue(before.timeline === after.timeline)
             assertTrue(index.findByRemoteFileId(8L) === after.byId.getValue(outside.mediaId))
             val timeline = TimelineSnapshotProjection.project(publication.timeline, after)
             assertFalse(outside.mediaId in requireNotNull(timeline).slots.toViewerSequence())
@@ -155,14 +164,14 @@ class MediaLibraryCoordinatorTest {
 
     @Test fun albumObservationsEnrichLocalSlotsWithoutInsertingAlbumOnlyFiles() = running {
         waitFor { PHONE_FILE in shown() && CLOUD_PHOTO in shown() }
-        val original = index.current.items.single { it.mediaId == MediaId(PHONE_FILE) }
+        val original = index.current.timelineItems().single { it.mediaId == MediaId(PHONE_FILE) }
         val matched = cloudItem("cloud:7").copy(mediaId = MediaId(PHONE_FILE))
         val outside = cloudItem("cloud:8")
         cloud.observeAlbum(listOf(matched, outside))
-        waitFor { index.current.items.any { it.remoteFileId == 7L } }
+        waitFor { index.current.timelineItems().any { it.remoteFileId == 7L } }
         assertEquals(setOf(PHONE_FILE, CLOUD_PHOTO), shown())
         assertEquals(outside, index[outside.mediaId])
-        val slot = index.current.items.single { it.mediaId == original.mediaId }
+        val slot = index.current.timelineItems().single { it.mediaId == original.mediaId }
         assertEquals(original.dayId, slot.dayId)
         assertEquals(original.takenAtEpochSeconds, slot.takenAtEpochSeconds)
         assertEquals(index[original.mediaId]?.assetRef, slot.assetRef)
@@ -182,23 +191,23 @@ class MediaLibraryCoordinatorTest {
         waitFor { LATER_PHONE_FILE in shown() }
         assertEquals(null, index[outside.mediaId])
         assertTrue(index[matched.mediaId]?.assetRef is MediaAssetRef.LocalContent)
-        assertEquals(null, index.current.items.single { it.mediaId == matched.mediaId }.remoteFileId)
+        assertEquals(null, index.current.timelineItems().single { it.mediaId == matched.mediaId }.remoteFileId)
     }
 
     @Test fun albumCopyGetsItsSlotOnlyFromMemoriesAndKeepsMetadataWhenDayLeavesTimeline() = running {
         waitFor { PHONE_FILE in shown() && CLOUD_PHOTO in shown() }
         val observed = cloudItem("cloud:8")
-        val slots = index.current.items
+        val slots = index.current.timeline
         cloud.observeAlbum(listOf(observed))
         waitFor { index[observed.mediaId] == observed }
-        assertTrue(slots === index.current.items)
+        assertTrue(slots === index.current.timeline)
         assertEquals(setOf(PHONE_FILE, CLOUD_PHOTO), shown())
         val indexed = observed.copy(displayName = "from-timeline.jpg")
         remote.photo = indexed
         coordinator.refreshRemote()
         waitFor { observed.mediaId.value in shown() }
         assertEquals(indexed, index[observed.mediaId])
-        assertEquals(1, index.current.items.count { it.remoteFileId == 8L })
+        assertEquals(1, index.current.timelineItems().count { it.remoteFileId == 8L })
         cloud.observeAlbum(listOf(observed.copy(displayName = "older-album-page.jpg")))
         remote.photo = cloudItem(CLOUD_PHOTO)
         coordinator.refreshRemote()
@@ -211,13 +220,13 @@ class MediaLibraryCoordinatorTest {
         waitFor { PHONE_FILE in shown() && CLOUD_PHOTO in shown() }
         val id = MediaId(PHONE_FILE)
         coordinator.recordUpload(PHONE_FILE, 42L)
-        waitFor { index.current.items.any { it.mediaId == id && it.remoteFileId == 42L } }
+        waitFor { index.current.timelineItems().any { it.mediaId == id && it.remoteFileId == 42L } }
         assertEquals(42L, index[id]?.remoteFileId)
         assertEquals(setOf(PHONE_FILE, CLOUD_PHOTO), shown())
         assertEquals(1, reads.get())
         remote.offline = true
         coordinator.removeRemoteCopies(setOf(42L))
-        waitFor { index.current.items.any { it.mediaId == id && it.remoteFileId == null } }
+        waitFor { index.current.timelineItems().any { it.mediaId == id && it.remoteFileId == null } }
         assertTrue(index[id]?.assetRef is MediaAssetRef.LocalContent)
     }
 
@@ -335,7 +344,7 @@ class MediaLibraryCoordinatorTest {
                     // A cloud refresh must not reintroduce a copy still present in an old local snapshot.
                     remote.photo = remote.photo.copy(displayName = "updated-cloud.jpg")
                     coordinator.refreshRemote()
-                    waitFor { index.current.items.any { it.displayName == "updated-cloud.jpg" } }
+                    waitFor { index.current.timelineItems().any { it.displayName == "updated-cloud.jpg" } }
                 }
                 val current = index.state.value
                 val timeline = requireNotNull(TimelineSnapshotProjection.project(current.timeline, current.library))
@@ -356,7 +365,7 @@ class MediaLibraryCoordinatorTest {
                     phoneFiles = listOf(phoneFile(PHONE_FILE))
                     coordinator.refreshLocal()
                     waitFor {
-                        reads.get() > previousReads && index.current.items.any {
+                        reads.get() > previousReads && index.current.timelineItems().any {
                             (it.assetRef as? MediaAssetRef.LocalContent)?.contentUri == PHONE_FILE
                         }
                     }
@@ -388,8 +397,58 @@ class MediaLibraryCoordinatorTest {
         waitFor { day in index.state.value.loadingDayIds }
         assertTrue(photo.mediaId in index.current.byId)
         release.complete(Unit)
-        waitFor { index.current.items.any { it.displayName == "updated.jpg" } }
+        waitFor { index.current.timelineItems().any { it.displayName == "updated.jpg" } }
         observations.cancelAndJoin()
+    }
+
+    @Test fun metadataReachesEveryCollectionWithoutChangingItsStructure() {
+        val id = MediaId(PHONE_FILE)
+        phoneFiles = listOf(phoneFile(PHONE_FILE).copy(volumeName = "external_primary", relativePath = "DCIM/"))
+        remote.photo = remote.photo.copy(mediaId = id)
+        running {
+            val scope = CoroutineScope(coroutineContext + SupervisorJob())
+            try {
+                withTimeout(5_000) {
+                    index.changes.first { it.byId[id]?.assetRef is MediaAssetRef.LocalFirst && !index.localStatus.value.loading }
+                    val timeline = TimelineProjectionStore(index, scope).state
+                    val slots = timeline.first { it.slots.isNotEmpty() }.slots
+                    val viewer = slots.toViewerSequence()
+                    NextcloudFixture { error("unexpected network call") }.use { server ->
+                        val albums = server.albums(scope, index, files = cloud, contents = {
+                            flowOf(AlbumContentsBatch(listOf(remote.photo), 1))
+                        })
+                        val folders = albums.catalog.first { it.local.items.isNotEmpty() }.local.items
+                        val folder = albums.observeContents(AlbumLocation.Folder("external_primary", "DCIM/")).stateIn(scope)
+                        val album = albums.observeContents(AlbumLocation.Remote("anna/photos")).stateIn(scope)
+                        val folderSlots = folder.first { !it.loading && it.loaded == 1 }.slots
+                        val albumSlots = album.first { !it.loading && it.loaded == 1 }.slots
+                        val before = index.current
+                        val old = requireNotNull(before.byId[id])
+                        index.observe(id).test {
+                            assertEquals(old, awaitItem())
+                            cloud.updateMetadata(1L) { it.copy(isFavorite = true) }
+                            assertEquals(old.copy(isFavorite = true), awaitItem())
+                            cloud.updateMetadata(1L) { it.copy(etag = "new") }
+                            val updated = old.copy(isFavorite = true, etag = "new")
+                            assertEquals(updated, awaitItem())
+                            assertSame(before.structure, index.current.structure)
+                            assertSame(before.byFileId, index.current.byFileId)
+                            assertEquals(old, before.findByRemoteFileId(1L))
+                            assertSame(slots, timeline.value.slots)
+                            assertSame(folders, albums.catalog.value.local.items)
+                            assertSame(folderSlots, folder.value.slots)
+                            assertSame(albumSlots, album.value.slots)
+                            for (collection in listOf(slots, folderSlots, albumSlots)) {
+                                assertEquals(updated, index[requireNotNull(collection.single().mediaId)])
+                            }
+                            assertEquals(updated, index[viewer.ids.single()])
+                        }
+                    }
+                }
+            } finally {
+                scope.cancel()
+            }
+        }
     }
 
     @Test fun loadingDaysStatusChangeReusesProjectedLibraryWithoutRecomputing() =
@@ -459,6 +518,7 @@ class MediaLibraryCoordinatorTest {
         assertEquals(other, index.findByRemoteFileId(8L))
     }
 
+    @OptIn(ExperimentalCoroutinesApi::class)
     @Test fun openAlbumFollowsPhoneScanWithoutReadingItsContentsAgain() {
         val gate = CompletableDeferred<Unit>()
         localReadGate = gate
@@ -480,7 +540,9 @@ class MediaLibraryCoordinatorTest {
                 try {
                     albums.observeContents(AlbumLocation.Remote("anna/photos"))
                         .filter { !it.loading }
-                        .map { it.items.single() }
+                        .map { requireNotNull(it.slots.single().mediaId) }
+                        .flatMapLatest { index.observe(it) }
+                        .filterNotNull()
                         .distinctUntilChanged()
                         .test {
                             val original = awaitItem()
@@ -539,7 +601,7 @@ class MediaLibraryCoordinatorTest {
     private fun shown(): Set<String> = index.state.value.ids()
 
     private fun MediaLibraryState.ids(): Set<String> =
-        library.items.mapTo(mutableSetOf()) {
+        library.timeline.mapTo(mutableSetOf()) {
             it.mediaId.value
         }
 

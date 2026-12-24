@@ -6,11 +6,13 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.syrok0010.nextgallery.R
+import com.syrok0010.nextgallery.app.library.MediaLibraryStore
 import com.syrok0010.nextgallery.core.media.MediaAssetRef
 import com.syrok0010.nextgallery.core.media.MediaId
 import com.syrok0010.nextgallery.core.media.MediaItem
 import com.syrok0010.nextgallery.core.ui.theme.NextGalleryTheme
 import com.syrok0010.nextgallery.di.MediaTestContext
+import com.syrok0010.nextgallery.feature.library.seed
 import com.syrok0010.nextgallery.string
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -41,6 +43,17 @@ class MediaCollectionSelectionTest {
         rule.onNodeWithContentDescription(string(R.string.selection_cancel)).assertDoesNotExist()
     }
 
+    @Test fun selectedTileAndActionReadTheLatestRecordWithoutReplacingTheSlots() {
+        var received = emptyList<MediaItem>()
+        show { items, _ -> received = items }
+        rule.onNodeWithContentDescription("second.jpg").performTouchInput { longClick() }
+        val updated = second.copy(displayName = "changed.jpg", isFavorite = true, etag = "v2")
+        rule.runOnIdle { library.seed(listOf(first, updated)) }
+        rule.onNodeWithContentDescription("changed.jpg").assertIsDisplayed()
+        rule.onNodeWithText("Действие").performClick()
+        rule.runOnIdle { assertEquals(listOf(updated), received) }
+    }
+
     @Test fun dragAfterLongPressSelectsEveryTileUpToTheFinger() {
         var received = emptyList<MediaItem>()
         show { items, _ -> received = items }
@@ -65,7 +78,7 @@ class MediaCollectionSelectionTest {
 
     private fun show(perform: (List<MediaItem>, () -> Unit) -> Unit) {
         rule.setContent {
-            MediaTestContext {
+            MediaTestContext(store = library) {
                 NextGalleryTheme {
                     MediaCollectionScreen(
                         tileActivity = { null },
@@ -100,4 +113,5 @@ class MediaCollectionSelectionTest {
         mediaId = MediaId("selection-second"),
         displayName = "second.jpg",
     )
+    private val library = MediaLibraryStore().apply { seed(listOf(first, second)) }
 }

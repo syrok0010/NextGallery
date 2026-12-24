@@ -87,7 +87,7 @@ class TimelineCacheRepositoryOfflineTest {
             assertEquals(listOf(materialized), cached.items)
             assertEquals(listOf(TimelineDay(MATERIALIZED_DAY_ID, 1)), cached.days)
             assertEquals(1, cached.slots.size)
-            assertFalse(cached.slots.any { it.mediaItem == null })
+            assertFalse(cached.slots.any { it.mediaId == null })
             assertEquals(setOf(MATERIALIZED_DAY_ID), cached.loadedDayIds)
             assertEquals(1, cached.totalMediaCountHint)
         }

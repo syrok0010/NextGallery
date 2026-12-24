@@ -2,6 +2,7 @@ package com.syrok0010.nextgallery.feature.albums
 
 import com.syrok0010.nextgallery.core.media.MediaItem
 import com.syrok0010.nextgallery.core.media.localCopy
+import com.syrok0010.nextgallery.feature.collection.MediaSlot
 import java.util.Locale
 import kotlinx.serialization.Serializable
 
@@ -70,7 +71,7 @@ internal data class AlbumContentsBatch(
 )
 
 internal data class AlbumContentsState(
-    val items: List<MediaItem> = emptyList(),
+    val slots: List<MediaSlot> = emptyList(),
     val total: Int = 0,
     val loaded: Int = 0,
     val loading: Boolean = false,
@@ -120,12 +121,7 @@ internal fun folderItems(
         .filter { item ->
             val local = item.localCopy
             local != null && local.volumeName == location.volume && local.relativePath == location.path
-        }.sortedWith(albumItemOrder)
-
-internal val albumItemOrder: Comparator<MediaItem> =
-    compareByDescending<MediaItem> { it.dayId }
-        .thenByDescending { it.takenAtEpochSeconds }
-        .thenBy { it.mediaId.value }
+        }
 
 private const val PRIMARY_VOLUME = "external_primary"
 

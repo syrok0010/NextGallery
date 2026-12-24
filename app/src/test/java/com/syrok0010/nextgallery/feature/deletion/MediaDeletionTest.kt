@@ -1,19 +1,19 @@
 package com.syrok0010.nextgallery.feature.deletion
 
 import com.syrok0010.nextgallery.app.library.MediaLibraryStore
-import com.syrok0010.nextgallery.core.network.NextcloudFixture
-import com.syrok0010.nextgallery.core.network.Recorded
 import com.syrok0010.nextgallery.core.media.MediaAssetRef
 import com.syrok0010.nextgallery.core.media.MediaId
 import com.syrok0010.nextgallery.core.media.MediaIdentityCandidate
+import com.syrok0010.nextgallery.core.media.MediaItem
 import com.syrok0010.nextgallery.core.media.MediaSourceIdentity
 import com.syrok0010.nextgallery.core.media.MediaSourceKind
-import com.syrok0010.nextgallery.core.media.MediaItem
+import com.syrok0010.nextgallery.core.network.NextcloudFixture
+import com.syrok0010.nextgallery.core.network.Recorded
 import com.syrok0010.nextgallery.core.session.AccountCredentials
 import com.syrok0010.nextgallery.core.session.CredentialsStore
 import com.syrok0010.nextgallery.core.session.SessionStore
-import com.syrok0010.nextgallery.feature.library.seed
 import com.syrok0010.nextgallery.feature.library.projectMediaLibrary
+import com.syrok0010.nextgallery.feature.library.seed
 import com.syrok0010.nextgallery.feature.timeline.remote.InMemoryMediaIdentityRegistry
 import com.syrok0010.nextgallery.feature.timeline.remote.MemoriesFiles
 import java.util.concurrent.CountDownLatch
@@ -36,7 +36,7 @@ class MediaDeletionTest {
         val duplicates = listOf(item("first", local(1)), item("second", local(2)))
             .map { it.copy(auid = "same", buid = "same") }
         val index = MediaLibraryStore()
-        index.seed(projectMediaLibrary(duplicates, emptyList()).items)
+        index.seed(projectMediaLibrary(duplicates, emptyList()).timelineItems())
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         try {
             val repository = MediaDeletionRepository(

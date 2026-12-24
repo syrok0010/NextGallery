@@ -26,7 +26,7 @@ class TimelineGridItemsTest {
         assertEquals(
             listOf("first", "second"),
             items.map {
-                (it as MediaGridItem.Slot).slot.mediaItem!!.mediaId.value
+                (it as MediaGridItem.Slot).slot.mediaId!!.value
             },
         )
     }

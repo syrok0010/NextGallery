@@ -6,12 +6,14 @@ import androidx.compose.ui.graphics.painter.ColorPainter
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import com.syrok0010.nextgallery.R
+import com.syrok0010.nextgallery.app.library.MediaLibraryStore
 import com.syrok0010.nextgallery.core.media.MediaAssetRef
 import com.syrok0010.nextgallery.core.media.MediaId
 import com.syrok0010.nextgallery.core.media.MediaItem
 import com.syrok0010.nextgallery.core.media.hasRemoteCopy
 import com.syrok0010.nextgallery.core.ui.theme.NextGalleryTheme
 import com.syrok0010.nextgallery.di.MediaTestContext
+import com.syrok0010.nextgallery.feature.library.seed
 import com.syrok0010.nextgallery.string
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -34,6 +36,16 @@ class ViewerActionsTest {
             rule.onNodeWithText("В альбом").performClick()
             rule.runOnIdle { assertEquals(listOf(item), received) }
         }
+    }
+
+    @Test fun viewerActionUsesNewMetadataWithUnchangedSlots() {
+        val library = MediaLibraryStore().apply { seed(items.value) }
+        show(library = library)
+        rule.onNodeWithContentDescription(middle.displayName).performClick()
+        val updated = middle.copy(etag = "changed", isFavorite = true)
+        rule.runOnIdle { library.seed(listOf(first, updated, last)) }
+        rule.onNodeWithText("В альбом").performClick()
+        rule.runOnIdle { assertEquals(listOf(updated), received) }
     }
 
     @Test fun removingMiddleShowsNextAndKeepsActionsUsable() {
@@ -124,9 +136,9 @@ class ViewerActionsTest {
         rule.waitForIdle()
     }
 
-    private fun show(actionsEnabled: Boolean = true) {
+    private fun show(actionsEnabled: Boolean = true, library: MediaLibraryStore? = null) {
         rule.setContent {
-            MediaTestContext {
+            MediaTestContext(items = items.value, store = library) {
                 NextGalleryTheme {
                     val icon = ColorPainter(Color.White)
                     val actions: ((MediaItem) -> List<ViewerAction>)? = if (actionsEnabled) {
