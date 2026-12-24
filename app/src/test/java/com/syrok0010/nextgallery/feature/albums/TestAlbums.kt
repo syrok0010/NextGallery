@@ -18,6 +18,7 @@ internal fun NextcloudFixture.albums(
     library: MediaLibraryStore = MediaLibraryStore().apply {
         publishLocalStatus(LocalLibraryStatus(hasAccess = true))
     },
+    files: AlbumFiles = library.albumFiles(),
     catalog: suspend () -> RemoteAlbumsCatalog = { RemoteAlbumsCatalog(emptyList()) },
     contents: (AlbumLocation.Remote) -> Flow<AlbumContentsBatch> = {
         flowOf(AlbumContentsBatch(emptyList(), 0))
@@ -39,7 +40,7 @@ internal fun NextcloudFixture.albums(
         library,
         scope,
         enqueue,
-        library.albumFiles(),
+        files,
         refreshLocal,
     )
 }

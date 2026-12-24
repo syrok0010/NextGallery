@@ -63,9 +63,9 @@ internal class CloudCatalog(
         return fileIds.intersect(retained.files.keys)
     }
 
-    /** The receipt supplies an exact link but must never replace server metadata. */
+    /** Use phone metadata only until the first server observation. */
     fun recordUpload(local: MediaItem, fileId: Long) {
-        mutableState.update { it.linkUpload(local, fileId) }
+        mutableState.update { it.recordUpload(local, fileId) }
     }
 
     fun removeFiles(fileIds: Set<Long>) {

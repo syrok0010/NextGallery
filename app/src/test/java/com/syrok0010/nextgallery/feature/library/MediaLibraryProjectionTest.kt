@@ -2,12 +2,14 @@ package com.syrok0010.nextgallery.feature.library
 
 import com.syrok0010.nextgallery.core.media.MediaAssetRef
 import com.syrok0010.nextgallery.core.media.MediaId
+import com.syrok0010.nextgallery.core.media.MediaIdentityBindings
 import com.syrok0010.nextgallery.core.network.memories.MemoriesPhotoDto
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class MediaLibraryProjectionTest {
+    private val bindings = MediaIdentityBindings()
     private val remote = MemoriesPhotoDto(
         fileid = 42,
         dayid = 20,
@@ -30,6 +32,7 @@ class MediaLibraryProjectionTest {
             listOf(local),
             mapOf(42L to updated, 7L to outside),
             emptyList(),
+            bindings,
         )
         val combined = MediaAssetRef.LocalFirst(
             local.assetRef as MediaAssetRef.LocalContent,
@@ -50,13 +53,21 @@ class MediaLibraryProjectionTest {
         val projection = MediaLibraryProjection()
         val locals = listOf(local)
         val slots = listOf(42L)
-        val initial = projection.project(locals, mapOf(42L to remote), slots)
+        val initial = projection.project(locals, mapOf(42L to remote), slots, bindings)
         val changed = remote.copy(etag = "new", isFavorite = true)
-        val updated = projection.project(locals, mapOf(42L to changed), slots)
+        val updated = projection.project(locals, mapOf(42L to changed), slots, bindings)
         val item = initial.items.single().copy(etag = "new", isFavorite = true)
         assertEquals(item, updated.byFileId[42L])
         assertEquals(item, updated.byId[local.mediaId])
         assertEquals(item, updated.items.single())
+    }
+
+    @Test fun `identical aliases cannot override separate registry assignments`() {
+        val phone = local.copy(mediaId = MediaId("other"), auid = "same", buid = "same")
+        val cloud = remote.copy(auid = "same", buid = "same")
+        val library = projectMediaLibrary(listOf(phone), listOf(cloud))
+        assertEquals(listOf(cloud, phone), library.items)
+        assertEquals(cloud, library.byFileId[42L])
     }
 
     @Test fun `losing phone access keeps an observed copy outside the timeline`() {
@@ -64,6 +75,7 @@ class MediaLibraryProjectionTest {
             emptyList(),
             mapOf(42L to remote),
             emptyList(),
+            bindings,
         )
         assertTrue(library.items.isEmpty())
         assertEquals(remote, library.byId[remote.mediaId])

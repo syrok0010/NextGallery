@@ -65,7 +65,7 @@ class LocalMediaSourceTest {
                 assertEquals(LocalDate.parse("2026-11-08"), item.day)
             }
             val local = items.single { it.displayName == "taken" }
-            val cloud = local.copy(mediaId = MediaId("cloud"), assetRef = MediaAssetRef.MemoriesFile(42))
+            val cloud = local.copy(assetRef = MediaAssetRef.MemoriesFile(42))
             val merged = projectMediaLibrary(listOf(local), listOf(cloud)).items.single()
             assertEquals(local.mediaId, merged.mediaId)
             assertEquals(local.day, merged.day)
