@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.syrok0010.nextgallery.app.library.MediaLibraryStore
 import com.syrok0010.nextgallery.core.media.MediaAlias
 import com.syrok0010.nextgallery.core.media.MediaAliasKind
 import com.syrok0010.nextgallery.core.media.MediaAssetRef
@@ -12,6 +13,7 @@ import com.syrok0010.nextgallery.core.media.MediaIdentityCandidate
 import com.syrok0010.nextgallery.core.media.MediaItem
 import com.syrok0010.nextgallery.core.media.MediaSourceIdentity
 import com.syrok0010.nextgallery.core.media.MediaSourceKind
+import com.syrok0010.nextgallery.core.media.localCopy
 import com.syrok0010.nextgallery.core.session.AccountCredentials
 import com.syrok0010.nextgallery.feature.library.MediaLibraryProjection
 import com.syrok0010.nextgallery.feature.library.local.LocalMediaBatch
@@ -293,6 +295,37 @@ class RoomMediaIdentityRegistryTest {
         assertEquals(2, library.timelineItems().size)
         assertNull(library.byId.getValue(phoneId).remoteFileId)
         assertEquals(remote, library.findByRemoteFileId(FILE_ID))
+    }
+
+    @Test
+    fun dayRefreshUsesCommittedLinkBeforeTheLibraryCollectsIt() = runBlocking {
+        database.close()
+        openDatabase(mediaIdFactory = MediaId::generate)
+        val phone = MediaSourceIdentity(MediaSourceKind.Local, LOCAL_CONTENT_URI)
+        val remote = MediaSourceIdentity(MediaSourceKind.Memories, FILE_ID.toString())
+        val local = localMediaItem(registry.resolveId(phone))
+        val cloud = mediaItem(registry.resolveId(remote))
+        val store = MediaLibraryStore(registry.bindings)
+        store.replaceLocal(listOf(local))
+        store.refreshTimeline(snapshot(cloud))
+        val before = store.current
+        assertEquals(2, before.timeline.size)
+
+        // The metadata response wins the race with the collector of the committed link.
+        assertTrue(registry.link(phone, remote))
+        val updated = cloud.copy(etag = "new", isFavorite = true)
+        store.loadDays(listOf(updated), setOf(DAY_ID))
+
+        val after = store.current
+        val merged = after.timelineItems().single()
+        assertEquals(local.mediaId, merged.mediaId)
+        assertEquals(local.localCopy, merged.localCopy)
+        assertEquals(updated.etag, merged.etag)
+        assertTrue(merged.isFavorite)
+        assertEquals(merged, after.findByRemoteFileId(FILE_ID))
+        assertNull(after.byId[cloud.mediaId])
+        assertEquals(cloud, before.findByRemoteFileId(FILE_ID))
+        assertEquals(local, before.byId[local.mediaId])
     }
 
     @Test
