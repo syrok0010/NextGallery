@@ -269,29 +269,6 @@ class MediaLibraryCoordinatorTest {
         assertFalse(PHONE_FILE in shown())
     }
 
-    @Test fun nonInitialReindexWaitsBeforePublishingOperation() = running {
-        waitFor { PHONE_FILE in shown() && !index.localStatus.value.loading }
-        assertTrue(index.operations.value.isEmpty())
-
-        // A long-running non-initial scan stays hidden until the delay elapses, then clears.
-        index.publishLocalStatus(
-            com.syrok0010.nextgallery.feature.library.LocalLibraryStatus(
-                hasAccess = true,
-                loading = true,
-                initial = false,
-            ),
-        )
-        assertTrue(index.operations.value.isEmpty())
-        waitFor { index.operations.value.isNotEmpty() }
-        index.publishLocalStatus(
-            com.syrok0010.nextgallery.feature.library.LocalLibraryStatus(
-                hasAccess = true,
-                loading = false,
-            ),
-        )
-        waitFor { index.operations.value.isEmpty() }
-    }
-
     private fun checkPhoneTrashRefresh(
         blockRescan: Boolean,
         trashSucceeds: Boolean = true,

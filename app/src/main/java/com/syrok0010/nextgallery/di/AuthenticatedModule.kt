@@ -3,6 +3,7 @@ package com.syrok0010.nextgallery.di
 import android.content.Context
 import android.provider.MediaStore
 import coil3.ImageLoader
+import com.syrok0010.nextgallery.app.library.LocalIndexingOperations
 import com.syrok0010.nextgallery.app.library.MediaLibraryCoordinator
 import com.syrok0010.nextgallery.app.library.MediaLibraryStore
 import com.syrok0010.nextgallery.app.library.TimelineProjectionStore
@@ -155,7 +156,9 @@ internal fun authenticatedModule() =
                     get<MediaIdentityRegistry>().bindings,
                 )
             } bind MediaLibraryIndex::class
-            scoped<OperationStatusSource>(named<MediaLibraryStore>()) { get<MediaLibraryStore>() }
+            scoped<OperationStatusSource>(named<LocalIndexingOperations>()) {
+                LocalIndexingOperations(get<MediaLibraryIndex>().localStatus, get())
+            }
             scoped<TimelineProjectionStore>()
             scoped { create(::libraryCoordinator) }
             scoped<LocalMediaReader> { create(::mediaReader) }

@@ -9,6 +9,7 @@ import androidx.work.WorkerFactory
 import androidx.work.WorkerParameters
 import androidx.work.testing.TestListenableWorkerBuilder
 import coil3.ImageLoader
+import com.syrok0010.nextgallery.app.library.LocalIndexingOperations
 import com.syrok0010.nextgallery.app.library.MediaLibraryStore
 import com.syrok0010.nextgallery.app.ui.SessionViewModel
 import com.syrok0010.nextgallery.core.operation.OperationStatusSource
@@ -93,7 +94,7 @@ class AppCompositionTest {
                     assertTrue(sources.any { it === scope.get<Albums>() })
                     assertTrue(sources.any { it === scope.get<MediaDeletionRepository>() })
                     assertSame(scope.get<MediaLibraryStore>(), scope.get<MediaLibraryIndex>())
-                    assertTrue(sources.any { it === scope.get<MediaLibraryIndex>() })
+                    assertTrue(sources.any { it is LocalIndexingOperations })
 
                     assertNull(graph.koin.getOrNull<UploadJournal>())
                     assertNotNull(scope.get<UploadJournal>())

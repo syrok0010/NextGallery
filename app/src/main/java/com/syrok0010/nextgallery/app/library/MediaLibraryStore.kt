@@ -1,14 +1,9 @@
 package com.syrok0010.nextgallery.app.library
 
-import com.syrok0010.nextgallery.R
 import com.syrok0010.nextgallery.core.media.MediaAssetRef
 import com.syrok0010.nextgallery.core.media.MediaIdentityBindings
 import com.syrok0010.nextgallery.core.media.MediaItem
 import com.syrok0010.nextgallery.core.media.localCopy
-import com.syrok0010.nextgallery.core.operation.OperationKind
-import com.syrok0010.nextgallery.core.operation.OperationStatusSnapshot
-import com.syrok0010.nextgallery.core.operation.OperationStatusSource
-import com.syrok0010.nextgallery.core.ui.uiText
 import com.syrok0010.nextgallery.feature.library.AlbumFiles
 import com.syrok0010.nextgallery.feature.library.CanonicalMediaLibrary
 import com.syrok0010.nextgallery.feature.library.LocalLibraryStatus
@@ -45,7 +40,7 @@ internal data class MediaLibraryState(
 internal class MediaLibraryStore(
     private val bindings: StateFlow<MediaIdentityBindings> = MutableStateFlow(MediaIdentityBindings()),
     private val computation: CoroutineDispatcher = Dispatchers.Default,
-) : MediaLibraryIndex, AlbumFiles, TimelineUpdates, OperationStatusSource {
+) : MediaLibraryIndex, AlbumFiles, TimelineUpdates {
     private val writer = Mutex()
     private var local = emptyList<MediaItem>()
     private var files = persistentHashMapOf<Long, MediaItem>()
@@ -53,13 +48,11 @@ internal class MediaLibraryStore(
     private var appliedBindings = bindings.value
     private val mutableState = MutableStateFlow(MediaLibraryState())
     private val mutableLocalStatus = MutableStateFlow(LocalLibraryStatus())
-    private val mutableOperations = MutableStateFlow<List<OperationStatusSnapshot>>(emptyList())
     val state = mutableState.asStateFlow()
     override val current get() = state.value.library
     override val changes = state.map { it.library }.distinctUntilChanged()
     override val structures = changes.distinctUntilChanged { a, b -> a.structure === b.structure }
     override val localStatus = mutableLocalStatus.asStateFlow()
-    override val operations = mutableOperations.asStateFlow()
 
     override val cloudState get() = state.value.cloud
 
@@ -216,49 +209,11 @@ internal class MediaLibraryStore(
         mutableLocalStatus.value = status
     }
 
-    internal fun publishLocalOperation(status: LocalLibraryStatus?) {
-        mutableOperations.value = status?.toOperationSnapshots().orEmpty()
-    }
-
-    override fun consumeSucceeded() {}
-
-    override fun consumeAll() {}
-
     internal suspend fun clear() = writer.withLock {
         local = emptyList()
         files = persistentHashMapOf()
         retained.clear()
         mutableState.value = MediaLibraryState()
         mutableLocalStatus.value = LocalLibraryStatus()
-        mutableOperations.value = emptyList()
     }
-}
-
-private fun LocalLibraryStatus.toOperationSnapshots(): List<OperationStatusSnapshot> {
-    if (!hasAccess || !loading) return emptyList()
-    val indexed = progress?.indexedCount ?: 0
-    val total = progress?.totalCount ?: 0
-    val fraction = if (total > 0) (indexed.toFloat() / total).coerceIn(0f, 1f) else null
-    val title = if (progress != null) {
-        uiText(R.string.local_indexing_initial_progress, indexed, total)
-    } else {
-        uiText(R.string.local_indexing_reindexing)
-    }
-    val details = if (initial) {
-        listOf(
-            uiText(R.string.local_indexing_one_time_note),
-        )
-    } else {
-        emptyList()
-    }
-    return listOf(
-        OperationStatusSnapshot(
-            kind = OperationKind.LocalIndexing,
-            title = title,
-            details = details,
-            running = true,
-            progress = fraction,
-            blocksLogout = false,
-        ),
-    )
 }
