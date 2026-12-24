@@ -157,6 +157,7 @@ class LocalMediaIndexingRegressionTest {
 
     private class CountingMediaIdentityRegistry(private val delegate: MediaIdentityRegistry) :
         MediaIdentityRegistry {
+        override val bindings get() = delegate.bindings
         var resolvedCandidateCount = 0
 
         override suspend fun resolve(

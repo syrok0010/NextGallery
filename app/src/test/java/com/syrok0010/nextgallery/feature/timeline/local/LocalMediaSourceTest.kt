@@ -519,6 +519,7 @@ class LocalMediaSourceTest {
 
     private class CountingMediaIdentityRegistry : MediaIdentityRegistry {
         private val delegate = InMemoryMediaIdentityRegistry()
+        override val bindings get() = delegate.bindings
         var resolvedCandidateCount = 0
 
         override suspend fun resolve(candidates: List<MediaIdentityCandidate>): MediaIdentityResolution {

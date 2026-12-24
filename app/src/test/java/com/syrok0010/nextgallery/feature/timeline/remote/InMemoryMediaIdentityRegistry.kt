@@ -2,16 +2,19 @@ package com.syrok0010.nextgallery.feature.timeline.remote
 
 import com.syrok0010.nextgallery.core.media.MediaAlias
 import com.syrok0010.nextgallery.core.media.MediaId
+import com.syrok0010.nextgallery.core.media.MediaIdentityBindings
 import com.syrok0010.nextgallery.core.media.MediaIdentityCandidate
 import com.syrok0010.nextgallery.core.media.MediaIdentityRegistry
 import com.syrok0010.nextgallery.core.media.MediaIdentityResolution
 import com.syrok0010.nextgallery.core.media.MediaSourceIdentity
 import com.syrok0010.nextgallery.core.media.MediaSourceKind
 import com.syrok0010.nextgallery.core.media.reconcileMediaIdentities
+import kotlinx.coroutines.flow.MutableStateFlow
 
 class InMemoryMediaIdentityRegistry(
     private val mediaIdFactory: () -> MediaId = MediaId::generate,
 ) : MediaIdentityRegistry {
+    override val bindings = MutableStateFlow(MediaIdentityBindings())
     private val sourceMediaIds = mutableMapOf<MediaSourceIdentity, MediaId>()
     private val aliasMediaIds = mutableMapOf<MediaAlias, MediaId>()
 
@@ -28,6 +31,7 @@ class InMemoryMediaIdentityRegistry(
                 .toSet(),
             mediaIdFactory = mediaIdFactory,
         )
+        bindings.value = bindings.value.resolved(reconciliation)
         sourceMediaIds.clear()
         sourceMediaIds.putAll(reconciliation.sourceMediaIds)
         aliasMediaIds.clear()
@@ -56,6 +60,7 @@ class InMemoryMediaIdentityRegistry(
             sourceMediaIds.replaceAll { _, value -> if (value == previous) mediaId else value }
             aliasMediaIds.replaceAll { _, value -> if (value == previous) mediaId else value }
         }
+        bindings.value = bindings.value.linked(linked, mediaId)
         sourceMediaIds[linked] = mediaId
         return true
     }
@@ -63,6 +68,7 @@ class InMemoryMediaIdentityRegistry(
     override suspend fun forget(sources: Collection<MediaSourceIdentity>) {
         val forgotten = sources.toSet()
         remove { it in forgotten }
+        bindings.value = bindings.value.forgotten(sources)
     }
 
     private fun remove(predicate: (MediaSourceIdentity) -> Boolean) {

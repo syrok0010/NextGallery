@@ -55,7 +55,10 @@ class MediaContractTest {
         )
         assertEquals(MediaId("local"), result.resolution.mediaIds[local])
         assertEquals(MediaId("local"), result.sourceMediaIds[remote])
-        assertEquals(listOf(old to MediaId("local")), result.reassignments)
+        assertEquals(
+            MediaIdentityReassignment(old, MediaId("local"), setOf(remote)),
+            result.reassignments.single(),
+        )
     }
 
     @Test fun `different local URIs remain separate without aliases or with only equal BUID`() {

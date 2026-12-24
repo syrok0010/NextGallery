@@ -1,5 +1,7 @@
 package com.syrok0010.nextgallery.core.media
 
+import kotlinx.coroutines.flow.StateFlow
+
 enum class MediaAliasKind {
     Auid,
     Buid,
@@ -42,6 +44,9 @@ data class MediaIdentityResolution(
 )
 
 interface MediaIdentityRegistry {
+    /** Current assignments for copies already returned by resolve or read from the cache. */
+    val bindings: StateFlow<MediaIdentityBindings>
+
     suspend fun resolve(candidates: List<MediaIdentityCandidate>): MediaIdentityResolution
 
     /**
@@ -63,11 +68,17 @@ interface MediaIdentityRegistry {
     ): Boolean
 }
 
+data class MediaIdentityReassignment(
+    val from: MediaId,
+    val to: MediaId,
+    val sources: Set<MediaSourceIdentity>,
+)
+
 data class MediaIdentityReconciliation(
     val resolution: MediaIdentityResolution,
     val sourceMediaIds: Map<MediaSourceIdentity, MediaId>,
     val aliasMediaIds: Map<MediaAlias, MediaId>,
-    val reassignments: List<Pair<MediaId, MediaId>>,
+    val reassignments: List<MediaIdentityReassignment>,
 )
 
 /**
@@ -96,7 +107,7 @@ fun reconcileMediaIdentities(
     }
     val conflicts = mutableListOf<MediaIdentityConflict>()
     val resolved = mutableMapOf<MediaSourceIdentity, MediaId>()
-    val reassignments = mutableListOf<Pair<MediaId, MediaId>>()
+    val reassignments = mutableListOf<MediaIdentityReassignment>()
 
     fun reconcile(candidate: MediaIdentityCandidate) {
         val knownSourceMediaId = sourceMediaIds[candidate.source]
@@ -150,9 +161,10 @@ fun reconcileMediaIdentities(
             matchedMediaId !in localMediaIds
         ) {
             sourceMediaIds.replaceAll { _, value -> if (value == matchedMediaId) publishedMediaId else value }
-            mediaSources.remove(matchedMediaId)?.let { mediaSources.getOrPut(publishedMediaId, ::mutableSetOf) += it }
+            val moved = mediaSources.remove(matchedMediaId).orEmpty()
+            mediaSources.getOrPut(publishedMediaId, ::mutableSetOf) += moved
             aliasMediaIds.replaceAll { _, value -> if (value == matchedMediaId) publishedMediaId else value }
-            reassignments += matchedMediaId to publishedMediaId
+            reassignments += MediaIdentityReassignment(matchedMediaId, publishedMediaId, moved)
             publishedMediaId
         } else {
             matchedMediaId ?: publishedMediaId
