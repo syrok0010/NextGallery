@@ -39,9 +39,9 @@ class AndroidMediaStoreReaderTest {
 
         val batches = reader.readBatches(batchSize = 2).toList()
 
-        assertEquals(listOf(2, 1), batches.map { it.metadata.size })
-        assertEquals(listOf(2, 3), batches.map { it.progress.indexedCount })
-        assertEquals(listOf(3, 3), batches.map { it.progress.totalCount })
+        assertEquals(listOf(0, 2, 1), batches.map { it.metadata.size })
+        assertEquals(listOf(0, 2, 3), batches.map { it.progress.indexedCount })
+        assertEquals(listOf(3, 3, 3), batches.map { it.progress.totalCount })
         assertEquals(
             listOf(
                 "content://media/external/images/media/30",
@@ -59,10 +59,9 @@ class AndroidMediaStoreReaderTest {
             listOf(4_032, 3_024, 4_032),
             batches.flatMap { it.metadata }.map { it.height },
         )
-        assertEquals(
-            1_700_000_000L,
-            batches.first().metadata.first().captureEpochSeconds,
-        )
+        val first = batches.first { it.metadata.isNotEmpty() }.metadata.first()
+        assertEquals(1_700_000_000L, first.captureEpochSeconds)
+        assertEquals("DCIM/Camera/", first.relativePath)
     }
 
     @Test
@@ -123,7 +122,9 @@ class AndroidMediaStoreReaderTest {
                     volumeVersions = { mapOf("external_primary" to version) },
                 )
                 suspend fun assertDates() {
-                    val images = reader().readBatches(3).toList().single().metadata.filterNot { it.isVideo }
+                    val images = reader().readBatches(3).toList()
+                        .flatMap { it.metadata }
+                        .filterNot { it.isVideo }
                     assertEquals(2, images.size)
                     images.forEach { image ->
                         assertEquals(epoch, image.captureEpochSeconds)
@@ -184,6 +185,7 @@ class AndroidMediaStoreReaderTest {
                 CREATE TABLE files (
                     ${MediaStore.Files.FileColumns._ID} INTEGER PRIMARY KEY,
                     ${MediaStore.MediaColumns.VOLUME_NAME} TEXT,
+                    ${MediaStore.MediaColumns.RELATIVE_PATH} TEXT,
                     ${MediaStore.MediaColumns.GENERATION_MODIFIED} INTEGER,
                     ${MediaStore.Files.FileColumns.MEDIA_TYPE} INTEGER,
                     ${MediaStore.MediaColumns.DISPLAY_NAME} TEXT,
@@ -245,6 +247,7 @@ class AndroidMediaStoreReaderTest {
             val video = mediaType == VIDEO
             put(MediaStore.Files.FileColumns._ID, id)
             put(MediaStore.MediaColumns.VOLUME_NAME, "external_primary")
+            put(MediaStore.MediaColumns.RELATIVE_PATH, "DCIM/Camera/")
             put(MediaStore.Files.FileColumns.MEDIA_TYPE, mediaType)
             put(MediaStore.MediaColumns.DISPLAY_NAME, "media-$id")
             put(MediaStore.MediaColumns.MIME_TYPE, if (video) "video/mp4" else "image/jpeg")
