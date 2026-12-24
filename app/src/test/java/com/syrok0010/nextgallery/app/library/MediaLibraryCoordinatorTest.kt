@@ -379,7 +379,7 @@ class MediaLibraryCoordinatorTest {
         observations.cancelAndJoin()
     }
 
-    @Test fun concurrentMetadataWritesSurviveReprojectionAndRemovingOneCopy() = runBlocking {
+    @Test fun concurrentAlbumResponsesSurviveReprojectionAndRemovingOneCopy() = runBlocking {
         val phone = cloudItem("cloud:1").copy(
             mediaId = MediaId(PHONE_FILE),
             displayName = "phone.jpg",
@@ -393,9 +393,10 @@ class MediaLibraryCoordinatorTest {
         index.observeAlbum(listOf(first, second))
         val before = index.current
         coroutineScope {
-            launch(Dispatchers.Default) { index.updateMetadata(1L) { it.copy(isFavorite = true) } }
-            launch(Dispatchers.Default) { index.updateMetadata(1L) { it.copy(etag = "new") } }
-            launch(Dispatchers.Default) { index.updateMetadata(2L) { it.copy(isFavorite = true) } }
+            launch(Dispatchers.Default) {
+                index.observeAlbum(listOf(first.copy(isFavorite = true, etag = "new")))
+            }
+            launch(Dispatchers.Default) { index.observeAlbum(listOf(second.copy(isFavorite = true))) }
         }
         assertSame(before.structure, index.current.structure)
         assertEquals(second, before.findByRemoteFileId(2L))
@@ -423,7 +424,7 @@ class MediaLibraryCoordinatorTest {
         index.state.test {
             val empty = awaitItem()
             assertTrue(empty.library.byId.isEmpty())
-            index.loadDays(listOf(file), setOf(file.dayId), empty.library)
+            index.loadDays(listOf(file), setOf(file.dayId))
             val loaded = awaitItem()
             assertEquals(listOf(1L), loaded.timeline?.fileIds)
             assertEquals(file, loaded.library.findByRemoteFileId(1L))
@@ -461,9 +462,10 @@ class MediaLibraryCoordinatorTest {
                         val old = requireNotNull(before.byId[id])
                         index.observe(id).test {
                             assertEquals(old, awaitItem())
-                            index.updateMetadata(1L) { it.copy(isFavorite = true) }
+                            val favorite = remote.photo.copy(isFavorite = true)
+                            index.loadDays(listOf(favorite), setOf(favorite.dayId))
                             assertEquals(old.copy(isFavorite = true), awaitItem())
-                            index.updateMetadata(1L) { it.copy(etag = "new") }
+                            index.loadDays(listOf(favorite.copy(etag = "new")), setOf(favorite.dayId))
                             val updated = old.copy(isFavorite = true, etag = "new")
                             assertEquals(updated, awaitItem())
                             assertSame(before.structure, index.current.structure)

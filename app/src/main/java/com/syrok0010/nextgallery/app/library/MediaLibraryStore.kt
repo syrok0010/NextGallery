@@ -11,6 +11,7 @@ import com.syrok0010.nextgallery.feature.library.MediaLibraryIndex
 import com.syrok0010.nextgallery.feature.library.MediaLibraryProjection
 import com.syrok0010.nextgallery.feature.timeline.CloudCatalogState
 import com.syrok0010.nextgallery.feature.timeline.TimelineSnapshot
+import com.syrok0010.nextgallery.feature.timeline.TimelineSnapshotAssembler
 import com.syrok0010.nextgallery.feature.timeline.TimelineUpdates
 import kotlinx.collections.immutable.PersistentMap
 import kotlinx.collections.immutable.persistentHashMapOf
@@ -77,32 +78,28 @@ internal class MediaLibraryStore(
         publish(MediaLibraryState(current, cloud))
     }
 
-    override suspend fun refreshTimeline(snapshot: TimelineSnapshot, atStart: CanonicalMediaLibrary) =
-        writeBatch { applyTimeline(cloudState.refresh(snapshot), snapshot.items, atStart) }
+    override suspend fun restoreTimeline(snapshot: TimelineSnapshot) = writeBatch {
+        if (cloudState.timeline != null) return@writeBatch
+        // An album may have supplied newer data, including a different day, while Room was reading.
+        val restored = if (files.isEmpty()) snapshot else TimelineSnapshotAssembler.assembleMaterialized(
+            requireNotNull(snapshot.config),
+            snapshot.items.map { files[it.remoteFileId] ?: it },
+            snapshot.loadedDayIds,
+        )
+        applyTimeline(cloudState.refresh(restored), restored.items)
+    }
 
-    override suspend fun loadDays(items: List<MediaItem>, dayIds: Set<Int>, atStart: CanonicalMediaLibrary) =
-        writeBatch { applyTimeline(cloudState.loadDays(items, dayIds), items, atStart) }
+    override suspend fun refreshTimeline(snapshot: TimelineSnapshot) = writeBatch {
+        applyTimeline(cloudState.refresh(snapshot), snapshot.items)
+    }
 
-    /** Do not let a read started before confirmation roll back the changed fields. */
-    private fun incomingFiles(items: List<MediaItem>, atStart: CanonicalMediaLibrary): Map<Long, MediaItem> =
-        items.associate { item ->
-            val id = requireNotNull(item.remoteFileId)
-            val known = files[id]
-            val before = if (atStart !== current) atStart.findByRemoteFileId(id) else null
-            val observed = if (known == null || before == null || known === before) item else item.copy(
-                isFavorite = if (known.isFavorite != before.isFavorite) known.isFavorite else item.isFavorite,
-                etag = if (known.etag != before.etag) known.etag else item.etag,
-            )
-            id to observed
-        }
+    override suspend fun loadDays(items: List<MediaItem>, dayIds: Set<Int>) = writeBatch {
+        applyTimeline(cloudState.loadDays(items, dayIds), items)
+    }
 
-    private suspend fun applyTimeline(
-        next: CloudCatalogState,
-        items: List<MediaItem>,
-        atStart: CanonicalMediaLibrary,
-    ) {
+    private suspend fun applyTimeline(next: CloudCatalogState, items: List<MediaItem>) {
         val timeline = requireNotNull(next.timeline)
-        val incoming = incomingFiles(items, atStart)
+        val incoming = items.associateBy { requireNotNull(it.remoteFileId) }
         if (timeline === cloudState.timeline) {
             observe(incoming.filterKeys { it in timeline.membership }, next)
             return
@@ -114,8 +111,8 @@ internal class MediaLibraryStore(
         rebuild(cloudFiles = known.build(), cloud = next)
     }
 
-    override suspend fun observeAlbum(items: List<MediaItem>, atStart: CanonicalMediaLibrary) = writeBatch {
-        val page = incomingFiles(items, atStart)
+    override suspend fun observeAlbum(items: List<MediaItem>) = writeBatch {
+        val page = items.associateBy { requireNotNull(it.remoteFileId) }
         val slots = cloudState.timeline?.membership.orEmpty()
         observe(page.filterKeys { it !in slots })
         retained.addAll(page.keys)
@@ -141,15 +138,6 @@ internal class MediaLibraryStore(
         retained.removeAll(ids)
     }
 
-    /** Apply a confirmed change to the source file and the published record together. */
-    suspend fun updateMetadata(fileId: Long, transform: (MediaItem) -> MediaItem) = writer.withLock {
-        val old = files[fileId] ?: return@withLock
-        val item = transform(old)
-        require(old.copy(etag = item.etag, isFavorite = item.isFavorite) == item)
-        if (item == old) return@withLock
-        applyMetadata(files.put(fileId, item), current.withMetadata(item), cloudState)
-    }
-
     private suspend fun observe(incoming: Map<Long, MediaItem>, cloud: CloudCatalogState = cloudState) {
         var next = current
         var sources = files
@@ -163,16 +151,8 @@ internal class MediaLibraryStore(
             sources = sources.put(id, item)
             next = next.withMetadata(item)
         }
-        applyMetadata(sources, next, cloud)
-    }
-
-    private suspend fun applyMetadata(
-        sources: PersistentMap<Long, MediaItem>,
-        next: CanonicalMediaLibrary,
-        cloud: CloudCatalogState,
-    ) {
         if (bindings.value !== appliedBindings) {
-            withContext(computation) { rebuild(cloudFiles = sources, cloud = cloud) }
+            rebuild(cloudFiles = sources, cloud = cloud)
             return
         }
         currentCoroutineContext().ensureActive()

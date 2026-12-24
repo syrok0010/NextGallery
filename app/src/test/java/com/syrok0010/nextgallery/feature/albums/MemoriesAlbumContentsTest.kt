@@ -9,8 +9,16 @@ import com.syrok0010.nextgallery.core.network.memories.MemoriesApiClient
 import com.syrok0010.nextgallery.core.session.AccountCredentials
 import com.syrok0010.nextgallery.feature.timeline.remote.InMemoryMediaIdentityRegistry
 import java.net.URLDecoder
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 import okhttp3.Credentials
 import org.junit.Assert.*
 import org.junit.Test
@@ -32,6 +40,34 @@ class MemoriesAlbumContentsTest {
                 assertEquals(Credentials.basic("fixture", "password"), request.headers["authorization"])
             }
             assertTrue(fixture.requests.last().target.contains("/days/20?"))
+        }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test fun `overlapping albums apply the last complete observation of a shared photo outside the timeline`() = runTest {
+        Fixture().use { fixture ->
+            val original = fixture.load().first().items.single().copy(etag = "v0")
+            val library = MediaLibraryStore(computation = Dispatchers.Unconfined)
+            library.observeAlbum(listOf(original))
+            val first = AlbumLocation.Remote("anna/first")
+            val second = AlbumLocation.Remote("anna/second")
+            val replies = listOf(first, second).associateWith { CompletableDeferred<AlbumContentsBatch>() }
+            val albums = fixture.server.albums(backgroundScope, library, files = library, contents = { location ->
+                flow { emit(replies.getValue(location).await()) }
+            })
+            for (location in replies.keys) {
+                backgroundScope.launch { albums.observeContents(location).first { !it.loading } }
+            }
+            runCurrent()
+            val earlier = original.copy(etag = "v1", isFavorite = true)
+            replies.getValue(second).complete(AlbumContentsBatch(listOf(earlier), 1))
+            runCurrent()
+            assertEquals(earlier, library.findByRemoteFileId(1))
+            val last = original.copy(displayName = "new.jpg", etag = "v2")
+            replies.getValue(first).complete(AlbumContentsBatch(listOf(last), 1))
+            runCurrent()
+            assertEquals(last, library.findByRemoteFileId(1))
+            assertTrue(library.current.timeline.isEmpty())
         }
     }
 
@@ -63,7 +99,7 @@ class MemoriesAlbumContentsTest {
         }
     }
     private class Fixture(fail: Boolean = false) : AutoCloseable {
-        private val server = NextcloudFixture { request ->
+        val server = NextcloudFixture { request ->
             if (request.target.contains("/days?")) {
                 200 to """[{"dayid":21,"count":1,"detail":[{"fileid":1,"dayid":21,"epoch":1716768000,"size":2048}]},{"dayid":20,"count":2,"detail":[]}]"""
             } else {
