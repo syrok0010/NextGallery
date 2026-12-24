@@ -1,27 +1,30 @@
 package com.syrok0010.nextgallery.di
 
-import com.syrok0010.nextgallery.app.library.MediaLibraryStore
-import com.syrok0010.nextgallery.feature.library.MediaLibraryIndex
-import com.syrok0010.nextgallery.feature.download.DownloadJobState
-import com.syrok0010.nextgallery.feature.download.MediaDownloadSource
-import com.syrok0010.nextgallery.feature.download.DownloadJobEntity
-import com.syrok0010.nextgallery.feature.download.downloadActivity
-import com.syrok0010.nextgallery.core.media.TransferProgress
-import com.syrok0010.nextgallery.feature.library.local.LocalMediaPermissionCoordinator
 import android.content.ContextWrapper
 import android.content.pm.PackageManager
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.flow.MutableStateFlow
 import androidx.compose.runtime.*
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.platform.LocalContext
 import coil3.ImageLoader
+import com.syrok0010.nextgallery.app.library.MediaLibraryStore
+import com.syrok0010.nextgallery.core.media.MediaItem
+import com.syrok0010.nextgallery.core.media.TransferProgress
 import com.syrok0010.nextgallery.core.network.NextcloudTransport
 import com.syrok0010.nextgallery.core.session.AccountCredentials
+import com.syrok0010.nextgallery.feature.download.DownloadJobEntity
+import com.syrok0010.nextgallery.feature.download.DownloadJobState
+import com.syrok0010.nextgallery.feature.download.MediaDownloadSource
+import com.syrok0010.nextgallery.feature.download.downloadActivity
 import com.syrok0010.nextgallery.feature.images.MediaImageRequestFactory
+import com.syrok0010.nextgallery.feature.library.MediaLibraryIndex
+import com.syrok0010.nextgallery.feature.library.local.LocalMediaPermissionCoordinator
+import com.syrok0010.nextgallery.feature.library.seed
 import com.syrok0010.nextgallery.feature.viewer.VideoFramesFactory
 import com.syrok0010.nextgallery.feature.viewer.ViewerDetailsLoader
 import com.syrok0010.nextgallery.feature.viewer.ViewerMediaDetails
 import com.syrok0010.nextgallery.feature.viewer.playback.VideoPlayerFactory
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.serialization.json.Json
 import org.koin.compose.KoinIsolatedContext
 import org.koin.dsl.koinApplication
@@ -61,13 +64,20 @@ internal class FakeMediaDownloadSource(
 
 /** Leaf UI tests need media adapters, without starting production indexers or background work. */
 @Composable
-internal fun MediaTestContext(downloads: MediaDownloadSource = remember { FakeMediaDownloadSource() }, content: @Composable () -> Unit) {
+internal fun MediaTestContext(
+    downloads: MediaDownloadSource = remember { FakeMediaDownloadSource() },
+    items: List<MediaItem> = emptyList(),
+    store: MediaLibraryStore? = null,
+    content: @Composable () -> Unit,
+) {
     val context = LocalContext.current
-    val application = remember(context, downloads) {
+    val library = store ?: remember { MediaLibraryStore() }
+    if (store == null) LaunchedEffect(library, items) { library.seed(items) }
+    val application = remember(context, downloads, library) {
         koinApplication {
             modules(module {
                 single<MediaDownloadSource> { downloads }
-                single<MediaLibraryIndex> { MediaLibraryStore() }
+                single<MediaLibraryIndex> { library }
                 single {
                     val granted = object : ContextWrapper(context) {
                         override fun checkPermission(permission: String, pid: Int, uid: Int) =

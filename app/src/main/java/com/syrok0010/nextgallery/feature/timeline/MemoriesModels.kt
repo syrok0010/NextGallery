@@ -20,8 +20,7 @@ data class TimelineSnapshot(
     val slots: List<MediaSlot>,
     val loadedDayIds: Set<Int>,
     val totalMediaCountHint: Int,
-) {
-    val items: List<MediaItem> = slots.mapNotNull { it.mediaItem }
-}
+    val items: List<MediaItem>,
+)
 
 data class TimelineDay(val dayId: Int, val count: Int)

@@ -78,7 +78,7 @@ internal class MediaLibraryCoordinator(
                 ) { remote, items, bindings ->
                     val library = projection.project(
                         items,
-                        remote.files.byFileId,
+                        remote.files,
                         remote.timeline?.fileIds.orEmpty(),
                         bindings,
                     )

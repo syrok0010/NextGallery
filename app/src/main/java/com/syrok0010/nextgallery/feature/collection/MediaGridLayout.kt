@@ -5,7 +5,6 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.toIntRect
 import com.syrok0010.nextgallery.core.media.MediaId
-import com.syrok0010.nextgallery.core.media.MediaItem
 import kotlin.math.abs
 import kotlin.math.hypot
 
@@ -65,9 +64,9 @@ internal class MediaGridLayout(
     fun mediaAfter(
         slotIndex: Int,
         limit: Int,
-        predicate: (MediaItem) -> Boolean = { true },
+        predicate: (MediaSlot) -> Boolean = { true },
         scanLimit: Int = Int.MAX_VALUE,
-    ): List<MediaItem> =
+    ): List<MediaId> =
         if (slots.isEmpty() || scanLimit <= 0) {
             emptyList()
         } else {
@@ -83,9 +82,9 @@ internal class MediaGridLayout(
     fun mediaBefore(
         slotIndex: Int,
         limit: Int,
-        predicate: (MediaItem) -> Boolean = { true },
+        predicate: (MediaSlot) -> Boolean = { true },
         scanLimit: Int = Int.MAX_VALUE,
-    ): List<MediaItem> =
+    ): List<MediaId> =
         if (slots.isEmpty() || scanLimit <= 0) {
             emptyList()
         } else {
@@ -97,14 +96,15 @@ internal class MediaGridLayout(
     private fun mediaIn(
         range: IntProgression,
         limit: Int,
-        predicate: (MediaItem) -> Boolean,
-    ): List<MediaItem> {
+        predicate: (MediaSlot) -> Boolean,
+    ): List<MediaId> {
         if (limit <= 0 || slots.isEmpty()) return emptyList()
-        val result = ArrayList<MediaItem>(limit.coerceAtMost(slots.size))
+        val result = ArrayList<MediaId>(limit.coerceAtMost(slots.size))
         for (index in range) {
             if (result.size >= limit) break
-            val item = slots[index].mediaItem ?: continue
-            if (predicate(item)) result += item
+            val slot = slots[index]
+            val id = slot.mediaId ?: continue
+            if (predicate(slot)) result += id
         }
         return result
     }
@@ -229,7 +229,7 @@ internal class MediaGridLayout(
     fun tileAt(point: IntOffset, exact: Boolean): MediaGridTile? {
         val tiles = measured().mapNotNull { measuredItem ->
             val item = gridIndexes[measuredItem.key]?.let(items::get) as? MediaGridItem.Slot
-            val mediaId = item?.slot?.mediaItem?.mediaId ?: return@mapNotNull null
+            val mediaId = item?.slot?.mediaId ?: return@mapNotNull null
             measuredItem.bounds to MediaGridTile(measuredItem.key, mediaId)
         }
         tiles.firstOrNull { (bounds, _) -> bounds.contains(point) }?.let { return it.second }
@@ -246,7 +246,7 @@ internal class MediaGridLayout(
         val to = gridIndexes[toKey] ?: return null
         return items
             .subList(minOf(from, to), maxOf(from, to) + 1)
-            .mapNotNullTo(HashSet()) { (it as? MediaGridItem.Slot)?.slot?.mediaItem?.mediaId }
+            .mapNotNullTo(HashSet()) { (it as? MediaGridItem.Slot)?.slot?.mediaId }
     }
 
     /** Whether the lazy grid has measured this list yet, not an earlier one. */
@@ -267,7 +267,7 @@ internal class MediaGridLayout(
             previous.mediaAt(measuredItem.key)?.let { it to measuredItem.bounds.top }
         } ?: return null
         val candidates = items.withIndex().mapNotNull { (index, item) ->
-            (item as? MediaGridItem.Slot)?.slot?.mediaItem?.let { index to it }
+            (item as? MediaGridItem.Slot)?.slot?.takeIf { it.mediaId != null }?.let { index to it }
         }
         val (gridIndex, target) = candidates.firstOrNull { it.second.mediaId == anchor.mediaId }
             ?: candidates.minByOrNull { abs(it.second.canonicalTime - anchor.canonicalTime) }
@@ -275,8 +275,12 @@ internal class MediaGridLayout(
         return MediaScrollRestoration(target.mediaId, gridIndex, scrollOffsetPx = -top)
     }
 
-    private fun mediaAt(key: String): MediaItem? =
-        (gridIndexes[key]?.let(items::get) as? MediaGridItem.Slot)?.slot?.mediaItem
+    private fun mediaAt(key: String): MediaSlot? =
+        (
+            gridIndexes[key]?.let(
+                items::get,
+            ) as? MediaGridItem.Slot
+            )?.slot?.takeIf { it.mediaId != null }
 
     private fun measuredSlots(): List<MediaGridItem.Slot> =
         measured().mapNotNull { gridIndexes[it.key]?.let(items::get) as? MediaGridItem.Slot }
@@ -293,7 +297,7 @@ internal fun LazyGridState.measuredItems(): List<MeasuredGridItem> =
     }
 
 /** When the object was taken; an object without a time counts from the start of its day. */
-private val MediaItem.canonicalTime: Long
+private val MediaSlot.canonicalTime: Long
     get() = takenAtEpochSeconds ?: (dayId.toLong() * SECONDS_PER_DAY)
 
 private const val SECONDS_PER_DAY = 86_400L

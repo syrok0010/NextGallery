@@ -6,12 +6,14 @@ import com.syrok0010.nextgallery.core.operation.OperationStatusSnapshot
 import com.syrok0010.nextgallery.core.operation.OperationStatusSource
 import com.syrok0010.nextgallery.core.session.AccountCredentials
 import com.syrok0010.nextgallery.core.transfer.EnqueueResult
+import com.syrok0010.nextgallery.feature.collection.toMediaSlots
 import com.syrok0010.nextgallery.feature.library.AlbumFiles
 import com.syrok0010.nextgallery.feature.library.MediaLibraryIndex
 import com.syrok0010.nextgallery.feature.upload.UploadAlbum
 import com.syrok0010.nextgallery.feature.upload.UploadedFile
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -19,8 +21,10 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -52,26 +56,34 @@ internal class Albums(
     private val removalState = MutableStateFlow<AlbumRemovalState>(AlbumRemovalState.Idle)
     private var removalJob: Job? = null
 
-    val catalog: StateFlow<AlbumsUiState> = combine(
-        remoteCatalog,
-        library.changes,
+    private val folders = library.structures
+        .map { localAlbumSummaries(it.byId.values) }
+        .flowOn(Dispatchers.Default)
+
+    private val remoteSummaries = combine(remoteCatalog, library.changes) { current, known ->
+        val albums = current.items.map { album ->
+            val cover = album.cover as? AlbumCover.Remote ?: return@map album
+            val file = known.findByRemoteFileId(cover.fileId) ?: return@map album
+            if (cover.etag == file.etag) album else album.copy(cover = cover.copy(etag = file.etag))
+        }
+        current.copy(items = albums)
+    }.distinctUntilChanged().flowOn(Dispatchers.Default)
+
+    val catalog = combine(
+        remoteSummaries,
+        folders,
         library.localStatus,
-    ) { current, known, status ->
+    ) { remote, folders, status ->
         val local = if (!status.hasAccess) {
             AlbumSourceState()
         } else {
             AlbumSourceState(
-                items = localAlbumSummaries(known.byId.values),
+                items = folders,
                 loading = status.loading,
                 failed = status.failed,
             )
         }
-        val albums = current.items.map { album ->
-            val cover = album.cover as? AlbumCover.Remote ?: return@map album
-            val file = known.byFileId[cover.fileId] ?: return@map album
-            album.copy(cover = cover.copy(etag = file.etag))
-        }
-        AlbumsUiState(current.copy(items = albums), local, status.hasAccess)
+        AlbumsUiState(remote, local, status.hasAccess)
     }.stateIn(scope, SharingStarted.Eagerly, AlbumsUiState())
     val state: StateFlow<AlbumsUiState> get() = catalog
     val adding: StateFlow<Boolean> = additionState
@@ -111,7 +123,7 @@ internal class Albums(
     fun observeContents(location: AlbumLocation): Flow<AlbumContentsState> =
         when (location) {
             is AlbumLocation.Folder -> combine(
-                library.changes,
+                library.structures,
                 library.localStatus,
             ) { known, status ->
                 if (!status.hasAccess) {
@@ -119,7 +131,7 @@ internal class Albums(
                 } else {
                     val items = folderItems(known.byId.values, location)
                     AlbumContentsState(
-                        items = items,
+                        slots = items.toMediaSlots(),
                         total = items.size,
                         loaded = items.size,
                         loading = status.loading,
@@ -134,11 +146,11 @@ internal class Albums(
                     load(location, entry)
                 }
                 emitAll(
-                    combine(entry.state, library.changes) { current, known ->
+                    combine(entry.state, library.structures) { current, known ->
                         // An album page can arrive before its copies are available to selection actions.
-                        val members = current.fileIds.mapNotNull(known.byFileId::get)
+                        val members = current.fileIds.mapNotNull(known::findByRemoteFileId)
                         AlbumContentsState(
-                            items = members.sortedWith(albumItemOrder),
+                            slots = members.toMediaSlots(),
                             total = current.total,
                             loaded = current.fileIds.size,
                             loading = current.loading || members.size < current.fileIds.size,
@@ -177,7 +189,7 @@ internal class Albums(
     /** Resolves selected [mediaIds] into an addition plan before opening the album picker. */
     @MainThread
     fun prepareAddition(mediaIds: Collection<MediaId>): AlbumAdditionPreparation? =
-        AlbumAdditionPreparation.of(mediaIds.distinct().mapNotNull { library[it] })
+        AlbumAdditionPreparation.of(mediaIds.distinct().mapNotNull(library.current.byId::get))
 
     @MainThread
     fun add(target: AlbumTarget, addition: AlbumAdditionPreparation): Boolean {
@@ -200,8 +212,9 @@ internal class Albums(
                 location,
             )?.takeIf { it.owner == credentials.userId } ?: return false
         if (removalJob?.isActive == true) return false
+        val known = library.current.byId
         val members = mediaIds.distinct().mapNotNull { mediaId ->
-            library[mediaId]?.remoteFileId?.let {
+            known[mediaId]?.remoteFileId?.let {
                 AlbumAdditionPreparation.CloudMember(
                     mediaId,
                     it,

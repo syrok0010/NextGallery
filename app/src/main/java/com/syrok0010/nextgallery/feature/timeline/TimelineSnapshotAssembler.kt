@@ -17,8 +17,8 @@ object TimelineSnapshotAssembler {
             config = config,
             days = days,
             slots = buildTimelineSlots(days, itemsByDay),
+            items = days.flatMap { itemsByDay[it.dayId].orEmpty() },
             loadedDayIds = loadedDayIds,
-
             totalMediaCountHint = days.sumOf { it.count },
         )
     }
@@ -60,6 +60,7 @@ object TimelineSnapshotAssembler {
 
         val daysById = snapshot.days.associateBy { it.dayId }
         val currentSlotsByDay = snapshot.slots.groupBy { it.dayId }
+        val currentItemsByDay = snapshot.items.groupBy { it.dayId }
         val additionalItemsByDay = items.groupBy { it.dayId }
         val dayIds = (snapshot.days.map { it.dayId } + items.map { it.dayId })
             .distinct()
@@ -73,7 +74,7 @@ object TimelineSnapshotAssembler {
         }
         val mergedItemsByDay = dayIds.associateWith { dayId ->
             (
-                currentSlotsByDay[dayId].orEmpty().mapNotNull { it.mediaItem } +
+                currentItemsByDay[dayId].orEmpty() +
                     additionalItemsByDay[dayId].orEmpty()
                 ).sortedWith(
                 compareByDescending<MediaItem> { it.takenAtEpochSeconds }
@@ -81,13 +82,13 @@ object TimelineSnapshotAssembler {
             )
         }
         val placeholderCountsByDay = currentSlotsByDay.mapValues { (_, slots) ->
-            slots.count { it.mediaItem == null }
+            slots.count { it.mediaId == null }
         }
 
         return snapshot.copy(
             days = days,
             slots = buildTimelineSlots(days, mergedItemsByDay, placeholderCountsByDay),
-
+            items = mergedItemsByDay.values.flatten(),
             totalMediaCountHint = snapshot.totalMediaCountHint + items.size,
         )
     }

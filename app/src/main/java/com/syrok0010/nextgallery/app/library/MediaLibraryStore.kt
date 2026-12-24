@@ -31,6 +31,7 @@ internal class MediaLibraryStore :
     val state = mutableState.asStateFlow()
     override val current get() = state.value.library
     override val changes = state.map { it.library }.distinctUntilChanged()
+    override val structures = changes.distinctUntilChanged { a, b -> a.structure === b.structure }
     override val localStatus = mutableLocalStatus.asStateFlow()
     override val operations = mutableOperations.asStateFlow()
 

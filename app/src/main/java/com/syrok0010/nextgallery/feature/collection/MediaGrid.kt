@@ -46,7 +46,7 @@ internal fun MediaGrid(
                     is MediaGridItem.MonthHeader -> CONTENT_TYPE_MONTH_HEADER
 
                     is MediaGridItem.Slot ->
-                        if (item.slot.mediaItem == null) {
+                        if (item.slot.mediaId == null) {
                             CONTENT_TYPE_PLACEHOLDER_TILE
                         } else {
                             CONTENT_TYPE_MEDIA_TILE

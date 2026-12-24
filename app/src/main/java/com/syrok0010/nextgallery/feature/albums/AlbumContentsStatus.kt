@@ -34,7 +34,7 @@ internal fun AlbumContentsStatus(
                     Text(stringResource(R.string.action_refresh))
                 }
             }
-            if (!state.loading && !state.permissionRequired && !state.failed && state.items.isEmpty()) {
+            if (!state.loading && !state.permissionRequired && !state.failed && state.slots.isEmpty()) {
                 Text(stringResource(R.string.album_contents_empty))
             }
         }

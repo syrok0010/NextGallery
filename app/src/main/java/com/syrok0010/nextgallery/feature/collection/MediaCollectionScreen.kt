@@ -9,14 +9,20 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.syrok0010.nextgallery.core.media.MediaItem
+import com.syrok0010.nextgallery.feature.library.MediaLibraryIndex
 import com.syrok0010.nextgallery.feature.viewer.MediaDetailScreen
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import org.koin.compose.koinInject
 
 /** Shared grid, scroll restoration and viewer transitions; callers own loading and chrome. */
 @Composable
@@ -78,8 +84,18 @@ internal fun MediaCollectionScreen(
             }
         }
         if (viewerId == null && selection != null && selection.active) {
-            val selectedItems = remember(slots, selection.selectedIds) {
-                slots.mapNotNull { it.mediaItem }.filter { selection.isSelected(it.mediaId) }
+            val library = koinInject<MediaLibraryIndex>()
+            val selected = remember(sequence, selection.selectedIds) {
+                selection.selectedIds.filter { it in sequence }.sortedBy(sequence::pageIndex)
+            }
+            val selectedItems = key(library, selected) {
+                val updates = remember {
+                    library.changes
+                        .map { snapshot -> selected.mapNotNull(snapshot.byId::get) }
+                        .distinctUntilChanged()
+                }
+                val initial = remember { selected.mapNotNull(library.current.byId::get) }
+                updates.collectAsStateWithLifecycle(initial).value
             }
             SelectionActionBar(
                 selectedCount = selectedItems.size,

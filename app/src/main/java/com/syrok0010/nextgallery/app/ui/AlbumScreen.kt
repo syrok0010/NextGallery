@@ -11,7 +11,6 @@ import com.syrok0010.nextgallery.feature.albums.AlbumContentsViewModel
 import com.syrok0010.nextgallery.feature.albums.AlbumLocation
 import com.syrok0010.nextgallery.feature.collection.MediaCollectionScreen
 import com.syrok0010.nextgallery.feature.collection.rememberMediaSelection
-import com.syrok0010.nextgallery.feature.collection.toMediaSlots
 import com.syrok0010.nextgallery.router.NextGalleryRoute
 import org.koin.androidx.compose.koinViewModel
 import org.koin.core.parameter.parametersOf
@@ -22,7 +21,6 @@ internal fun AlbumScreen(
     viewModel: AlbumContentsViewModel = koinViewModel { parametersOf(album.location) },
 ) {
     val contents by viewModel.state.collectAsStateWithLifecycle()
-    val slots = remember(contents.items) { contents.items.toMediaSlots() }
     val operations = LocalOperationStatus.current
     val tileActivity = remember(operations) { operations::tileActivity }
     val selection = rememberMediaSelection()
@@ -45,7 +43,7 @@ internal fun AlbumScreen(
         selection = selection,
     )
     MediaCollectionScreen(
-        slots = slots,
+        slots = contents.slots,
         emptyContent = { AlbumContentsStatus(contents, viewModel::refresh) },
         tileActivity = tileActivity,
         selection = selection.takeIf { actions.selectionActions.isNotEmpty() },
@@ -61,7 +59,7 @@ internal fun AlbumScreen(
             title = album.title,
         ) {
             Column(Modifier.fillMaxSize()) {
-                if (contents.items.isNotEmpty() && (contents.loading || contents.failed)) {
+                if (contents.slots.isNotEmpty() && (contents.loading || contents.failed)) {
                     AlbumContentsStatus(contents, viewModel::refresh)
                 }
                 Box(Modifier.weight(1f)) { content() }

@@ -9,12 +9,12 @@ import com.syrok0010.nextgallery.core.media.MediaIdentityResolution
 import com.syrok0010.nextgallery.core.media.MediaItem
 import com.syrok0010.nextgallery.core.media.MediaSourceIdentity
 import com.syrok0010.nextgallery.core.media.MediaSourceKind
+import com.syrok0010.nextgallery.feature.library.projectMediaLibrary
 import com.syrok0010.nextgallery.feature.timeline.remote.InMemoryMediaIdentityRegistry
-import kotlin.time.Duration
 import java.time.Instant
 import java.time.LocalDate
 import java.util.TimeZone
-import com.syrok0010.nextgallery.feature.library.projectMediaLibrary
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancelAndJoin
@@ -66,7 +66,7 @@ class LocalMediaSourceTest {
             }
             val local = items.single { it.displayName == "taken" }
             val cloud = local.copy(assetRef = MediaAssetRef.MemoriesFile(42))
-            val merged = projectMediaLibrary(listOf(local), listOf(cloud)).items.single()
+            val merged = projectMediaLibrary(listOf(local), listOf(cloud)).timelineItems().single()
             assertEquals(local.mediaId, merged.mediaId)
             assertEquals(local.day, merged.day)
             assertEquals(epoch, merged.takenAtEpochSeconds)

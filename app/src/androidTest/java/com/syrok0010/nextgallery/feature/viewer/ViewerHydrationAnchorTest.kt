@@ -42,7 +42,7 @@ class ViewerHydrationAnchorTest {
         val current = mutableStateOf(target.mediaId)
         val observed = CopyOnWriteArrayList<MediaId>()
         rule.setContent {
-            MediaTestContext {
+            MediaTestContext(items = photos) {
                 val sequence = rememberViewerSequence(slots.value)
                 MaterialTheme {
                     MediaDetailScreen(
@@ -88,7 +88,7 @@ class ViewerHydrationAnchorTest {
         rule.waitUntil(5_000) { current.value == photos[392].mediaId }
 
         rule.runOnIdle {
-            slots.value = slots.value.filterNot { it.mediaItem?.mediaId == photos[392].mediaId }
+            slots.value = slots.value.filterNot { it.mediaId == photos[392].mediaId }
         }
         rule.waitUntil(5_000) { current.value == photos[393].mediaId }
         rule.onNodeWithText(photos[393].displayName).assertIsDisplayed()

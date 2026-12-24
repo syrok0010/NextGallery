@@ -8,12 +8,13 @@ import com.syrok0010.nextgallery.feature.timeline.TimelineSnapshotAssembler
 /** Projects the canonical media library onto the ordering and loading state of a remote timeline. */
 internal object TimelineSnapshotProjection {
     fun project(remote: CloudTimeline?, library: CanonicalMediaLibrary): TimelineSnapshot? {
+        val items = library.timelineItems()
         if (remote == null) {
-            return library.items.takeIf { it.isNotEmpty() }?.let(
+            return items.takeIf { it.isNotEmpty() }?.let(
                 TimelineSnapshotAssembler::assembleLocal,
             )
         }
-        val (inTimeline, localOnly) = library.items.partition {
+        val (inTimeline, localOnly) = items.partition {
             it.remoteFileId in remote.membership
         }
         val resolvedRemote = TimelineSnapshotAssembler.assemble(

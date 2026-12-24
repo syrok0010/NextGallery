@@ -21,8 +21,8 @@ internal data class ZoomTransitionCell(
 ) {
     val hasSameMedia: Boolean
         get() {
-            val fromId = fromSlot?.mediaItem?.mediaId ?: return false
-            return fromId == toSlot?.mediaItem?.mediaId
+            val fromId = fromSlot?.mediaId ?: return false
+            return fromId == toSlot?.mediaId
         }
 }
 
