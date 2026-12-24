@@ -71,7 +71,7 @@ Use case вводится, когда скрывает политику или �
 
 ### Межсценарные контракты
 
-- **Общая сетка и viewer:** таймлайн и содержимое альбома используют общую сетку `MediaCollectionScreen` (`feature/collection`), принимающую упорядоченные `MediaSlot`. `ViewerSequenceController` и `ViewerMediaIndex` (`ViewerMediaBridge.kt`) адаптируют `MediaSlot` в `ViewerSequence` и prefetch range, чтобы `feature/viewer` не знал о `TimelineSnapshot` и политике догрузки.
+- **Общая сетка и просмотрщик.** Лента и альбомы передают в `MediaCollectionScreen` упорядоченные слоты. `ViewerSequence` хранит порядок загруженных `MediaId`, а `ViewerMediaIndex` находит их позиции среди всех слотов для догрузки. Плитка и страница просмотрщика читают фотографию по ID из `MediaLibraryIndex`. Так просмотрщик не зависит от устройства ленты и правил догрузки.
 - **Действия выбора (`SelectionAction`):** `MediaCollectionScreen` и viewer ленты принимают список абстрактных действий вместо именованных колбэков под загрузку, альбомы и удаление; конкретные действия и диалоги подтверждения собирает экран-владелец (`PhotosScreen`).
 - **Статус долгих операций (`OperationStatusSource`):** долгие операции (`upload`, `albums`, `deletion`) публикуют снимки состояния через общий интерфейс `core/operation/OperationStatusSource` и биндятся в Koin; `app/ui` (`OperationStatus`) собирает все источники через `getKoin().getAll<OperationStatusSource>()` без прямой зависимости на классы фич.
 
