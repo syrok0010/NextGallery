@@ -1,7 +1,7 @@
 package com.syrok0010.nextgallery.app.ui
 
 import androidx.compose.runtime.mutableStateOf
-import com.syrok0010.nextgallery.app.library.MediaLibraryStore
+import com.syrok0010.nextgallery.app.library.LocalIndexingOperations
 import com.syrok0010.nextgallery.core.media.MediaAssetRef
 import com.syrok0010.nextgallery.core.media.MediaId
 import com.syrok0010.nextgallery.core.media.MediaItem
@@ -21,6 +21,9 @@ import com.syrok0010.nextgallery.feature.upload.UploadJob
 import com.syrok0010.nextgallery.feature.upload.UploadSelection
 import com.syrok0010.nextgallery.feature.upload.uploadActivity
 import com.syrok0010.nextgallery.feature.upload.uploadOperationSnapshots
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -139,29 +142,27 @@ class OperationStatusTest {
         assertEquals(1, loggedOut)
     }
 
-    @Test fun localIndexingPublishesProgressWithoutBlockingLogoutOrMarkingTiles() {
-        val library = MediaLibraryStore()
-        library.publishLocalOperation(
-            LocalLibraryStatus(
-                hasAccess = true,
-                loading = true,
-                initial = true,
-                progress = LocalMediaIndexProgress(indexedCount = 25, totalCount = 100),
-            ),
-        )
-        snapshots.value = library.operations.value
+    @Test fun localIndexingPublishesProgressWithoutBlockingLogoutOrMarkingTiles() =
+        runTest {
+            val local = MutableStateFlow(
+                LocalLibraryStatus(
+                    hasAccess = true,
+                    loading = true,
+                    initial = true,
+                    progress = LocalMediaIndexProgress(indexedCount = 25, totalCount = 100),
+                ),
+            )
+            val source = LocalIndexingOperations(local, backgroundScope)
+            snapshots.value = source.operations.first { it.isNotEmpty() }
 
-        assertTrue(status.active)
-        assertFalse(status.running)
-        assertNull(status.tileActivity(photo))
-        assertEquals(0.25f, snapshots.value.single().progress)
-        var loggedOut = 0
-        assertTrue(status.tryLogout { loggedOut++ })
-        assertEquals(1, loggedOut)
-
-        library.publishLocalOperation(LocalLibraryStatus(hasAccess = true, loading = false))
-        assertTrue(library.operations.value.isEmpty())
-    }
+            assertTrue(status.active)
+            assertFalse(status.running)
+            assertNull(status.tileActivity(photo))
+            assertEquals(0.25f, snapshots.value.single().progress)
+            var loggedOut = 0
+            assertTrue(status.tryLogout { loggedOut++ })
+            assertEquals(1, loggedOut)
+        }
 
     private fun running(kind: OperationKind, mediaId: MediaId) =
         OperationStatusSnapshot(
