@@ -53,6 +53,10 @@ internal class CloudCatalog(
         refresh()
     }
 
+    fun updateMetadata(fileId: Long, transform: (MediaItem) -> MediaItem) {
+        mutableState.update { it.updateMetadata(fileId, transform) }
+    }
+
     override fun observeAlbum(items: List<MediaItem>) {
         if (items.isEmpty()) return
         mutableState.update { it.observe(items) }
@@ -60,7 +64,7 @@ internal class CloudCatalog(
 
     override fun retainAlbumFiles(fileIds: Set<Long>): Set<Long> {
         val retained = mutableState.updateAndGet { it.retain(fileIds) }
-        return fileIds.intersect(retained.files.keys)
+        return fileIds.intersect(retained.files.byFileId.keys)
     }
 
     /** Use phone metadata only until the first server observation. */

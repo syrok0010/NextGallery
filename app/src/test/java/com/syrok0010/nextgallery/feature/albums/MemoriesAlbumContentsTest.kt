@@ -41,8 +41,8 @@ class MemoriesAlbumContentsTest {
             val photo = first.items.single()
             val otherAlbum = photo.copy(etag = "new")
             val catalog = CloudCatalogState().observe(first.items).observe(listOf(otherAlbum)).observe(next.items)
-            assertEquals(otherAlbum, catalog.files[1L])
-            assertEquals(setOf(1L, 2L, 3L), catalog.files.keys)
+            assertEquals(otherAlbum, catalog.files.byFileId[1L])
+            assertEquals(setOf(1L, 2L, 3L), catalog.files.byFileId.keys)
         }
     }
 

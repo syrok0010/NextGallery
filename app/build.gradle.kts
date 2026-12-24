@@ -104,6 +104,7 @@ android {
 
 dependencies {
     implementation(project(":core:media"))
+    implementation(libs.kotlinx.collections.immutable)
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.compose.foundation)

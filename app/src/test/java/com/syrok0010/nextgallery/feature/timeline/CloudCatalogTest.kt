@@ -12,50 +12,66 @@ import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class CloudCatalogTest {
+    @Test fun `refresh with only metadata changes preserves the timeline and identifies edited files`() {
+        val first = mediaItem(1, 10)
+        val second = mediaItem(2, 10)
+        fun snapshot(item: MediaItem) = timelineSnapshot(
+            listOf(TimelineDay(10, 2)),
+            mapOf(10 to listOf(first, item)),
+            setOf(10),
+        )
+        val before = CloudCatalogState().refresh(snapshot(second))
+        val after = before.refresh(snapshot(second.copy(etag = "updated")))
+        assertSame(before.timeline, after.timeline)
+        assertSame(first, after.files.byFileId[1L])
+        assertEquals(setOf(2L), after.files.changesSince(before.files))
+        assertEquals("updated", after.files.byFileId[2L]?.etag)
+    }
+
     @Test fun `confirmed album addition retains only existing ids without replacing their metadata`() = runTest {
         val source = Source()
         val catalog = workflow(source)
         runCurrent()
-        val original = catalog.state.value.files.getValue(1L)
+        val original = catalog.state.value.files.byFileId.getValue(1L)
         assertEquals(setOf(1L), catalog.retainAlbumFiles(setOf(1L, 2L)))
         source.details = emptyList()
         catalog.refresh()
         runCurrent()
-        assertSame(original, catalog.state.value.files.values.single())
-        assertEquals(setOf(1L), catalog.state.value.files.keys)
+        assertSame(original, catalog.state.value.files.byFileId.values.single())
+        assertEquals(setOf(1L), catalog.state.value.files.byFileId.keys)
     }
 
     @Test fun `album and upload references retain one authoritative file after its slot leaves`() = runTest {
         val source = Source()
         val catalog = workflow(source)
         runCurrent()
-        val original = catalog.state.value.files.getValue(1L)
+        val original = catalog.state.value.files.byFileId.getValue(1L)
         val album = mediaItem(2L, 10)
         catalog.observeAlbum(listOf(original.copy(displayName = "stale"), album))
         catalog.recordUpload(original.copy(displayName = "receipt"), 1L)
         val observed = catalog.state.value
-        assertSame(original, observed.files[1L])
+        assertSame(original, observed.files.byFileId[1L])
         assertEquals(listOf(1L), observed.timeline!!.fileIds)
-        assertEquals(album, observed.files[2L])
+        assertEquals(album, observed.files.byFileId[2L])
 
         source.details = listOf(mediaItem(3L, 10))
         catalog.refresh()
         runCurrent()
-        assertSame(original, catalog.state.value.files[1L])
+        assertSame(original, catalog.state.value.files.byFileId[1L])
         assertEquals(listOf(3L), catalog.state.value.timeline!!.fileIds)
         source.details = emptyList()
         catalog.refresh()
         runCurrent()
-        assertEquals(setOf(1L, 2L), catalog.state.value.files.keys)
+        assertEquals(setOf(1L, 2L), catalog.state.value.files.byFileId.keys)
         catalog.removeFiles(setOf(1L, 2L))
-        assertTrue(catalog.state.value.files.isEmpty())
+        assertTrue(catalog.state.value.files.byFileId.isEmpty())
     }
 
     @Test fun `upload leaves the server observation intact when the slot already exists`() = runTest {
         val catalog = workflow(Source())
         runCurrent()
         val before = catalog.state.value
-        val server = before.files.getValue(1L)
+        val server = before.files.byFileId.getValue(1L)
         val phone = server.copy(
             mediaId = MediaId("phone"),
             displayName = "local.jpg",
@@ -281,7 +297,9 @@ class CloudCatalogTest {
         val workflow = workflow(source)
         runCurrent()
 
-        assertEquals(CloudCatalogState().refresh(source.cached!!), workflow.state.value)
+        val cached = CloudCatalogState().refresh(source.cached!!)
+        assertEquals(cached.timeline, workflow.state.value.timeline)
+        assertEquals(cached.timelineItems(), workflow.state.value.timelineItems())
         // Days the cache already holds are not requested again.
         workflow.requestDays(listOf(10))
         runCurrent()
@@ -355,7 +373,7 @@ class CloudCatalogTest {
         assertEquals(listOf(2L), after.fileIds)
         assertEquals(listOf(TimelineDay(10, 1), TimelineDay(9, 3)), after.days)
         assertEquals(4, after.days.sumOf { it.count })
-        assertEquals(setOf(2L), workflow.state.value.files.keys)
+        assertEquals(setOf(2L), workflow.state.value.files.byFileId.keys)
     }
 
     private fun TestScope.workflow(source: Source) =
