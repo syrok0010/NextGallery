@@ -13,6 +13,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.syrok0010.nextgallery.app.library.MediaLibraryStore
 import com.syrok0010.nextgallery.core.media.MediaAssetRef
 import com.syrok0010.nextgallery.core.media.MediaId
 import com.syrok0010.nextgallery.core.media.MediaItem
@@ -21,6 +22,7 @@ import com.syrok0010.nextgallery.feature.collection.MediaSlot
 import com.syrok0010.nextgallery.feature.collection.MediaSlotKey
 import com.syrok0010.nextgallery.feature.collection.rememberViewerSequence
 import com.syrok0010.nextgallery.feature.library.rememberMediaItem
+import com.syrok0010.nextgallery.feature.library.seed
 import com.syrok0010.nextgallery.feature.timeline.MemoriesConfig
 import com.syrok0010.nextgallery.feature.timeline.TimelineDay
 import com.syrok0010.nextgallery.feature.timeline.TimelineSnapshot
@@ -66,6 +68,35 @@ class ViewerSequenceMemoizationTest {
 
         assertNotSame(initialSequence, currentSequence.get())
         assertEquals(listOf(hydratedItem.mediaId), currentSequence.get().ids)
+    }
+
+    @Test
+    fun reusedPageNeverDisplaysThePreviousPhotoWhileWaitingForItsNewId() {
+        val first = mediaItem("first", 11)
+        val next = mediaItem("next", 22)
+        val store = MediaLibraryStore().apply { seed(listOf(first)) }
+        val requested = mutableStateOf(first.mediaId)
+        val rendered = mutableListOf<MediaItem?>()
+        composeRule.setContent {
+            MediaTestContext(store = store) {
+                val photo = rememberMediaItem(requested.value)
+                SideEffect { rendered.add(photo) }
+            }
+        }
+
+        composeRule.runOnIdle {
+            assertEquals(first, rendered.last())
+            rendered.clear()
+            requested.value = next.mediaId
+        }
+        composeRule.runOnIdle {
+            assertEquals(setOf<MediaItem?>(null), rendered.toSet())
+            store.seed(listOf(first, next))
+        }
+        composeRule.runOnIdle {
+            assertEquals(next, rendered.last())
+            assertEquals(setOf(next), rendered.filterNotNull().toSet())
+        }
     }
 
     @Test
