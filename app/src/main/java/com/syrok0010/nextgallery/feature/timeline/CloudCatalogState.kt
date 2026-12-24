@@ -2,6 +2,9 @@ package com.syrok0010.nextgallery.feature.timeline
 
 import com.syrok0010.nextgallery.core.media.MediaAssetRef
 import com.syrok0010.nextgallery.core.media.MediaItem
+import com.syrok0010.nextgallery.feature.library.CloudFiles
+import kotlinx.collections.immutable.PersistentSet
+import kotlinx.collections.immutable.persistentHashSetOf
 
 /** Only loaded slots need an ID. Day counts supply the remaining placeholders. */
 internal data class CloudTimeline(
@@ -15,31 +18,39 @@ internal data class CloudTimeline(
 
 internal data class CloudCatalogState(
     val timeline: CloudTimeline? = null,
-    val files: Map<Long, MediaItem> = emptyMap(),
+    val files: CloudFiles = CloudFiles(emptyMap()),
     // Album and upload references outlive their slot in the partial timeline.
-    private val retainedIds: Set<Long> = emptySet(),
+    private val retainedIds: PersistentSet<Long> = persistentHashSetOf(),
     val loadingDayIds: Set<Int> = emptySet(),
     val failedDayIds: Set<Int> = emptySet(),
 ) {
     fun sameMedia(other: CloudCatalogState): Boolean =
         timeline === other.timeline && files === other.files
 
-    fun timelineItems(): List<MediaItem> = timeline?.fileIds.orEmpty().map(files::getValue)
+    fun timelineItems(): List<MediaItem> = timeline?.fileIds.orEmpty().map(files.byFileId::getValue)
+
+    fun updateMetadata(fileId: Long, transform: (MediaItem) -> MediaItem): CloudCatalogState {
+        val old = files.byFileId[fileId] ?: return this
+        val item = transform(old)
+        require(item.remoteFileId == fileId)
+        if (item == old) return this
+        return copy(files = files.observe(mapOf(fileId to item)))
+    }
 
     fun recordUpload(local: MediaItem, fileId: Long): CloudCatalogState {
-        if (fileId in files) return retain(setOf(fileId))
+        if (fileId in files.byFileId) return retain(setOf(fileId))
         return observe(listOf(local.copy(assetRef = MediaAssetRef.MemoriesFile(fileId))))
     }
 
     fun retain(ids: Set<Long>): CloudCatalogState =
-        copy(retainedIds = retainedIds + ids.filter(files::containsKey))
+        copy(retainedIds = retainedIds.addAll(ids.filter(files.byFileId::containsKey)))
 
     fun observe(items: List<MediaItem>): CloudCatalogState {
         val incoming = items.associateBy { requireNotNull(it.remoteFileId) }
         val additions = incoming.filterKeys { it !in timeline?.membership.orEmpty() }
         return copy(
-            files = if (additions.isEmpty()) files else files + additions,
-            retainedIds = retainedIds + incoming.keys,
+            files = files.observe(additions),
+            retainedIds = retainedIds.addAll(incoming.keys),
         )
     }
 
@@ -77,24 +88,35 @@ internal data class CloudCatalogState(
         val ids = days.flatMap { day ->
             byDay[day.dayId].orEmpty().map { requireNotNull(it.remoteFileId) }
         }
-        val known = buildMap {
-            for (id in retainedIds) put(id, files.getValue(id))
-            for (id in ids) put(id, fresh[id] ?: files.getValue(id))
+        if (timeline != null &&
+            timeline.config == config &&
+            timeline.days == days &&
+            timeline.fileIds == ids &&
+            timeline.loadedDayIds == loadedDayIds
+        ) {
+            return copy(files = files.observe(fresh.filterKeys { it in timeline.membership }))
         }
-        return copy(timeline = CloudTimeline(config, days, ids, loadedDayIds), files = known)
+        val known = buildMap {
+            for (id in retainedIds) put(id, files.byFileId.getValue(id))
+            for (id in ids) put(id, fresh[id] ?: files.byFileId.getValue(id))
+        }
+        return copy(
+            timeline = CloudTimeline(config, days, ids, loadedDayIds),
+            files = CloudFiles(known),
+        )
     }
 
     fun withoutFiles(ids: Set<Long>): CloudCatalogState {
-        val remaining = copy(files = files - ids, retainedIds = retainedIds - ids)
+        val remaining = copy(files = files.without(ids), retainedIds = retainedIds.removeAll(ids))
         val current = timeline ?: return remaining
         if (ids.none { it in current.membership }) return remaining
         val removed = current.fileIds
             .filter {
                 it in ids
-            }.groupingBy { files.getValue(it).dayId }
+            }.groupingBy { files.byFileId.getValue(it).dayId }
             .eachCount()
         val kept = current.fileIds.filterNot { it in ids }
-        val counts = kept.groupingBy { files.getValue(it).dayId }.eachCount()
+        val counts = kept.groupingBy { files.byFileId.getValue(it).dayId }.eachCount()
         val days = current.days.mapNotNull { day ->
             val count =
                 maxOf(
