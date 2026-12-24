@@ -28,9 +28,9 @@ Memories разделяет timeline index (`/days`) и metadata выбранн�
 
 ## Решение
 
-- `CloudTimeline` хранит счётчики дней и упорядоченные `fileId` известных фотографий. По ним `TimelineProjectionStore` восстанавливает недостающие позиции и подставляет объекты общей медиатеки.
-- `TimelineSnapshot` содержит упорядоченные virtual `MediaSlot` (общий тип слота для `MediaCollectionScreen`, ADR 0001). До загрузки metadata слот остаётся placeholder; материализованный элемент получает ключ по persistent `MediaId`.
-- Чистая функция `TimelineSnapshot.daysForSlots()` (`feature/timeline/TimelineViewportDays.kt`) принимает видимый диапазон слотов, расширяет prefetch window и возвращает уникальные `dayId`. `PhotosScreen` передаёт их в `MediaLibraryCoordinator.requestDays()`, который делегирует загрузку отсутствующих дней в `CloudCatalog` и публикует результат в общем снимке медиатеки (ADR 0002).
+- `CloudTimeline` хранит счётчики дней и упорядоченные `fileId` известных фотографий. `TimelineProjectionStore` строит для экрана последовательность слотов с учётом локальных копий (ADR 0002). У незагруженного слота `MediaId` отсутствует. После загрузки этот ID служит стабильным ключом фотографии.
+- Слот сохраняет дату и позицию в ленте. Если облачная копия известна только из альбома, локальная фотография остаётся на месте до загрузки её дня из Memories.
+- `daysForSlots()` расширяет видимый диапазон слотов для предзагрузки и возвращает уникальные `dayId`. `PhotosScreen` передаёт их в `MediaLibraryCoordinator.requestDays()`, который делегирует загрузку отсутствующих дней в `CloudCatalog` и публикует результат в общем снимке медиатеки.
 - `CloudCatalog` при ручном refresh начинает новое поколение, отменяет прежнюю hydration и явно сбрасывает список failed days.
 - Thumbnail lifecycle принадлежит Coil и композиции видимых tiles. Общий fetcher независимо объединяет cache misses в multipreview batches (ADR 0005).
 - Warm-start metadata и правила offline materialization определены ADR 0010.
