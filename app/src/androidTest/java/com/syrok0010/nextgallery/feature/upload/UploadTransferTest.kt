@@ -52,6 +52,8 @@ class UploadTransferTest {
     /** What the server answers instead of the happy path; null falls through to it. */
     @Volatile private var override: (RecordedRequest) -> MockResponse? = { null }
 
+    @Volatile private var stamp = SourceStamp(PHOTO_SIZE.toLong(), 1, 1)
+
     @Volatile private var timelinePath = "/Photos"
 
     @Volatile private var partSize = 0L
@@ -90,7 +92,7 @@ class UploadTransferTest {
             MediaLibraryIndex(),
             scope,
             journal,
-            { SourceStamp(1, 1, 1) },
+            { stamp },
             UploadFollowUps(link = { _, _, _, _ -> true }, album = { _, _, _, _ -> true }),
             {},
             // The queue releases claims of other processes on start; the test claims as this one.
@@ -118,6 +120,53 @@ class UploadTransferTest {
             server.close()
             photo.delete()
             Unit
+        }
+
+    @Test fun matchingDigestCannotAcceptAnOriginalChangedDuringTheCheck() =
+        runBlocking {
+            val selection = UploadSelection(
+                MediaAssetRef.LocalContent("content://phone/photo/1", 1, stamp.size),
+                "photo.jpg",
+                "image/jpeg",
+                stamp = stamp,
+            )
+            journal.enqueue(listOf(selection), album = null)
+            // SHA-256 of the test provider's bytes 0..9.
+            val checksum = "SHA256:1f825aa2f0020ef7cf91dfa30da4668d791c5d4824fc8e41354b89ec05795ab3"
+            val properties = """
+                <d:multistatus xmlns:d="DAV:" xmlns:oc="http://owncloud.org/ns">
+                  <d:response><d:propstat><d:prop>
+                    <d:getcontentlength>$PHOTO_SIZE</d:getcontentlength>
+                    <d:getetag>"v1"</d:getetag><oc:fileid>42</oc:fileid>
+                    <oc:checksums><oc:checksum>$checksum</oc:checksum></oc:checksums>
+                  </d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>
+                </d:multistatus>
+            """.trimIndent()
+            val feature = "nextcloud-checksum-update"
+            override = { request ->
+                when (request.method) {
+                    "PROPFIND" -> MockResponse.Builder().code(207).body(properties).build()
+
+                    "OPTIONS" -> MockResponse.Builder().addHeader("DAV", feature).build()
+
+                    "PATCH" -> {
+                        stamp = stamp.copy(generation = 2)
+                        MockResponse.Builder().code(204).addHeader("OC-Checksum", checksum).build()
+                    }
+
+                    else -> null
+                }
+            }
+
+            queue.drain(transfer::upload)
+
+            assertEquals(
+                listOf("PROPFIND", "OPTIONS", "PATCH", "PROPFIND"),
+                recorded.filter { it.target == PHOTO_PATH }.map { it.method },
+            )
+            val job = journal.jobs().single()
+            assertEquals(UploadProblem.Source, job.problem)
+            assertNull(job.receipt)
         }
 
     @Test fun wholeAndChunkedUploadsReportBytesOfTheWholeFile() =
