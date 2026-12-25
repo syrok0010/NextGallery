@@ -36,6 +36,8 @@ internal class TransferNotifications(
 ) {
     private val manager: NotificationManager = checkNotNull(context.getSystemService())
 
+    fun jobNotificationId(): Int = config.progressId
+
     fun createChannel() {
         manager.createNotificationChannel(
             NotificationChannel(

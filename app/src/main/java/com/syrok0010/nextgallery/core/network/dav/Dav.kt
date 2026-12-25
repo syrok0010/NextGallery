@@ -40,14 +40,16 @@ data class DavFilePath(val user: String, val segments: List<String>) {
 data class AlbumPath(val owner: String, val name: String)
 
 /** A DAV status the called operation does not define a result for. */
-class DavHttpException(val code: Int, method: String) : IOException("HTTP $code on $method")
+class DavHttpException(val code: Int, method: String, val retryAfter: String? = null) :
+    IOException("HTTP $code on $method")
 
 internal class DavResponse(val code: Int, private val headers: Headers) {
     val isSuccessful: Boolean get() = code in 200..299
 
     fun header(name: String): String? = headers[name]
 
-    fun unexpected(method: String): Nothing = throw DavHttpException(code, method)
+    fun unexpected(method: String): Nothing =
+        throw DavHttpException(code, method, header("Retry-After"))
 }
 
 /** The URL is built from the same [credentials] that sign the request. */
@@ -89,8 +91,14 @@ internal suspend fun <T : Any> NextcloudTransport.propfind(
         baseClient.newCall(request).awaitUse { response ->
             when (response.code) {
                 207 -> response.body?.byteStream()?.use(read) ?: throw IOException("No DAV body")
+
                 404 -> null
-                else -> throw DavHttpException(response.code, "PROPFIND")
+
+                else -> throw DavHttpException(
+                    response.code,
+                    "PROPFIND",
+                    response.headers["Retry-After"],
+                )
             }
         }
     }

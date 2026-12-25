@@ -7,6 +7,7 @@ import com.syrok0010.nextgallery.core.operation.OperationStatusSource
 import com.syrok0010.nextgallery.core.session.AccountCredentials
 import com.syrok0010.nextgallery.core.transfer.EnqueueResult
 import com.syrok0010.nextgallery.core.transfer.TransferActivity
+import com.syrok0010.nextgallery.core.transfer.TransferPassResult
 import com.syrok0010.nextgallery.core.transfer.sampleTransferProgress
 import com.syrok0010.nextgallery.core.transfer.trackTransferPass
 import com.syrok0010.nextgallery.feature.library.MediaLibraryIndex
@@ -21,8 +22,8 @@ import kotlinx.coroutines.sync.withLock
 /**
  * Manual uploads. Room keeps every job, so a queue survives the process; the screen, the status
  * pill and the notification all show projections of the journal. [UploadWorker] runs the jobs
- * through [drain]. Accepted and retried jobs call [schedule]; a temporary failure leaves the
- * next attempt to the worker's own backoff, which the user can cut short with [retryNow].
+ * through [drain]. Accepted jobs call [schedule], while manual starts use [scheduleManual] on
+ * API 34+ so a visible user action can run as a user-initiated data transfer job.
  */
 internal class UploadQueue(
     private val credentials: AccountCredentials,
@@ -34,8 +35,9 @@ internal class UploadQueue(
     private val refreshLibrary: () -> Unit,
     private val processId: String = UUID.randomUUID().toString(),
     private val schedule: suspend () -> Unit = {},
-    /** Starts the worker at once, even when one waits out its backoff. */
-    private val restart: suspend () -> Unit = {},
+    private val scheduleManual: suspend () -> Unit = schedule,
+    /** Starts a manual executor at once, even when a worker waits out its backoff. */
+    private val restart: suspend () -> Unit = scheduleManual,
 ) : OperationStatusSource {
     private val commands = Mutex()
 
@@ -95,7 +97,7 @@ internal class UploadQueue(
             // A file that cannot be read now is still queued and then needs attention.
             val stamped = withContext(Dispatchers.IO) { files.map { it.copy(stamp = stamp(it)) } }
             journal.enqueue(stamped, album).also {
-                if (it is EnqueueResult.Accepted) scheduleWorker()
+                if (it is EnqueueResult.Accepted) scheduleManualWork()
             }
         }
 
@@ -112,11 +114,17 @@ internal class UploadQueue(
             running[id]?.cancel()
         }
 
+    /** Stops claims synchronously before cancelling their coroutines, fencing late network results. */
+    suspend fun stopByUser() {
+        journal.stop(processId)
+        running.values.forEach(Job::cancel)
+    }
+
     /** A receipt prevents another PUT when retrying a failed follow-up. */
     fun retry(id: String) =
         command {
             journal.retry(setOf(id))
-            scheduleWorker()
+            scheduleManualWork()
         }
 
     /** The user knows the server is reachable again and does not want to wait out the backoff. */
@@ -161,14 +169,20 @@ internal class UploadQueue(
     /**
      * Runs jobs one by one until none is waiting. [put] transfers the bytes and reports sent and total bytes;
      * it returns null when every free name holds a different file. Returns true when a job failed
-     * temporarily and waits for another attempt.
+     * temporarily and waits for another attempt. A server supplied retry delay is returned for
+     * the scheduler, while a null delay keeps WorkManager's exponential backoff.
      */
     suspend fun drain(
         put: suspend (AccountCredentials, UploadJob, (Long, Long) -> Unit) -> UploadedFile?,
-    ): Boolean =
+    ): Boolean = drainResult(put).retry
+
+    suspend fun drainResult(
+        put: suspend (AccountCredentials, UploadJob, (Long, Long) -> Unit) -> UploadedFile?,
+    ): TransferPassResult =
         passes.withLock {
             val account = credentials
             var reachedServer = false
+            var retryAfterMillis: Long? = null
             val deferred = HashSet<String>()
             // A pass that does not end normally makes the worker retry with backoff as well.
             var retry = true
@@ -179,7 +193,12 @@ internal class UploadQueue(
                 journal.release { true }
                 while (true) {
                     val claim = journal.claimNext(processId, deferred) ?: break
-                    reachedServer = runJob(account, claim, deferred, put) || reachedServer
+                    reachedServer = runJob(account, claim, deferred, put) { delay ->
+                        if (delay != null) {
+                            retryAfterMillis = maxOf(retryAfterMillis ?: 0L, delay)
+                        }
+                    } ||
+                        reachedServer
                 }
                 deferred.isNotEmpty().also { retry = it }
             } finally {
@@ -189,6 +208,7 @@ internal class UploadQueue(
                 }
                 if (reachedServer) refreshLibrary()
             }
+            TransferPassResult(retry, retryAfterMillis)
         }
 
     /** Read from the journal, so it already counts the job [drain] finished last. */
@@ -205,11 +225,17 @@ internal class UploadQueue(
         claim: UploadJob,
         deferred: MutableSet<String>,
         put: suspend (AccountCredentials, UploadJob, (Long, Long) -> Unit) -> UploadedFile?,
+        onRetryAfter: (Long?) -> Unit,
     ): Boolean =
         coroutineScope {
             // A file that runs again starts without the percent of its earlier attempt.
             progress.value = TransferProgress(claim.id, 0L, -1L)
-            val work = async { execute(account, claim, put) { deferred += claim.id } }
+            val work = async {
+                execute(account, claim, put) { delay ->
+                    deferred += claim.id
+                    onRetryAfter(delay)
+                }
+            }
             running[claim.id] = work
             try {
                 work.await()
@@ -226,7 +252,7 @@ internal class UploadQueue(
         account: AccountCredentials,
         start: UploadJob,
         put: suspend (AccountCredentials, UploadJob, (Long, Long) -> Unit) -> UploadedFile?,
-        defer: () -> Unit,
+        defer: (Long?) -> Unit,
     ): Boolean {
         var claim = start
         var acceptedNow = false
@@ -247,7 +273,7 @@ internal class UploadQueue(
             val state = attempt { followUps[step].run(account, claim, file, !acceptedNow) }
             if (state == null) {
                 journal.defer(claim)
-                defer()
+                defer(null)
                 return true
             }
             claim = journal.step(claim, step, state) ?: return true
@@ -261,7 +287,7 @@ internal class UploadQueue(
         account: AccountCredentials,
         claim: UploadJob,
         put: suspend (AccountCredentials, UploadJob, (Long, Long) -> Unit) -> UploadedFile?,
-        defer: () -> Unit,
+        defer: (Long?) -> Unit,
     ): UploadJob? {
         if (!sourceUnchanged(claim.selection)) return problem(claim, UploadProblem.Source)
         val uploaded = try {
@@ -274,7 +300,16 @@ internal class UploadQueue(
         } catch (error: Exception) {
             if (error.temporary) {
                 journal.defer(claim)
-                defer()
+                defer(
+                    when (error) {
+                        is UploadException -> error.retryAfterDelayMillis()
+
+                        is com.syrok0010.nextgallery.core.network.dav.DavHttpException ->
+                            error.retryAfterDelayMillis()
+
+                        else -> null
+                    },
+                )
                 return null
             }
             val failure = error as? UploadException
@@ -319,6 +354,16 @@ internal class UploadQueue(
             throw cancelled
         } catch (_: Exception) {
             // The jobs stay in the journal; the next start of the app schedules them.
+        }
+    }
+
+    private suspend fun scheduleManualWork() {
+        try {
+            scheduleManual()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            // The jobs stay in the journal; the next visible action can schedule them again.
         }
     }
 

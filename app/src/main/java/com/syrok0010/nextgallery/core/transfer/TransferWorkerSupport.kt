@@ -24,23 +24,19 @@ import kotlinx.coroutines.launch
  * updates, and a terminal result notification. Any unexpected failure retries with backoff so
  * appended runs are not failed along with it.
  */
-internal suspend fun CoroutineWorker.runTransferPass(
+internal data class TransferPassResult(val retry: Boolean, val retryAfterMillis: Long? = null)
+
+internal suspend fun executeTransferPass(
     tag: String,
     notifications: TransferNotifications,
     activity: Flow<TransferActivity?>,
-    drain: suspend () -> Boolean,
+    drain: suspend () -> TransferPassResult,
     result: suspend () -> Pair<UiText, List<UiText>>?,
-): ListenableWorker.Result =
+    prepare: suspend () -> Boolean,
+): TransferPassResult =
     try {
         notifications.createChannel()
-        val foreground = try {
-            setForeground(notifications.foregroundInfo())
-            true
-        } catch (_: IllegalStateException) {
-            // Android refuses a foreground service from the background; WorkManager still runs
-            // the pass within its background execution window.
-            false
-        }
+        val foreground = prepare()
         val retry = coroutineScope {
             val progress = launch {
                 if (foreground) {
@@ -54,13 +50,45 @@ internal suspend fun CoroutineWorker.runTransferPass(
             drain().also { progress.cancel() }
         }
         result()?.let { (title, details) -> notifications.showResult(title, details) }
-        if (retry) ListenableWorker.Result.retry() else ListenableWorker.Result.success()
+        retry
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (error: Exception) {
         Log.w(tag, "Transfer pass failed, retrying", error)
-        ListenableWorker.Result.retry()
+        TransferPassResult(retry = true)
     }
+
+internal suspend fun CoroutineWorker.runTransferPass(
+    tag: String,
+    notifications: TransferNotifications,
+    activity: Flow<TransferActivity?>,
+    drain: suspend () -> Boolean,
+    result: suspend () -> Pair<UiText, List<UiText>>?,
+): ListenableWorker.Result {
+    val pass = executeTransferPass(
+        tag,
+        notifications,
+        activity,
+        drain = { TransferPassResult(drain()) },
+        result,
+    ) {
+        try {
+            setForeground(notifications.foregroundInfo())
+            true
+        } catch (_: IllegalStateException) {
+            // Android refuses a foreground service from the background; WorkManager still runs
+            // the pass within its background execution window.
+            false
+        }
+    }
+    return if (pass.retryAfterMillis != null) {
+        ListenableWorker.Result.success()
+    } else if (pass.retry) {
+        ListenableWorker.Result.retry()
+    } else {
+        ListenableWorker.Result.success()
+    }
+}
 
 /**
  * Schedules a unique network-constrained expedited transfer worker. By default a new run is
@@ -70,12 +98,18 @@ internal suspend inline fun <reified W : ListenableWorker> scheduleTransferWork(
     context: Context,
     workName: String,
     replace: Boolean = false,
+    initialDelayMillis: Long = 0L,
 ) {
-    val request = OneTimeWorkRequestBuilder<W>()
+    val builder = OneTimeWorkRequestBuilder<W>()
         .setConstraints(
             Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build(),
-        ).setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
-        .build()
+        )
+    if (initialDelayMillis > 0L) {
+        builder.setInitialDelay(initialDelayMillis, java.util.concurrent.TimeUnit.MILLISECONDS)
+    } else {
+        builder.setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
+    }
+    val request = builder.build()
     WorkManager
         .getInstance(context)
         .enqueueUniqueWork(

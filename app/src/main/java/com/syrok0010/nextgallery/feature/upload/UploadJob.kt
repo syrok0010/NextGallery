@@ -12,7 +12,16 @@ internal data class UploadAlbum(val owner: String, val name: String)
 @Serializable
 internal data class UploadReceipt(val path: List<String>, val created: Boolean, val fileId: Long?)
 
-internal enum class TransferState { Pending, Running, Uncertain, Accepted, Conflict, Attention, Cancelled }
+internal enum class TransferState {
+    Pending,
+    Running,
+    Uncertain,
+    Accepted,
+    Conflict,
+    Attention,
+    Stopped,
+    Cancelled,
+}
 
 /**
  * One file of a manual upload, a row of the journal. [executor] is the process running it,
@@ -40,7 +49,7 @@ internal data class UploadJob(
         get() = state in unfinishedStates || steps.values.any { it in unfinishedSteps }
     val runnable: Boolean
         get() = state == TransferState.Pending || state == TransferState.Uncertain ||
-            (receipt != null && StepState.Pending in steps.values)
+            (state == TransferState.Accepted && receipt != null && StepState.Pending in steps.values)
 
     /** Runnable and nobody runs it yet. */
     val waiting: Boolean get() = runnable && executor == null
@@ -48,7 +57,8 @@ internal data class UploadJob(
     /** Waits for a worker or is being run by one. */
     val active: Boolean get() = runnable || executor != null
     val hasAttention: Boolean
-        get() = state == TransferState.Attention || StepState.Attention in steps.values
+        get() = state == TransferState.Attention || state == TransferState.Stopped ||
+            StepState.Attention in steps.values
     val hasResult: Boolean get() = !unfinished || hasAttention
 
     /**
@@ -62,5 +72,11 @@ internal data class UploadJob(
     )
 }
 
-private val unfinishedStates = setOf(TransferState.Pending, TransferState.Running, TransferState.Uncertain, TransferState.Attention)
+private val unfinishedStates = setOf(
+    TransferState.Pending,
+    TransferState.Running,
+    TransferState.Uncertain,
+    TransferState.Attention,
+    TransferState.Stopped,
+)
 internal val unfinishedSteps = setOf(StepState.Pending, StepState.Attention)

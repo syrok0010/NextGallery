@@ -271,6 +271,7 @@
     <string name="uploads_conflict">The name is taken by another file</string>
     <string name="uploads_failed">Error: %1$s</string>
     <string name="uploads_cancelled">Cancelled</string>
+    <string name="upload_stopped_by_user">Stopped from the system Task Manager</string>
     <string name="uploads_retry_actions">Retry action</string>
     <string name="upload_existing_count">Already in the cloud: %1$d</string>
     <string name="upload_cancelled_count">Cancelled: %1$d</string>
