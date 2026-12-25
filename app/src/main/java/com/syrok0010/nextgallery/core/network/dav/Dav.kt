@@ -47,6 +47,8 @@ internal class DavResponse(val code: Int, private val headers: Headers) {
 
     fun header(name: String): String? = headers[name]
 
+    fun headers(name: String): List<String> = headers.values(name)
+
     fun unexpected(method: String): Nothing = throw DavHttpException(code, method)
 }
 
@@ -74,6 +76,7 @@ internal suspend fun <T : Any> NextcloudTransport.propfind(
     credentials: AccountCredentials,
     url: HttpUrl,
     depth: Int,
+    properties: RequestedFileProps = RequestedFileProps(),
     read: (InputStream) -> T,
 ): T? =
     withContext(Dispatchers.IO) {
@@ -83,7 +86,9 @@ internal suspend fun <T : Any> NextcloudTransport.propfind(
             accept = "application/xml",
         ).method(
             "PROPFIND",
-            encodeDav(PropFind()).toRequestBody("application/xml; charset=utf-8".toMediaType()),
+            encodeDav(
+                PropFind(properties),
+            ).toRequestBody("application/xml; charset=utf-8".toMediaType()),
         ).header("Depth", depth.toString())
             .build()
         baseClient.newCall(request).awaitUse { response ->

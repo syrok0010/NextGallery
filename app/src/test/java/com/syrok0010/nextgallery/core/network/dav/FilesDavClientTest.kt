@@ -103,11 +103,69 @@ class FilesDavClientTest {
                 assertEquals("PROPFIND", request.method)
                 assertEquals("0", request.headers["depth"])
                 assertTrue(request.body.decodeToString().contains("oc:fileid"))
+                assertTrue(request.body.decodeToString().contains("oc:checksums"))
                 code = 404
                 assertNull(fixture.client.properties(file))
                 code = 403
                 val error = runCatching { fixture.client.properties(file) }.exceptionOrNull()
                 assertEquals(403, (error as DavHttpException).code)
+            }
+        }
+
+    @Test fun `only one well formed SHA256 in a successful propstat is usable`() {
+        val hex = "Ab12".repeat(16)
+        fun parse(checksums: String, status: Int = 200) =
+            fileProperties(
+                """
+                <d:multistatus xmlns:d="DAV:" xmlns:oc="http://owncloud.org/ns">
+                  <d:response><d:propstat>
+                    <d:prop><oc:checksums>$checksums</oc:checksums></d:prop>
+                    <d:status>HTTP/1.1 $status</d:status>
+                  </d:propstat></d:response>
+                </d:multistatus>
+                """.trimIndent().byteInputStream(),
+            ).sha256
+        val valid = "<oc:checksum>SHA256:$hex</oc:checksum>"
+        assertEquals(hex.lowercase(), parse("<oc:checksum>SHA1:123</oc:checksum>$valid"))
+        assertNull(parse(valid, 404))
+        assertNull(parse(valid + valid))
+        assertNull(parse("<oc:checksum>SHA256:${"z".repeat(64)}</oc:checksum>"))
+        assertNull(parse("<oc:checksum>SHA256:${hex.drop(1)}</oc:checksum>"))
+        assertNull(parse("<d:checksum>SHA256:$hex</d:checksum>"))
+        assertNull(parse(""))
+    }
+
+    @Test fun `recalculation requires the exact DAV feature and a single SHA256 response`() =
+        runBlocking {
+            var features = "1, nextcloud-checksum-update-extra"
+            var digest = "SHA256:" + "ab".repeat(32)
+            var status = 204
+            DavFixtureServer {
+                if (it.method == "OPTIONS") {
+                    DavResponseStub(200, mapOf("DAV" to features))
+                } else {
+                    DavResponseStub(status, mapOf("OC-Checksum" to digest))
+                }
+            }.use { fixture ->
+                suspend fun recalculate() = fixture.client.recalculateSha256(file, "v1")
+                assertEquals(ReadFileResult.Read(null), recalculate())
+                assertEquals(listOf("OPTIONS"), fixture.requests.map { it.method })
+                features = "1, nextcloud-checksum-update, 2"
+                assertEquals(ReadFileResult.Read("ab".repeat(32)), recalculate())
+                val patch = fixture.requests.last()
+                assertEquals("PATCH", patch.method)
+                assertEquals(fixture.requests.first().target, patch.target)
+                assertEquals("\"v1\"", patch.headers["if-match"])
+                assertEquals("sha256", patch.headers["x-recalculate-hash"])
+                assertTrue(patch.body.isEmpty())
+                for (value in listOf("SHA1:" + "ab".repeat(32), "SHA256:abc", "$digest,$digest")) {
+                    digest = value
+                    assertEquals(ReadFileResult.Read(null), recalculate())
+                }
+                for (code in listOf(404, 412)) {
+                    status = code
+                    assertEquals(ReadFileResult.Changed, recalculate())
+                }
             }
         }
 
