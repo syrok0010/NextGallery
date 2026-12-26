@@ -99,7 +99,7 @@ class MediaDeletionTest {
                 ),
                 fileIds = listOf(10),
                 mediaIds = listOf("phone", "video", "both", "cloud"),
-            ),
+            ).copy(backups = mapOf("content://media/external/images/media/2" to 20L)),
             preparation.confirm(DeletionScope.PhoneOnly, cloudAllowed = true),
         )
         assertEquals(
@@ -123,7 +123,7 @@ class MediaDeletionTest {
                 ),
                 fileIds = emptyList(),
                 mediaIds = listOf("phone", "video", "both"),
-            ),
+            ).copy(backups = mapOf("content://media/external/images/media/2" to 20L)),
             preparation.confirm(DeletionScope.Everywhere, cloudAllowed = false),
         )
     }
