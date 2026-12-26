@@ -39,8 +39,6 @@ internal data class RequestedFileProps(
     val etag: Requested = Requested,
     @XmlElement @XmlSerialName("fileid", OWNCLOUD, "oc")
     val fileId: Requested = Requested,
-    @XmlElement @XmlSerialName("checksums", OWNCLOUD, "oc")
-    val checksums: Requested? = null,
 )
 
 /** An empty element naming a property to return. */
@@ -53,11 +51,11 @@ internal data object Requested
 internal data class SearchRequest(@XmlElement val search: BasicSearch) {
     companion object {
         /** Nextcloud takes the scope as a raw DAV path, so the uid is not percent-encoded. */
-        fun fileId(user: String, fileId: Long) =
+        fun files(user: String, ids: Collection<Long>) =
             SearchRequest(
                 BasicSearch(
                     from = From(Scope("/files/$user")),
-                    where = Where(FileIdEquals(literal = fileId.toString())),
+                    where = Where.forIds(ids),
                 ),
             )
     }
@@ -73,7 +71,7 @@ internal data class BasicSearch(
 
 @Serializable
 @XmlSerialName("select", DAV, "d")
-internal data class Select(@XmlElement val prop: FileIdProp = FileIdProp())
+internal data class Select(@XmlElement val prop: RequestedFileProps = RequestedFileProps())
 
 @Serializable
 @XmlSerialName("prop", DAV, "d")
@@ -97,7 +95,22 @@ internal data class Scope(
 
 @Serializable
 @XmlSerialName("where", DAV, "d")
-internal data class Where(@XmlElement val eq: FileIdEquals)
+internal data class Where private constructor(
+    @XmlElement val eq: FileIdEquals? = null,
+    @XmlElement val or: AnyFileId? = null,
+) {
+    companion object {
+        fun forIds(ids: Collection<Long>): Where {
+            require(ids.isNotEmpty())
+            val terms = ids.map { FileIdEquals(literal = it.toString()) }
+            return if (terms.size == 1) Where(eq = terms.single()) else Where(or = AnyFileId(terms))
+        }
+    }
+}
+
+@Serializable
+@XmlSerialName("or", DAV, "d")
+internal data class AnyFileId(@XmlElement val terms: List<FileIdEquals>)
 
 @Serializable
 @XmlSerialName("eq", DAV, "d")
@@ -139,14 +152,6 @@ internal data class FileProps(
     val etag: String? = null,
     @XmlElement @XmlSerialName("fileid", OWNCLOUD, "oc")
     val fileId: String? = null,
-    @XmlElement val checksums: Checksums? = null,
-)
-
-@Serializable
-@XmlSerialName("checksums", OWNCLOUD, "oc")
-internal data class Checksums(
-    @XmlElement @XmlSerialName("checksum", OWNCLOUD, "oc")
-    val values: List<String> = emptyList(),
 )
 
 private val davXml = XML.v1 {

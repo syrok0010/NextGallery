@@ -104,8 +104,6 @@ class FilesDavClientTest {
                 assertEquals("0", request.headers["depth"])
                 assertTrue(request.body.decodeToString().contains("oc:fileid"))
                 assertFalse(request.body.decodeToString().contains("oc:checksums"))
-                fixture.client.verificationProperties(file)
-                assertTrue(fixture.requests.last().body.decodeToString().contains("oc:checksums"))
                 code = 404
                 assertNull(fixture.client.properties(file))
                 code = 403
@@ -114,45 +112,14 @@ class FilesDavClientTest {
             }
         }
 
-    @Test fun `only one well formed SHA256 in a successful propstat is usable`() {
-        val hex = "Ab12".repeat(16)
-        fun parse(checksums: String, status: Int = 200) =
-            fileProperties(
-                """
-                <d:multistatus xmlns:d="DAV:" xmlns:oc="http://owncloud.org/ns">
-                  <d:response><d:propstat>
-                    <d:prop><oc:checksums>$checksums</oc:checksums></d:prop>
-                    <d:status>HTTP/1.1 $status</d:status>
-                  </d:propstat></d:response>
-                </d:multistatus>
-                """.trimIndent().byteInputStream(),
-            ).sha256
-        val valid = "<oc:checksum>SHA256:$hex</oc:checksum>"
-        assertEquals(hex.lowercase(), parse("<oc:checksum>SHA1:123</oc:checksum>$valid"))
-        assertNull(parse(valid, 404))
-        assertNull(parse(valid + valid))
-        assertNull(parse("<oc:checksum>SHA256:${"z".repeat(64)}</oc:checksum>"))
-        assertNull(parse("<oc:checksum>SHA256:${hex.drop(1)}</oc:checksum>"))
-        assertNull(parse("<d:checksum>SHA256:$hex</d:checksum>"))
-        assertNull(parse(""))
-    }
-
-    @Test fun `recalculation requires the exact DAV feature and a single SHA256 response`() =
+    @Test fun `conditional PATCH requires a single SHA256 response`() =
         runBlocking {
-            var features = "1, nextcloud-checksum-update-extra"
             var digest = "SHA256:" + "ab".repeat(32)
             var status = 204
             DavFixtureServer {
-                if (it.method == "OPTIONS") {
-                    DavResponseStub(200, mapOf("DAV" to features))
-                } else {
-                    DavResponseStub(status, mapOf("OC-Checksum" to digest))
-                }
+                DavResponseStub(status, mapOf("OC-Checksum" to digest))
             }.use { fixture ->
                 suspend fun recalculate() = fixture.client.recalculateSha256(file, "v1")
-                assertEquals(ReadFileResult.Read(null), recalculate())
-                assertEquals(listOf("OPTIONS"), fixture.requests.map { it.method })
-                features = "1, nextcloud-checksum-update, 2"
                 assertEquals(ReadFileResult.Read("ab".repeat(32)), recalculate())
                 val patch = fixture.requests.last()
                 assertEquals("PATCH", patch.method)
@@ -306,7 +273,7 @@ class FilesDavClientTest {
         }
 
     @Test fun `search body is a namespaced basic search`() {
-        val body = encodeDav(SearchRequest.fileId("anna", 295))
+        val body = encodeDav(SearchRequest.files("anna", listOf(295L)))
         assertFalse(
             "SabreDAV rejects XML 1.1 declarations: $body",
             body.trimStart().startsWith("<?xml"),
@@ -324,6 +291,21 @@ class FilesDavClientTest {
         assertEquals(2, ids.length)
         assertEquals("295", document.getElementsByTagNameNS("DAV:", "literal").item(0).textContent)
     }
+
+    @Test fun `grouped searches select the version and limit each request to a hundred distinct ids`() =
+        runBlocking {
+            DavFixtureServer { DavResponseStub(207, body = """<d:multistatus xmlns:d="DAV:"/>""") }.use { fixture ->
+                fixture.client.findFiles((1L..101L).toList() + 1L)
+                val requests = fixture.requests.map { it.body.decodeToString() }
+                assertEquals(2, requests.size)
+                assertTrue(requests.first().contains("<d:or>"))
+                assertTrue(requests.first().contains("d:getetag"))
+                assertTrue(requests.first().contains("d:getcontentlength"))
+                assertEquals(100, Regex("<d:literal>").findAll(requests.first()).count())
+                assertFalse(requests.last().contains("<d:or>"))
+                assertTrue(requests.last().contains("<d:literal>101</d:literal>"))
+            }
+        }
 
     @Test fun `read is pinned to the etag and reports a replaced file`() =
         runBlocking {

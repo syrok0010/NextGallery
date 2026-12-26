@@ -11,7 +11,7 @@ import org.junit.Test
 
 class CompareSha256Test {
     private val path = DavFilePath.of("anna", "/Photos", "a.jpg")
-    private val version = DavFileProperties(3, 42, "v1", SHA)
+    private val version = DavFileProperties(3, 42, "v1")
     private suspend fun FilesDavClient.compare() =
         compareSha256(path, version, 3) { "abc".byteInputStream() }
 
@@ -22,26 +22,14 @@ class CompareSha256Test {
             assertEquals(ContentMatch.Same, it.client.compareSha256(path, version, 3, open))
             bytes = "abd"
             assertEquals(ContentMatch.Different, it.client.compareSha256(path, version, 3, open))
-            val check = listOf("OPTIONS", "PATCH", "PROPFIND")
-            assertEquals(check + check, it.requests.map { r -> r.method })
+            assertEquals(listOf("PATCH", "PATCH"), it.requests.map { r -> r.method })
         }
     }
 
-    @Test fun replacementOrLostChecksumCannotProveEquality() = runBlocking {
-        for (replacement in listOf(version.copy(fileId = 43), version.copy(etag = "v2"))) {
-            server(replacement).use {
-                assertEquals(ContentMatch.Changed, it.client.compare())
-            }
-        }
-        server(version.copy(sha256 = null)).use {
-            assertEquals(ContentMatch.Unavailable, it.client.compare())
-        }
-    }
-
-    @Test fun noExtensionCannotAuthenticateAnUploadedDigest() = runBlocking {
+    @Test fun missingDigestCannotAuthorizeDeletion() = runBlocking {
         DavFixtureServer { DavResponseStub(200) }.use {
             assertEquals(ContentMatch.Unavailable, it.client.compare())
-            assertEquals(listOf("OPTIONS"), it.requests.map { r -> r.method })
+            assertEquals(listOf("PATCH"), it.requests.map { r -> r.method })
         }
     }
 
@@ -68,14 +56,14 @@ class CompareSha256Test {
             assertTrue(job.isCancelled)
             assertTrue(closed)
             assertEquals(1, reads)
-            assertEquals(listOf("OPTIONS", "PATCH"), fixture.requests.map { it.method })
+            assertTrue(fixture.requests.isEmpty())
         }
     }
 
     @Test fun incompleteOrLongerLocalReadIsRejected() {
         for (size in listOf(2L, 4L)) {
             server().use { fixture ->
-                assertThrows(LocalLengthChanged::class.java) {
+                assertThrows(LocalReadFailure::class.java) {
                     runBlocking {
                         fixture.client.compareSha256(path, version.copy(size = size), size) { "abc".byteInputStream() }
                     }
@@ -84,25 +72,8 @@ class CompareSha256Test {
         }
     }
 
-    private fun server(current: DavFileProperties = version) = DavFixtureServer { request ->
-        when (request.method) {
-            "OPTIONS" -> DavResponseStub(200, mapOf("DAV" to "nextcloud-checksum-update"))
-            "PATCH" -> DavResponseStub(204, mapOf("OC-Checksum" to "SHA256:$SHA"))
-            "PROPFIND" -> DavResponseStub(
-                207,
-                body = """
-                    <d:multistatus xmlns:d="DAV:" xmlns:oc="http://owncloud.org/ns">
-                      <d:response><d:propstat><d:prop>
-                        <d:getcontentlength>3</d:getcontentlength>
-                        <d:getetag>"${current.etag}"</d:getetag>
-                        <oc:fileid>${current.fileId}</oc:fileid>
-                        <oc:checksums><oc:checksum>SHA256:${current.sha256}</oc:checksum></oc:checksums>
-                      </d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>
-                    </d:multistatus>
-                """.trimIndent(),
-            )
-            else -> DavResponseStub(405)
-        }
+    private fun server() = DavFixtureServer {
+        DavResponseStub(204, mapOf("OC-Checksum" to "SHA256:$SHA"))
     }
 
     private companion object {
