@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import android.os.ParcelFileDescriptor
 import android.provider.MediaStore
 import android.provider.Settings
@@ -299,6 +300,33 @@ class DeleteActionRestorationTest {
         }
     }
 
+    @Test fun verificationReadsThePublishedPhotoAndItsGeneration() {
+        val resolver = context.contentResolver
+        val uri = requireNotNull(resolver.insert(
+            MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+            ContentValues().apply {
+                put(MediaStore.Images.Media.DISPLAY_NAME, "verify-photo.jpg")
+                put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+                put(MediaStore.Images.Media.IS_PENDING, 1)
+            },
+        ))
+        try {
+            requireNotNull(resolver.openOutputStream(uri)).use { stream ->
+                val bitmap = Bitmap.createBitmap(4, 4, Bitmap.Config.ARGB_8888)
+                assertTrue(bitmap.compress(Bitmap.CompressFormat.JPEG, 95, stream))
+                bitmap.recycle()
+            }
+            resolver.update(uri, ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }, null, null)
+            val files = MediaStoreFiles(resolver)
+            val version = files.version(uri.toString())
+            assertTrue(version.size > 0)
+            assertEquals(version.size, files.open(uri.toString()).use { it.readBytes().size.toLong() })
+            assertEquals(version, files.version(uri.toString()))
+        } finally {
+            resolver.delete(uri, null, null)
+        }
+    }
+
     @Test fun failedVerificationKeepsTheWholeBatchOutOfMediaStore() {
         checkVerification(VerificationFailure.Different)
     }
@@ -341,10 +369,6 @@ class DeleteActionRestorationTest {
         }
         val app = koinApplication { modules(module { single<PhoneCopyVerification> { check } }) }
         try {
-            requireNotNull(resolver.openOutputStream(uri)).use { it.write("abc".toByteArray()) }
-            val files = MediaStoreFiles(resolver)
-            assertEquals(3L, files.version(uri.toString()).size)
-            assertEquals("abc", files.open(uri.toString()).bufferedReader().use { it.readText() })
             val confirmed = mutableListOf<DeletionTargets>()
             var starts = 0
             lateinit var delete: (DeletionTargets) -> Unit
