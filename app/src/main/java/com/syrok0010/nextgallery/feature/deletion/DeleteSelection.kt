@@ -98,7 +98,7 @@ internal fun rememberPhoneDeletionAction(
         }
     }
 
-    openPhoneRequest = { request ->
+    fun launchRequest(request: PendingDeletion) {
         val phoneRequest = request.copy(stage = DeletionStage.PhoneRequest)
         pending = phoneRequest
         if (!sendPhoneRequest(
@@ -109,6 +109,22 @@ internal fun rememberPhoneDeletionAction(
         ) {
             pending = null
         }
+    }
+
+    openPhoneRequest = { request ->
+        if (currentTarget(request).backups.isEmpty()) {
+            launchRequest(request)
+        } else {
+            pending = request.copy(stage = DeletionStage.Checking)
+        }
+    }
+
+    pending?.takeIf { it.stage == DeletionStage.Checking }?.let { request ->
+        PhoneVerificationDialog(
+            backups = currentTarget(request).backups,
+            onVerified = { if (pending === request) launchRequest(request) },
+            onCancel = { pending = null },
+        )
     }
 
     val accessLauncher = rememberLauncherForActivityResult(
@@ -204,7 +220,7 @@ private val PendingDeletionSaver = Saver<PendingDeletion?, String>(
     restore = { Json.decodeFromString<PendingDeletion>(it) },
 )
 
-private enum class DeletionStage { AccessOffer, Access, PhoneRequest }
+private enum class DeletionStage { AccessOffer, Access, Checking, PhoneRequest }
 
 internal const val MEDIA_MANAGEMENT_PREFERENCES = "deletion_permissions"
 internal const val MEDIA_MANAGEMENT_OFFERED = "manage_media_offered"

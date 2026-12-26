@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import android.os.ParcelFileDescriptor
 import android.provider.MediaStore
 import android.provider.Settings
@@ -27,6 +28,10 @@ import com.syrok0010.nextgallery.app.ui.rememberOperationStatus
 import com.syrok0010.nextgallery.core.media.MediaId
 import com.syrok0010.nextgallery.feature.collection.MediaSelection
 import com.syrok0010.nextgallery.feature.collection.rememberMediaSelection
+import kotlinx.coroutines.CompletableDeferred
+import org.koin.compose.KoinIsolatedContext
+import org.koin.dsl.koinApplication
+import org.koin.dsl.module
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -292,6 +297,122 @@ class DeleteActionRestorationTest {
             assertEquals(listOf(targets), confirmed)
             assertEquals(1, starts)
             assertTrue(registry.requests.isEmpty())
+        }
+    }
+
+    @Test fun verificationReadsThePublishedPhotoAndItsGeneration() {
+        val resolver = context.contentResolver
+        val uri = requireNotNull(resolver.insert(
+            MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+            ContentValues().apply {
+                put(MediaStore.Images.Media.DISPLAY_NAME, "verify-photo.jpg")
+                put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+                put(MediaStore.Images.Media.IS_PENDING, 1)
+            },
+        ))
+        try {
+            requireNotNull(resolver.openOutputStream(uri)).use { stream ->
+                val bitmap = Bitmap.createBitmap(4, 4, Bitmap.Config.ARGB_8888)
+                assertTrue(bitmap.compress(Bitmap.CompressFormat.JPEG, 95, stream))
+                bitmap.recycle()
+            }
+            resolver.update(uri, ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }, null, null)
+            val files = MediaStoreFiles(resolver)
+            val version = files.version(uri.toString())
+            assertTrue(version.size > 0)
+            assertEquals(version.size, files.open(uri.toString()).use { it.readBytes().size.toLong() })
+            assertEquals(version, files.version(uri.toString()))
+        } finally {
+            resolver.delete(uri, null, null)
+        }
+    }
+
+    @Test fun failedVerificationKeepsTheWholeBatchOutOfMediaStore() {
+        checkVerification(VerificationFailure.Different)
+    }
+
+    @Test fun unavailableVerificationKeepsTheWholeBatchOutOfMediaStore() {
+        checkVerification(VerificationFailure.Unavailable)
+    }
+
+    @Test fun cancellingVerificationNeverLaunchesTheSystemRequest() {
+        checkVerification(null, cancel = true)
+    }
+
+    @Test fun matchingCopiesLaunchExactlyOneSystemRequestAfterVerification() {
+        checkVerification(null)
+    }
+
+    private fun checkVerification(failure: VerificationFailure?, cancel: Boolean = false) {
+        setMediaAccess(true)
+        val resolver = context.contentResolver
+        val uri = requireNotNull(resolver.insert(
+            MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+            ContentValues().apply {
+                put(MediaStore.Images.Media.DISPLAY_NAME, "verify-delete.jpg")
+                put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+            },
+        ))
+        val registry = TrashRegistry()
+        val owner = object : ActivityResultRegistryOwner {
+            override val activityResultRegistry = registry
+        }
+        val gate = CompletableDeferred<Unit>()
+        val backups = mapOf(uri.toString() to 42L)
+        var checks = 0
+        val check = PhoneCopyVerification { copies, progress ->
+            checks++
+            assertEquals(backups, copies)
+            progress(1)
+            gate.await()
+            failure?.let { BlockedDeletion(1, it) }
+        }
+        val app = koinApplication { modules(module { single<PhoneCopyVerification> { check } }) }
+        try {
+            val confirmed = mutableListOf<DeletionTargets>()
+            var starts = 0
+            lateinit var delete: (DeletionTargets) -> Unit
+            val restoration = StateRestorationTester(rule)
+            restoration.setContent {
+                KoinIsolatedContext(app) {
+                    CompositionLocalProvider(LocalActivityResultRegistryOwner provides owner) {
+                        val action = rememberDeleteAction(confirmed::add, { starts++ })
+                        SideEffect { delete = action }
+                    }
+                }
+            }
+            val targets = DeletionTargets(listOf(uri.toString()), emptyList(), backups = backups)
+            rule.runOnIdle { delete(targets) }
+            rule.onNodeWithText(string(R.string.delete_verifying)).assertExists()
+            assertTrue(registry.requests.isEmpty())
+            if (cancel) rule.onNodeWithText(context.getString(android.R.string.cancel)).performClick()
+            gate.complete(Unit)
+            rule.waitForIdle()
+            if (failure != null) {
+                val reason = if (failure == VerificationFailure.Different) {
+                    R.string.delete_verification_different
+                } else {
+                    R.string.delete_verification_unavailable
+                }
+                rule.onNodeWithText(context.getString(reason, 1, 1)).assertExists()
+                restoration.emulateSavedInstanceStateRestore()
+                rule.onNodeWithText(context.getString(reason, 1, 1)).assertExists()
+                assertEquals(1, checks)
+            }
+            rule.runOnIdle {
+                assertTrue(confirmed.isEmpty())
+                assertEquals(0, starts)
+                if (cancel || failure != null) {
+                    assertTrue(registry.requests.isEmpty())
+                } else {
+                    registry.dispatchResult(registry.requests.single(), Activity.RESULT_OK, null)
+                    assertEquals(listOf(targets), confirmed)
+                    assertEquals(1, starts)
+                }
+            }
+        } finally {
+            app.close()
+            resolver.delete(uri, null, null)
         }
     }
 
