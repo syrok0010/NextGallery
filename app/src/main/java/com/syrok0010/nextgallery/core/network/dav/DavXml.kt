@@ -39,6 +39,8 @@ internal data class RequestedFileProps(
     val etag: Requested = Requested,
     @XmlElement @XmlSerialName("fileid", OWNCLOUD, "oc")
     val fileId: Requested = Requested,
+    @XmlElement @XmlSerialName("checksums", OWNCLOUD, "oc")
+    val checksums: Requested? = null,
 )
 
 /** An empty element naming a property to return. */
@@ -137,6 +139,14 @@ internal data class FileProps(
     val etag: String? = null,
     @XmlElement @XmlSerialName("fileid", OWNCLOUD, "oc")
     val fileId: String? = null,
+    @XmlElement val checksums: Checksums? = null,
+)
+
+@Serializable
+@XmlSerialName("checksums", OWNCLOUD, "oc")
+internal data class Checksums(
+    @XmlElement @XmlSerialName("checksum", OWNCLOUD, "oc")
+    val values: List<String> = emptyList(),
 )
 
 private val davXml = XML.v1 {

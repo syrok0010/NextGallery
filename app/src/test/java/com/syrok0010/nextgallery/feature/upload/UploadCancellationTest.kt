@@ -18,6 +18,20 @@ import org.junit.Test
 /** Cancelling a job cancels its coroutine; the DAV calls must give up the connection at once. */
 class UploadCancellationTest {
     @Test fun `cancellation closes an in-flight PUT`() =
+        cancelRequest("PUT") { dav ->
+            placeUpload(
+                dav,
+                PATH,
+                SELECTION,
+                5L,
+                { dav.createFile(it, "bytes".toRequestBody()) },
+            ) { "bytes".byteInputStream() }
+        }
+
+    @Test fun `cancellation stops waiting for a server checksum`() =
+        cancelRequest("PATCH") { it.recalculateSha256(PATH, "v1") }
+
+    private fun cancelRequest(method: String, execute: suspend (FilesDavClient) -> Unit) =
         runBlocking {
             val entered = CountDownLatch(1)
             val release = CountDownLatch(1)
@@ -25,27 +39,27 @@ class UploadCancellationTest {
             server.createContext("/") { exchange ->
                 exchange.use {
                     it.requestBody.readBytes()
-                    if (it.requestMethod == "PROPFIND") {
-                        it.sendResponseHeaders(404, -1)
-                    } else {
-                        entered.countDown()
-                        release.await(5, TimeUnit.SECONDS)
-                        runCatching { it.sendResponseHeaders(201, -1) }
+                    when (it.requestMethod) {
+                        "PROPFIND" -> it.sendResponseHeaders(404, -1)
+
+                        "OPTIONS" -> {
+                            it.responseHeaders.add("DAV", "nextcloud-checksum-update")
+                            it.sendResponseHeaders(200, -1)
+                        }
+
+                        method -> {
+                            entered.countDown()
+                            release.await(5, TimeUnit.SECONDS)
+                            runCatching { it.sendResponseHeaders(204, -1) }
+                        }
+
+                        else -> it.sendResponseHeaders(405, -1)
                     }
                 }
             }
             server.start()
             try {
-                val dav = dav(server)
-                val worker = launch(Dispatchers.IO) {
-                    placeUpload(
-                        dav,
-                        PATH,
-                        SELECTION,
-                        5L,
-                        { dav.createFile(it, "bytes".toRequestBody()) },
-                    ) { "bytes".byteInputStream() }
-                }
+                val worker = launch(Dispatchers.IO) { execute(dav(server)) }
                 assertTrue(entered.await(5, TimeUnit.SECONDS))
                 withTimeout(2_000) { worker.cancelAndJoin() }
                 assertTrue(worker.isCancelled)

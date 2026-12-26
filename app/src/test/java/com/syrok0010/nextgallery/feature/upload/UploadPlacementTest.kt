@@ -3,13 +3,19 @@ package com.syrok0010.nextgallery.feature.upload
 import com.syrok0010.nextgallery.core.media.MediaAssetRef
 import com.syrok0010.nextgallery.core.network.dav.DavFilePath
 import com.syrok0010.nextgallery.core.network.dav.DavFixtureServer
+import com.syrok0010.nextgallery.core.network.dav.DavHttpException
 import com.syrok0010.nextgallery.core.network.dav.DavRequest
 import com.syrok0010.nextgallery.core.network.dav.DavResponseStub
+import java.io.ByteArrayInputStream
+import java.io.InputStream
 import java.net.URLDecoder
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import okhttp3.RequestBody.Companion.toRequestBody
+import okio.ByteString.Companion.toByteString
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -20,7 +26,7 @@ class UploadPlacementTest {
     @Test fun `free name is checked and created once`() =
         runBlocking {
             Cloud().use { cloud ->
-                val uploaded = cloud.place()
+                val uploaded = cloud.place { error("No comparison needed") }
 
                 assertEquals(UploadedFile(SELECTION, path, created = true, fileId = 1), uploaded)
                 assertEquals(listOf("PROPFIND a.jpg", "PUT a.jpg"), cloud.calls())
@@ -36,7 +42,7 @@ class UploadPlacementTest {
                 val uploaded = cloud.place()
 
                 assertEquals(UploadedFile(SELECTION, path, created = false, fileId = 295), uploaded)
-                assertEquals(listOf("PROPFIND a.jpg", "GET a.jpg"), cloud.calls())
+                assertEquals(HASH_CHECK, cloud.calls())
             }
         }
 
@@ -45,7 +51,7 @@ class UploadPlacementTest {
             Cloud().use { cloud ->
                 cloud.files["a.jpg"] = StoredFile("another photo".toByteArray(), id = 7)
 
-                val uploaded = cloud.place()
+                val uploaded = cloud.place { error("Known size mismatch") }
 
                 assertEquals(neighbour("a (2).jpg"), uploaded?.path)
                 assertTrue(uploaded!!.created)
@@ -60,15 +66,244 @@ class UploadPlacementTest {
     @Test fun `same size with other bytes is a different file`() =
         runBlocking {
             Cloud().use { cloud ->
-                cloud.files["a.jpg"] = StoredFile("phone bytez".toByteArray(), id = 7)
+                // Even a full SHA-256 from a client PUT may name different bytes.
+                cloud.files["a.jpg"] = StoredFile("phone bytez".toByteArray(), id = 7).apply {
+                    checksum = phone.checksum()
+                }
 
                 val uploaded = cloud.place()
 
                 assertEquals(neighbour("a (2).jpg"), uploaded?.path)
                 assertEquals(
-                    listOf("PROPFIND a.jpg", "GET a.jpg", "PROPFIND a (2).jpg", "PUT a (2).jpg"),
+                    HASH_CHECK + listOf("PROPFIND a (2).jpg", "PUT a (2).jpg"),
                     cloud.calls(),
                 )
+            }
+        }
+
+    @Test fun `every comparison recalculates the digest even for an unchanged candidate`() =
+        runBlocking {
+            Cloud().use { cloud ->
+                val first = StoredFile(phone, id = 7).apply { checksum = phone.checksum() }
+                cloud.files["a.jpg"] = first
+                assertEquals(7L, cloud.place()?.fileId)
+                assertEquals(HASH_CHECK, cloud.calls())
+                assertEquals(7L, cloud.place()?.fileId)
+                assertEquals(HASH_CHECK + HASH_CHECK, cloud.calls())
+
+                // A stale checksum carried onto another version is not evidence.
+                cloud.files["a.jpg"] = StoredFile("phone bytez".toByteArray(), id = 7).apply {
+                    checksum = first.checksum
+                }
+                assertEquals(neighbour("a (2).jpg"), cloud.place()?.path)
+                assertEquals(
+                    HASH_CHECK +
+                        HASH_CHECK +
+                        HASH_CHECK +
+                        listOf(
+                            "PROPFIND a (2).jpg",
+                            "PUT a (2).jpg",
+                        ),
+                    cloud.calls(),
+                )
+            }
+        }
+
+    @Test fun `stale If-Match on PATCH retries the same name before deciding`() =
+        runBlocking {
+            Cloud().use { cloud ->
+                cloud.files["a.jpg"] = StoredFile("phone bytez".toByteArray(), id = 7)
+                cloud.beforePatch = { name -> cloud.files[name] = StoredFile(phone, id = 7) }
+
+                assertEquals(UploadedFile(SELECTION, path, false, 7), cloud.place())
+                assertEquals(HASH_CHECK.dropLast(1) + HASH_CHECK, cloud.calls())
+            }
+        }
+
+    @Test fun `file id can change during local hashing even with the same etag and checksum`() =
+        runBlocking {
+            Cloud().use { cloud ->
+                val original = StoredFile(phone, id = 7)
+                cloud.files["a.jpg"] = original
+                var opens = 0
+                val result = cloud.place {
+                    opens++
+                    cloud.files["a.jpg"] = StoredFile(phone, id = 9, etag = original.etag).apply {
+                        checksum = original.checksum
+                    }
+                    phone.inputStream()
+                }
+
+                assertEquals(UploadedFile(SELECTION, path, false, 9), result)
+                assertEquals(HASH_CHECK + HASH_CHECK, cloud.calls())
+                assertEquals(2, opens)
+            }
+        }
+
+    @Test fun `new bytes under the same id after PATCH invalidate a matching digest`() =
+        runBlocking {
+            Cloud().use { cloud ->
+                cloud.files["a.jpg"] = StoredFile(phone, id = 7)
+                val result = cloud.place {
+                    if (cloud.files.getValue("a.jpg").bytes.contentEquals(phone)) {
+                        cloud.files["a.jpg"] = StoredFile(
+                            "phone bytez".toByteArray(),
+                            id = 7,
+                        ).apply {
+                            checksum = phone.checksum()
+                        }
+                    }
+                    phone.inputStream()
+                }
+                assertEquals(neighbour("a (2).jpg"), result?.path)
+                assertEquals(
+                    HASH_CHECK + HASH_CHECK + listOf("PROPFIND a (2).jpg", "PUT a (2).jpg"),
+                    cloud.calls(),
+                )
+            }
+        }
+
+    @Test fun `denied or unusable recalculation falls back to a pinned GET`() =
+        runBlocking {
+            for (response in listOf(
+                DavResponseStub(403),
+                DavResponseStub(405),
+                DavResponseStub(204),
+                DavResponseStub(204, mapOf("OC-Checksum" to "SHA256:bad")),
+            )) {
+                Cloud().use { cloud ->
+                    cloud.patchResponse = response
+                    cloud.files["a.jpg"] = StoredFile(phone, id = 7)
+                    assertEquals(UploadedFile(SELECTION, path, false, 7), cloud.place())
+                    assertEquals(HASH_CHECK.dropLast(1) + GET_CHECK.takeLast(2), cloud.calls())
+                }
+            }
+        }
+
+    @Test fun `unsupported server cannot link different bytes by a client supplied checksum`() =
+        runBlocking {
+            Cloud().use { cloud ->
+                cloud.supported = false
+                cloud.files["a.jpg"] = StoredFile("phone bytez".toByteArray(), id = 7).apply {
+                    checksum = phone.checksum()
+                }
+
+                assertEquals(neighbour("a (2).jpg"), cloud.place()?.path)
+                assertEquals(
+                    GET_CHECK + listOf("PROPFIND a (2).jpg", "PUT a (2).jpg"),
+                    cloud.calls(),
+                )
+            }
+        }
+
+    @Test fun `a digest not confirmed by the second PROPFIND cannot link different bytes`() =
+        runBlocking {
+            Cloud().use { cloud ->
+                cloud.files["a.jpg"] = StoredFile("phone bytez".toByteArray(), id = 7)
+                cloud.patchResponse = DavResponseStub(204, mapOf("OC-Checksum" to phone.checksum()))
+                assertEquals(neighbour("a (2).jpg"), cloud.place()?.path)
+                assertEquals(
+                    HASH_CHECK +
+                        GET_CHECK.takeLast(
+                            2,
+                        ) +
+                        listOf("PROPFIND a (2).jpg", "PUT a (2).jpg"),
+                    cloud.calls(),
+                )
+            }
+        }
+
+    @Test fun `a failed fallback GET neither links nor creates a neighbour`() =
+        runBlocking {
+            Cloud().use { cloud ->
+                cloud.supported = false
+                cloud.files["a.jpg"] = StoredFile(phone, id = 7)
+                cloud.getResponse = DavResponseStub(503, body = phone)
+
+                val error = runCatching { cloud.place() }.exceptionOrNull()
+                assertEquals(503, (error as DavHttpException).code)
+                assertEquals(GET_CHECK.dropLast(1), cloud.calls())
+            }
+        }
+
+    @Test fun `an unidentifiable version fails before reading either file`() =
+        runBlocking {
+            for (file in listOf(StoredFile(phone, id = 0), StoredFile(phone, id = 7, etag = ""))) {
+                Cloud().use { cloud ->
+                    cloud.files["a.jpg"] = file
+                    val error = runCatching {
+                        cloud.place {
+                            error(
+                                "Unpinned comparison",
+                            )
+                        }
+                    }.exceptionOrNull()
+                    assertEquals(UploadProblem.Unexpected, (error as UploadException).problem)
+                    assertEquals(listOf("PROPFIND a.jpg"), cloud.calls())
+                }
+            }
+        }
+
+    @Test fun `a different id while streaming the fallback invalidates a matching GET`() =
+        runBlocking {
+            Cloud().use { cloud ->
+                cloud.supported = false
+                val original = StoredFile(phone, id = 7)
+                cloud.files["a.jpg"] = original
+
+                val result = cloud.place {
+                    cloud.files["a.jpg"] = StoredFile(phone, id = 9, etag = original.etag)
+                    phone.inputStream()
+                }
+
+                assertEquals(UploadedFile(SELECTION, path, false, 9), result)
+                assertEquals(GET_CHECK + GET_CHECK, cloud.calls())
+            }
+        }
+
+    @Test fun `short local read fails instead of moving on to another name`() =
+        runBlocking {
+            Cloud().use { cloud ->
+                cloud.files["a.jpg"] = StoredFile(phone, id = 7)
+                val error = runCatching {
+                    cloud.place {
+                        phone
+                            .copyOf(
+                                5,
+                            ).inputStream()
+                    }
+                }.exceptionOrNull()
+                assertEquals(UploadProblem.Source, (error as UploadException).problem)
+                assertEquals(HASH_CHECK.dropLast(1), cloud.calls())
+            }
+        }
+
+    @Test fun `cancelling the local digest closes the stream before another read or request`() =
+        runBlocking {
+            Cloud().use { cloud ->
+                cloud.files["a.jpg"] = StoredFile(phone, id = 7)
+                var reads = 0
+                var closed = false
+                val worker = launch {
+                    cloud.place {
+                        object : ByteArrayInputStream(phone) {
+                            override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+                                reads++
+                                cancel()
+                                return super.read(buffer, offset, 1)
+                            }
+
+                            override fun close() {
+                                closed = true
+                            }
+                        }
+                    }
+                }
+                worker.join()
+                assertTrue(worker.isCancelled)
+                assertTrue(closed)
+                assertEquals(1, reads)
+                assertEquals(HASH_CHECK.dropLast(1), cloud.calls())
             }
         }
 
@@ -92,6 +327,7 @@ class UploadPlacementTest {
         runBlocking {
             Cloud().use { cloud ->
                 cloud.files["a.jpg"] = StoredFile("phone bytez".toByteArray(), id = 7)
+                cloud.supported = false
                 // The property set describes the old version; the download then sees a new ETag.
                 cloud.beforeGet = { name ->
                     if (name == "a.jpg" && cloud.files.getValue(name).id == 7L) {
@@ -103,7 +339,7 @@ class UploadPlacementTest {
 
                 assertEquals(UploadedFile(SELECTION, path, created = false, fileId = 9), uploaded)
                 assertEquals(
-                    listOf("PROPFIND a.jpg", "GET a.jpg", "PROPFIND a.jpg", "GET a.jpg"),
+                    GET_CHECK.dropLast(1) + GET_CHECK,
                     cloud.calls(),
                 )
             }
@@ -120,7 +356,7 @@ class UploadPlacementTest {
 
                 assertEquals(UploadedFile(SELECTION, path, created = false, fileId = 11), uploaded)
                 assertEquals(
-                    listOf("PROPFIND a.jpg", "PUT a.jpg", "PROPFIND a.jpg", "GET a.jpg"),
+                    listOf("PROPFIND a.jpg", "PUT a.jpg") + HASH_CHECK,
                     cloud.calls(),
                 )
             }
@@ -165,24 +401,34 @@ class UploadPlacementTest {
 
     private fun neighbour(name: String) = DavFilePath.of("anna", "/Photos", name)
 
-    private suspend fun Cloud.place(): UploadedFile? =
+    private suspend fun Cloud.place(
+        open: () -> InputStream = { phone.inputStream() },
+    ): UploadedFile? =
         placeUpload(
             dav = server.client,
             path = path,
             selection = SELECTION,
             length = phone.size.toLong(),
             create = { server.client.createFile(it, phone.toRequestBody()) },
-            openLocal = { phone.inputStream() },
+            openLocal = open,
         )
 
-    private class StoredFile(val bytes: ByteArray, val id: Long) {
-        val etag = "etag-$id-${bytes.contentHashCode()}"
+    private class StoredFile(
+        val bytes: ByteArray,
+        val id: Long,
+        val etag: String = "etag-$id-${bytes.contentHashCode()}",
+    ) {
+        var checksum: String? = null
     }
 
-    /** DAV `Photos` folder of `anna`: PROPFIND, PUT with `If-None-Match`, GET with `If-Match`. */
+    /** A DAV folder with conditional writes and reads. */
     private class Cloud : AutoCloseable {
         val files = ConcurrentHashMap<String, StoredFile>()
         private val nextId = AtomicLong(1)
+        var supported = true
+        var getResponse: DavResponseStub? = null
+        var patchResponse: DavResponseStub? = null
+        var beforePatch: (String) -> Unit = {}
         var beforeGet: (String) -> Unit = {}
         var beforePut: (String) -> Unit = {}
         val server = DavFixtureServer(::respond)
@@ -207,8 +453,26 @@ class UploadPlacementTest {
                     }
                 }
 
+                "OPTIONS" -> DavResponseStub(
+                    200,
+                    mapOf("DAV" to if (supported) "1, nextcloud-checksum-update" else "1, 2"),
+                )
+
+                "PATCH" -> {
+                    beforePatch(name)
+                    patchResponse?.let { return it }
+                    val file = files[name] ?: return DavResponseStub(404)
+                    if (request.headers["if-match"] != "\"${file.etag}\"") {
+                        return DavResponseStub(412)
+                    }
+                    val digest = file.bytes.checksum()
+                    file.checksum = digest
+                    DavResponseStub(204, mapOf("OC-Checksum" to digest))
+                }
+
                 "GET" -> {
                     beforeGet(name)
+                    getResponse?.let { return it }
                     val file = files[name]
                     when {
                         file == null -> DavResponseStub(404)
@@ -221,16 +485,19 @@ class UploadPlacementTest {
             }
         }
 
-        private fun multistatus(file: StoredFile) =
-            """
-            <d:multistatus xmlns:d="DAV:" xmlns:oc="http://owncloud.org/ns">
-              <d:response><d:propstat><d:prop>
-                <d:getcontentlength>${file.bytes.size}</d:getcontentlength>
-                <d:getetag>&quot;${file.etag}&quot;</d:getetag>
-                <oc:fileid>${file.id}</oc:fileid>
-              </d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>
-            </d:multistatus>
+        private fun multistatus(file: StoredFile): String {
+            val checksum = file.checksum?.let { "<oc:checksum>$it</oc:checksum>" }.orEmpty()
+            return """
+                <d:multistatus xmlns:d="DAV:" xmlns:oc="http://owncloud.org/ns">
+                  <d:response><d:propstat><d:prop>
+                    <d:getcontentlength>${file.bytes.size}</d:getcontentlength>
+                    <d:getetag>&quot;${file.etag}&quot;</d:getetag>
+                    <oc:fileid>${file.id}</oc:fileid>
+                    <oc:checksums>$checksum</oc:checksums>
+                  </d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>
+                </d:multistatus>
             """.trimIndent()
+        }
 
         override fun close() = server.close()
 
@@ -239,6 +506,9 @@ class UploadPlacementTest {
     }
 
     private companion object {
+        fun ByteArray.checksum() = "SHA256:" + toByteString().sha256().hex()
+        val HASH_CHECK = listOf("PROPFIND a.jpg", "OPTIONS a.jpg", "PATCH a.jpg", "PROPFIND a.jpg")
+        val GET_CHECK = listOf("PROPFIND a.jpg", "OPTIONS a.jpg", "GET a.jpg", "PROPFIND a.jpg")
         val SELECTION =
             UploadSelection(
                 MediaAssetRef.LocalContent("content://media/1", 1, 1),

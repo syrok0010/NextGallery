@@ -1,10 +1,14 @@
 package com.syrok0010.nextgallery.feature.upload
 
+import com.syrok0010.nextgallery.core.network.dav.ContentMatch
 import com.syrok0010.nextgallery.core.network.dav.CreateFileResult
 import com.syrok0010.nextgallery.core.network.dav.DavFilePath
 import com.syrok0010.nextgallery.core.network.dav.DavFileProperties
 import com.syrok0010.nextgallery.core.network.dav.FilesDavClient
+import com.syrok0010.nextgallery.core.network.dav.LocalLengthChanged
 import com.syrok0010.nextgallery.core.network.dav.ReadFileResult
+import com.syrok0010.nextgallery.core.network.dav.compareSha256
+import com.syrok0010.nextgallery.core.network.dav.sameVersionAs
 import java.io.InputStream
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -39,7 +43,7 @@ internal suspend fun placeUpload(
                 segments = path.segments.dropLast(1) + neighbourName(path.name, index),
             )
         }
-        val existing = dav.properties(candidate)
+        val existing = dav.verificationProperties(candidate)
         val outcome = if (existing == null) {
             when (val created = create(candidate)) {
                 is CreateFileResult.Created ->
@@ -71,7 +75,7 @@ internal fun neighbourName(name: String, index: Int): String {
 }
 
 private sealed interface Existing {
-    data class Same(val fileId: Long?) : Existing
+    data class Same(val fileId: Long) : Existing
 
     data object Different : Existing
 
@@ -82,29 +86,36 @@ private suspend fun compare(
     dav: FilesDavClient,
     path: DavFilePath,
     remote: DavFileProperties,
-    localLength: Long,
+    length: Long,
     openLocal: () -> InputStream,
 ): Existing {
-    // Sizes settle most different files without downloading them.
-    if (localLength >= 0L && remote.size != null && remote.size != localLength) {
+    if (length >= 0L && remote.size != null && remote.size != length) {
         return Existing.Different
     }
-    // Pinned to the ETag, so the id read with it belongs to the compared bytes.
-    return when (
-        val read = dav.readFile(path, remote.etag) { stream ->
-            openLocal().use { local -> sameBytes(local, stream) }
-        }
-    ) {
-        is ReadFileResult.Read -> if (read.value) {
-            Existing.Same(
-                remote.fileId,
-            )
-        } else {
-            Existing.Different
-        }
-
-        ReadFileResult.Changed -> Existing.Changed
+    // Without both we cannot tie the result to the object we would link.
+    val id = remote.fileId ?: throw UploadException(UploadProblem.Unexpected)
+    val etag = remote.etag ?: throw UploadException(UploadProblem.Unexpected)
+    val match = try {
+        dav.compareSha256(path, remote, length, openLocal)
+    } catch (_: LocalLengthChanged) {
+        throw UploadException(UploadProblem.Source)
     }
+    when (match) {
+        ContentMatch.Same -> return Existing.Same(id)
+        ContentMatch.Different -> return Existing.Different
+        ContentMatch.Changed -> return Existing.Changed
+        ContentMatch.Unavailable -> Unit
+    }
+
+    val read = dav.readFile(path, etag) { stream ->
+        openLocal().use { sameBytes(it, stream) }
+    }
+    val same = when (read) {
+        ReadFileResult.Changed -> return Existing.Changed
+        is ReadFileResult.Read -> read.value
+    }
+    if (!remote.sameVersionAs(dav.verificationProperties(path))) return Existing.Changed
+    return if (same) Existing.Same(id) else Existing.Different
 }
 
 /** Stops at the first difference; a large identical video is still read to its end. */
