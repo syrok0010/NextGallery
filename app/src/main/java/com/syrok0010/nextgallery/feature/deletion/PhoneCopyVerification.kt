@@ -6,9 +6,8 @@ import android.provider.MediaStore.MediaColumns
 import com.syrok0010.nextgallery.core.network.dav.ContentMatch
 import com.syrok0010.nextgallery.core.network.dav.DavFilePath
 import com.syrok0010.nextgallery.core.network.dav.DavFileProperties
-import com.syrok0010.nextgallery.core.network.dav.DavSha256Verifier
 import com.syrok0010.nextgallery.core.network.dav.FilesDavClient
-import com.syrok0010.nextgallery.core.network.dav.LocalFileContent
+import com.syrok0010.nextgallery.core.network.dav.compareSha256
 import com.syrok0010.nextgallery.core.network.dav.LocalLengthChanged
 import com.syrok0010.nextgallery.core.network.dav.sameVersionAs
 import java.io.InputStream
@@ -63,7 +62,6 @@ internal class VerifyPhoneCopies(
         backups: Map<String, Long>,
         progress: (Int) -> Unit,
     ): BlockedDeletion? = withContext(Dispatchers.IO) {
-        val verifier = DavSha256Verifier()
         val checked = mutableListOf<Checked>()
         var index = 0
         try {
@@ -78,8 +76,8 @@ internal class VerifyPhoneCopies(
                 if (remote == null || remote.fileId != fileId) {
                     return@withContext BlockedDeletion(index, VerificationFailure.Changed)
                 }
-                val local = LocalFileContent(version.size) { phone.open(uri) }
-                val failure = when (verifier.compare(dav, path, remote, local)) {
+                val match = dav.compareSha256(path, remote, version.size) { phone.open(uri) }
+                val failure = when (match) {
                     ContentMatch.Same -> null
                     ContentMatch.Changed -> VerificationFailure.Changed
                     ContentMatch.Different -> VerificationFailure.Different
