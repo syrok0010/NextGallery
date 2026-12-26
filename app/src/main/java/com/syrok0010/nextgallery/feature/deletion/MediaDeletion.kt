@@ -48,6 +48,8 @@ internal data class DeletionTargets(
     val fileIds: List<Long>,
     val phoneSources: Map<String, String> = emptyMap(),
     val mediaIds: List<String> = emptyList(),
+    /** MediaStore URI to surviving cloud fileId. Never enqueue these ids for cloud deletion. */
+    val backups: Map<String, Long> = emptyMap(),
 )
 
 /** How many selected objects have only a phone copy, only a cloud copy, or both. */
@@ -84,6 +86,11 @@ internal class DeletionPreparation private constructor(
         }
         return DeletionTargets(
             contentUris = phone.map { it.trashUri },
+            backups = if (scope == DeletionScope.PhoneOnly || (scope == DeletionScope.Everywhere && !cloudAllowed)) {
+                merged.associate { it.phone.trashUri to it.cloud.fileId }
+            } else {
+                emptyMap()
+            },
             phoneSources = phone.associate { it.trashUri to it.sourceKey },
             fileIds = cloud.map { it.fileId }.distinct(),
             mediaIds = (phone.map { it.mediaId.value } + cloud.map { it.mediaId.value }).distinct(),
