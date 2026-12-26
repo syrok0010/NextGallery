@@ -416,6 +416,60 @@ class DeleteActionRestorationTest {
         }
     }
 
+    @Test fun permanentCleanupStopsBeforeTheFirstUnverifiedBatch() {
+        setMediaAccess(true)
+        val resolver = context.contentResolver
+        val uri = requireNotNull(resolver.insert(
+            MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+            ContentValues().apply {
+                put(MediaStore.Images.Media.DISPLAY_NAME, "verify-cleanup.jpg")
+                put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+            },
+        ))
+        val registry = TrashRegistry()
+        val owner = object : ActivityResultRegistryOwner {
+            override val activityResultRegistry = registry
+        }
+        val checked = mutableListOf<Long>()
+        val verification = PhoneCopyVerification { copies, _ ->
+            val id = copies.values.single()
+            checked.add(id)
+            if (id == 2L) BlockedDeletion(1, VerificationFailure.Different) else null
+        }
+        val app = koinApplication { modules(module { single<PhoneCopyVerification> { verification } }) }
+        try {
+            val confirmed = mutableListOf<DeletionTargets>()
+            lateinit var delete: (List<DeletionTargets>) -> Unit
+            rule.setContent {
+                KoinIsolatedContext(app) {
+                    CompositionLocalProvider(LocalActivityResultRegistryOwner provides owner) {
+                        val action = rememberPhoneDeletionAction(PhoneDeletionMode.Permanent, confirmed::add, {})
+                        SideEffect { delete = action }
+                    }
+                }
+            }
+            val requests = (1L..3L).map { id ->
+                val source = if (id == 1L) uri.toString() else "content://media/external/images/media/$id"
+                DeletionTargets(listOf(source), emptyList(), backups = mapOf(source to id))
+            }
+            rule.runOnIdle { delete(requests) }
+            rule.runOnIdle {
+                assertEquals(listOf(1L), checked)
+                registry.dispatchResult(registry.requests.single(), Activity.RESULT_OK, null)
+            }
+            rule.onNodeWithText(string(R.string.delete_verification_blocked)).assertExists()
+            rule.onNodeWithText(context.getString(android.R.string.ok)).performClick()
+            rule.runOnIdle {
+                assertEquals(listOf(1L, 2L), checked)
+                assertEquals(listOf(requests.first()), confirmed)
+                assertEquals(1, registry.requests.size)
+            }
+        } finally {
+            app.close()
+            resolver.delete(uri, null, null)
+        }
+    }
+
     private class TrashRegistry : ActivityResultRegistry() {
         val requests = mutableListOf<Int>()
         val contracts = mutableListOf<ActivityResultContract<*, *>>()

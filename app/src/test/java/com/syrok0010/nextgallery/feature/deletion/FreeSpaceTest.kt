@@ -20,6 +20,10 @@ class FreeSpaceTest {
         )
 
         assertEquals(listOf(merged), freeSpaceCandidates(listOf(local, remote, merged)))
+        val request = freeSpaceDeleteChunks(listOf(local, remote, merged, merged)).single()
+        assertEquals(listOf("content://merged"), request.contentUris)
+        assertEquals(mapOf("content://merged" to 3L), request.backups)
+        assertTrue(request.fileIds.isEmpty())
     }
 
     @Test fun `default sorting puts largest local copies first`() {
@@ -75,6 +79,7 @@ class FreeSpaceTest {
         assertEquals(MAX_MEDIASTORE_REQUEST, chunks.first().contentUris.size)
         assertEquals(1, chunks.last().contentUris.size)
         assertTrue(chunks.all { it.fileIds.isEmpty() })
+        chunks.forEach { assertEquals(it.contentUris, it.backups.keys.toList()) }
         assertEquals(items.first().mediaId.value, chunks.first().mediaIds.first())
     }
 
