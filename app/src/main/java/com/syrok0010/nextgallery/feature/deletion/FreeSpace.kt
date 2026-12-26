@@ -46,19 +46,12 @@ internal fun freeSpaceDeleteChunks(
     maxPerRequest: Int = MAX_MEDIASTORE_REQUEST,
 ): List<DeletionTargets> {
     require(maxPerRequest > 0) { "maxPerRequest must be positive" }
-    return items
+    return freeSpaceCandidates(items)
         .distinctBy(MediaItem::mediaId)
-        .mapNotNull { item ->
-            val local = item.localCopy ?: return@mapNotNull null
-            val requestUri = mediaStoreItemUri(local.contentUri, item.isVideo)
-            Triple(requestUri, local.contentUri, item.mediaId.value)
-        }.chunked(maxPerRequest)
+        .chunked(maxPerRequest)
         .map { chunk ->
-            DeletionTargets(
-                contentUris = chunk.map { it.first },
-                fileIds = emptyList(),
-                phoneSources = chunk.associate { it.first to it.second },
-                mediaIds = chunk.map { it.third },
-            )
+            checkNotNull(
+                DeletionPreparation.of(chunk),
+            ).confirm(DeletionScope.PhoneOnly, cloudAllowed = false)
         }
 }
