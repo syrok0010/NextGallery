@@ -1,70 +1,73 @@
 package com.syrok0010.nextgallery.feature.viewer
 
-import org.koin.compose.koinInject
-import androidx.compose.runtime.Composable
-import androidx.compose.foundation.layout.Box
-import android.content.Context
-import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.foundation.pager.HorizontalPager
-import com.syrok0010.nextgallery.core.network.NextcloudTransport
-import com.syrok0010.nextgallery.feature.images.MediaImageRequestFactory
-import org.koin.compose.KoinIsolatedContext
-import org.koin.dsl.koinApplication
-import org.koin.dsl.module
-import coil3.SingletonImageLoader
-import com.syrok0010.nextgallery.feature.viewer.playback.VideoPlayerFactory
-import com.syrok0010.nextgallery.feature.viewer.playback.newVodClientId
-import com.syrok0010.nextgallery.core.session.SessionStore
-import com.syrok0010.nextgallery.core.session.SessionUiState
-import com.syrok0010.nextgallery.core.session.AccountCredentials
-import android.content.pm.ActivityInfo
 import android.content.ContentValues
+import android.content.Context
+import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.net.Uri
 import android.provider.MediaStore
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.setValue
-import androidx.compose.runtime.mutableStateOf
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.test.performTouchInput
-import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.test.swipeLeft
-import androidx.compose.ui.test.swipe
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
-import androidx.compose.ui.semantics.SemanticsProperties
-import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipe
+import androidx.compose.ui.test.swipeLeft
 import androidx.lifecycle.Lifecycle
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.test.platform.app.InstrumentationRegistry
+import coil3.SingletonImageLoader
 import com.syrok0010.nextgallery.R
+import com.syrok0010.nextgallery.app.library.MediaLibraryStore
 import com.syrok0010.nextgallery.core.media.MediaAssetRef
-import com.syrok0010.nextgallery.core.media.MediaItem
 import com.syrok0010.nextgallery.core.media.MediaId
+import com.syrok0010.nextgallery.core.media.MediaItem
+import com.syrok0010.nextgallery.core.network.NextcloudTransport
+import com.syrok0010.nextgallery.core.session.AccountCredentials
+import com.syrok0010.nextgallery.core.session.SessionStore
+import com.syrok0010.nextgallery.core.session.SessionUiState
+import com.syrok0010.nextgallery.feature.images.MediaImageRequestFactory
+import com.syrok0010.nextgallery.feature.library.MediaLibraryIndex
+import com.syrok0010.nextgallery.feature.library.seed
+import com.syrok0010.nextgallery.feature.viewer.playback.VideoPlayerFactory
+import com.syrok0010.nextgallery.feature.viewer.playback.newVodClientId
 import java.io.File
 import kotlinx.coroutines.flow.toList
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
+import org.koin.compose.KoinIsolatedContext
+import org.koin.compose.koinInject
+import org.koin.dsl.koinApplication
+import org.koin.dsl.module
 
 class VideoPlaybackIntegrationTest {
     @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
@@ -72,6 +75,9 @@ class VideoPlaybackIntegrationTest {
     private var credentials = AccountCredentials("http://127.0.0.1:9", "fixture", "password", "fixture")
     private val videoKoin by lazy { koinApplication {
         modules(module {
+            single { ViewerDetailsLoader { ViewerMediaDetails() } }
+            single { MediaLibraryStore() }
+            single<MediaLibraryIndex> { get<MediaLibraryStore>() }
             single { VideoPlayerFactory(NextcloudTransport(kotlinx.serialization.json.Json), credentials) }
             single { VideoFramesFactory(rule.activity, get()) }
             single { MediaImageRequestFactory(rule.activity, credentials) }
@@ -153,9 +159,7 @@ class VideoPlaybackIntegrationTest {
             MaterialTheme {
                 MediaDetailScreen(
                     initialMediaId = video.mediaId,
-                    sequence = ViewerSequence(
-                        items, items.mapIndexed { index, item -> item.mediaId to index }.toMap(),
-                    ),
+                    sequence = testSequence(items),
                     tileBoundsForMediaId = { null }, onBack = { closed = true },
                     onCurrentItemChange = { current = it },
                 )
@@ -499,7 +503,7 @@ class VideoPlaybackIntegrationTest {
                         TestVideoPage(item, controller)
                         ViewerChrome(item, playback = controller, onBack = {}, filmstrip = {})
                     }
-                    Filmstrip(rememberViewerFilmstripState(listOf(item), item.mediaId, {}),
+                    Filmstrip(rememberViewerFilmstripState(testSequence(listOf(item)), item.mediaId, {}),
                         modifier = Modifier.align(androidx.compose.ui.Alignment.BottomCenter),
                         playback = playback.current ?: FilmstripPlayback.None)
                 }
@@ -567,7 +571,7 @@ class VideoPlaybackIntegrationTest {
                         TestVideoPage(remote, controller)
                         ViewerChrome(remote, playback = controller, onBack = {}, filmstrip = {})
                     }
-                    Filmstrip(rememberViewerFilmstripState(listOf(remote), remote.mediaId, { assertEquals(remote.mediaId, it) }),
+                    Filmstrip(rememberViewerFilmstripState(testSequence(listOf(remote)), remote.mediaId, { assertEquals(remote.mediaId, it) }),
                         modifier = Modifier.align(androidx.compose.ui.Alignment.BottomCenter),
                         playback = playback.current ?: FilmstripPlayback.None)
                 }
@@ -614,7 +618,7 @@ class VideoPlaybackIntegrationTest {
             val cache = rememberVideoFilmstripCache()
             val owner = rememberViewerPlaybackState(remote)
             owner.current?.let { playback = it }
-            val filmstrip = rememberViewerFilmstripState(listOf(remote), remote.mediaId, {})
+            val filmstrip = rememberViewerFilmstripState(testSequence(listOf(remote)), remote.mediaId, {})
             if (shown) MaterialTheme {
                 Filmstrip(filmstrip, playback = owner.current ?: FilmstripPlayback.None, frameCache = cache)
             }
@@ -714,7 +718,7 @@ private fun TestPlaybackSurface(
     createPlayer: (Context) -> ExoPlayer = koinInject<VideoPlayerFactory>()::create,
 ) {
     val playback = rememberViewerPlaybackState(item, createPlayer = createPlayer)
-    val filmstrip = rememberViewerFilmstripState(listOf(item), item.mediaId, {})
+    val filmstrip = rememberViewerFilmstripState(testSequence(listOf(item)), item.mediaId, {})
     playback.current?.let { controller ->
         Box(modifier) {
             TestVideoPage(item, controller, onToggleChrome)
@@ -740,4 +744,14 @@ private fun TestVideoPage(
         onSurfaceBoundsChange = {},
         playbackController = controller,
     )
+}
+
+
+@Composable
+private fun testSequence(items: List<MediaItem>): ViewerSequence {
+    val library = koinInject<MediaLibraryStore>()
+    return androidx.compose.runtime.remember(items) {
+        library.seed(items)
+        ViewerSequence(items.map { it.mediaId })
+    }
 }

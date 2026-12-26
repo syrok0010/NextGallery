@@ -1,5 +1,6 @@
 package com.syrok0010.nextgallery.feature.upload
 
+import com.syrok0010.nextgallery.app.library.MediaLibraryStore
 import com.syrok0010.nextgallery.router.AppNavigator
 import com.syrok0010.nextgallery.app.ui.TransfersScreen
 import com.syrok0010.nextgallery.R
@@ -22,7 +23,7 @@ import com.syrok0010.nextgallery.core.network.dav.DavFilePath
 import com.syrok0010.nextgallery.core.session.AccountCredentials
 import com.syrok0010.nextgallery.core.session.CredentialsStore
 import com.syrok0010.nextgallery.core.session.SessionStore
-import com.syrok0010.nextgallery.feature.library.MediaLibraryIndex
+import com.syrok0010.nextgallery.feature.library.seed
 import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -56,8 +57,8 @@ class UploadsRetryUiTest {
             override fun load() = account
             override fun save(credentials: AccountCredentials) = Unit
         })
-        val library = MediaLibraryIndex().apply {
-            publish(listOf(MediaItem(
+        val library = MediaLibraryStore().apply {
+            seed(listOf(MediaItem(
                 id, 1, "retry.jpg", "image/jpeg", null, null, null, null, null, null, null,
                 1, false, null, false, false,
                 MediaAssetRef.LocalContent("content://media/external/images/media/42", 1, 10),

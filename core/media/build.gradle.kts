@@ -7,7 +7,10 @@ kotlin {
     compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_11) }
 }
 
-dependencies { testImplementation(libs.junit) }
+dependencies {
+    api(libs.kotlinx.coroutines.core)
+    testImplementation(libs.junit)
+}
 
 java {
     sourceCompatibility = JavaVersion.VERSION_11

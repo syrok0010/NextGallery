@@ -103,7 +103,9 @@ class FilesDavClientTest {
                 assertEquals("PROPFIND", request.method)
                 assertEquals("0", request.headers["depth"])
                 assertTrue(request.body.decodeToString().contains("oc:fileid"))
-                assertTrue(request.body.decodeToString().contains("oc:checksums"))
+                assertFalse(request.body.decodeToString().contains("oc:checksums"))
+                fixture.client.verificationProperties(file)
+                assertTrue(fixture.requests.last().body.decodeToString().contains("oc:checksums"))
                 code = 404
                 assertNull(fixture.client.properties(file))
                 code = 403

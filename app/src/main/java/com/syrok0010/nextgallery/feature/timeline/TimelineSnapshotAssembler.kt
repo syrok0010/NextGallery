@@ -17,31 +17,9 @@ object TimelineSnapshotAssembler {
             config = config,
             days = days,
             slots = buildTimelineSlots(days, itemsByDay),
+            items = days.flatMap { itemsByDay[it.dayId].orEmpty() },
             loadedDayIds = loadedDayIds,
-
             totalMediaCountHint = days.sumOf { it.count },
-        )
-    }
-
-    /** Remove only known slots. Missing details for other days remain placeholders. */
-    internal fun withoutFiles(snapshot: TimelineSnapshot, fileIds: Set<Long>): TimelineSnapshot {
-        val removed = snapshot.items.filter { it.remoteFileId in fileIds }
-        if (removed.isEmpty()) return snapshot
-        val remaining = snapshot.items.filterNot { it.remoteFileId in fileIds }
-        val knownCounts = remaining.groupingBy { it.dayId }.eachCount()
-        val counts = removed.groupingBy { it.dayId }.eachCount()
-        val days = snapshot.days.mapNotNull { day ->
-            val count = maxOf(
-                day.count - counts.getOrDefault(day.dayId, 0),
-                knownCounts.getOrDefault(day.dayId, 0),
-            )
-            if (count > 0) day.copy(count = count) else null
-        }
-        return assemble(
-            snapshot.config,
-            days,
-            remaining,
-            snapshot.loadedDayIds.intersect(days.map { it.dayId }.toSet()),
         )
     }
 
@@ -77,44 +55,12 @@ object TimelineSnapshotAssembler {
     private fun MediaItem.hasMaterializedRemoteMetadata(): Boolean =
         remoteFileId != null && takenAtEpochSeconds != null
 
-    /** A day count says nothing about which files survived. Keep known details for incomplete
-     * days without marking them loaded, so the viewport still requests authoritative details.
-     */
-    internal fun refresh(previous: TimelineSnapshot?, fresh: TimelineSnapshot): TimelineSnapshot {
-        if (previous == null || previous.config?.timelinePath != fresh.config?.timelinePath) return fresh
-        val pending = fresh.days.mapTo(HashSet()) { it.dayId } - fresh.loadedDayIds
-        if (pending.isEmpty()) return fresh
-        val known = previous.items.filter { it.dayId in pending }
-        if (known.isEmpty()) return fresh
-        return fresh.withDetails(fresh.items, known, fresh.loadedDayIds)
-    }
-
-    fun mergeLoadedItems(
-        snapshot: TimelineSnapshot,
-        items: List<MediaItem>,
-        loadedDayIds: Set<Int>,
-    ): TimelineSnapshot = snapshot.withDetails(
-        items,
-        snapshot.items.filterNot { it.dayId in loadedDayIds },
-        snapshot.loadedDayIds + loadedDayIds,
-    )
-
-    /** Fresh metadata wins even when a file moved to a different day. */
-    private fun TimelineSnapshot.withDetails(
-        incoming: List<MediaItem>,
-        known: List<MediaItem>,
-        loaded: Set<Int>,
-    ): TimelineSnapshot {
-        val updated = incoming.mapTo(HashSet()) { it.remoteFileId }
-        val byDay = (incoming + known.filterNot { it.remoteFileId in updated }).groupBy { it.dayId }
-        return copy(slots = buildTimelineSlots(days, byDay), loadedDayIds = loaded)
-    }
-
     fun addSourceItems(snapshot: TimelineSnapshot, items: List<MediaItem>): TimelineSnapshot {
         if (items.isEmpty()) return snapshot
 
         val daysById = snapshot.days.associateBy { it.dayId }
         val currentSlotsByDay = snapshot.slots.groupBy { it.dayId }
+        val currentItemsByDay = snapshot.items.groupBy { it.dayId }
         val additionalItemsByDay = items.groupBy { it.dayId }
         val dayIds = (snapshot.days.map { it.dayId } + items.map { it.dayId })
             .distinct()
@@ -128,7 +74,7 @@ object TimelineSnapshotAssembler {
         }
         val mergedItemsByDay = dayIds.associateWith { dayId ->
             (
-                currentSlotsByDay[dayId].orEmpty().mapNotNull { it.mediaItem } +
+                currentItemsByDay[dayId].orEmpty() +
                     additionalItemsByDay[dayId].orEmpty()
                 ).sortedWith(
                 compareByDescending<MediaItem> { it.takenAtEpochSeconds }
@@ -136,13 +82,13 @@ object TimelineSnapshotAssembler {
             )
         }
         val placeholderCountsByDay = currentSlotsByDay.mapValues { (_, slots) ->
-            slots.count { it.mediaItem == null }
+            slots.count { it.mediaId == null }
         }
 
         return snapshot.copy(
             days = days,
             slots = buildTimelineSlots(days, mergedItemsByDay, placeholderCountsByDay),
-
+            items = mergedItemsByDay.values.flatten(),
             totalMediaCountHint = snapshot.totalMediaCountHint + items.size,
         )
     }

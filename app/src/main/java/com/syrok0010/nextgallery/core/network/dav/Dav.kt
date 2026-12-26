@@ -76,8 +76,15 @@ internal suspend fun <T : Any> NextcloudTransport.propfind(
     credentials: AccountCredentials,
     url: HttpUrl,
     depth: Int,
-    properties: RequestedFileProps = RequestedFileProps(),
     read: (InputStream) -> T,
+): T? = propfind(credentials, url, depth, read, RequestedFileProps())
+
+internal suspend fun <T : Any> NextcloudTransport.propfind(
+    credentials: AccountCredentials,
+    url: HttpUrl,
+    depth: Int,
+    read: (InputStream) -> T,
+    properties: RequestedFileProps,
 ): T? =
     withContext(Dispatchers.IO) {
         val request = authenticatedRequestBuilder(

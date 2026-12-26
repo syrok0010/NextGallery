@@ -1,5 +1,6 @@
 package com.syrok0010.nextgallery.feature.upload
 
+import com.syrok0010.nextgallery.app.library.MediaLibraryStore
 import com.syrok0010.nextgallery.core.transfer.EnqueueResult
 
 import com.syrok0010.nextgallery.core.media.TransferProgress
@@ -10,8 +11,9 @@ import com.syrok0010.nextgallery.core.network.dav.DavFilePath
 import com.syrok0010.nextgallery.core.network.dav.DavHttpException
 import java.io.IOException
 import com.syrok0010.nextgallery.core.session.*
-import com.syrok0010.nextgallery.feature.library.MediaLibraryIndex
+import com.syrok0010.nextgallery.feature.library.seed
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.*
 import org.junit.*
 import org.junit.Assert.*
@@ -26,7 +28,7 @@ class UploadQueueRuntimeTest {
     private lateinit var scope: CoroutineScope
     private lateinit var sessions: SessionStore
     private lateinit var queue: UploadQueue
-    private val library = MediaLibraryIndex()
+    private val library = MediaLibraryStore()
     private var stamp: SourceStamp? = SourceStamp(5, 10, 20)
     private var links = 0
     private val albums = mutableListOf<String>()
@@ -34,13 +36,13 @@ class UploadQueueRuntimeTest {
     private var transfers = 0
     private var albumAdds = true
     private var schedules = 0
-    private var restarts = 0
+    private val restarts = AtomicInteger()
     private val ids = listOf(MediaId("local-a"), MediaId("local-b"))
     private var processId = ""
 
     @Before fun setup() {
         context.deleteDatabase(dbName)
-        library.publish(ids.map(::media))
+        library.seed(ids.map(::media))
         open()
     }
 
@@ -60,7 +62,7 @@ class UploadQueueRuntimeTest {
                 link = { _, _, _, _ -> links++; true },
                 album = { _, job, _, recovered -> albums += job.album!!.name; albumRecovered += recovered; albumAdds },
             ),
-            {}, processId, { schedules++ }, { restarts++ },
+            {}, processId, { schedules++ }, { restarts.incrementAndGet() },
         )
     }
 
@@ -340,11 +342,15 @@ class UploadQueueRuntimeTest {
         assertTrue(queue.drain { _, _, _ -> throw IOException("offline") })
         waitFor { queue.paused.value }
 
-        queue.retryNow()
-        waitFor { restarts == 1 }
-        assertFalse(queue.paused.value)
+        // A second tap can arrive before the UI observes the end of the pause.
+        settled {
+            queue.retryNow()
+            queue.retryNow()
+        }
+        waitFor { !queue.paused.value }
+        assertEquals("Only one restart for the same pause", 1, restarts.get())
         settled { queue.retryNow() }
-        assertEquals("No second restart while the first one is pending", 1, restarts)
+        assertEquals("No second restart while the first one is pending", 1, restarts.get())
 
         // The early pass succeeds; nothing is left to retry.
         assertFalse(queue.drain(::transfer))

@@ -22,9 +22,11 @@ import java.io.FileOutputStream
 import java.time.Instant
 import java.time.LocalDate
 import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.flow.buffer
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -39,30 +41,30 @@ class AndroidMediaStoreReaderTest {
 
         val batches = reader.readBatches(batchSize = 2).toList()
 
-        assertEquals(listOf(2, 1), batches.map { it.metadata.size })
-        assertEquals(listOf(2, 3), batches.map { it.progress.indexedCount })
-        assertEquals(listOf(3, 3), batches.map { it.progress.totalCount })
+        val items = batches.flatMap { it.metadata }
+        assertEquals(listOf(0, 2, 1), batches.map { it.metadata.size })
+        assertEquals(listOf(0, 2, 3), batches.map { it.progress.indexedCount })
+        assertEquals(listOf(3, 3, 3), batches.map { it.progress.totalCount })
         assertEquals(
             listOf(
                 "content://media/external/images/media/30",
                 "content://media/external/video/media/20",
                 "content://media/external/images/media/10",
             ),
-            batches.flatMap { it.metadata }.map { it.contentUri },
+            items.map { it.contentUri },
         )
-        assertEquals(listOf(false, true, false), batches.flatMap { it.metadata }.map { it.isVideo })
+        assertEquals(listOf(false, true, false), items.map { it.isVideo })
         assertEquals(
             listOf(3_024, 4_032, 3_024),
-            batches.flatMap { it.metadata }.map { it.width },
+            items.map { it.width },
         )
         assertEquals(
             listOf(4_032, 3_024, 4_032),
-            batches.flatMap { it.metadata }.map { it.height },
+            items.map { it.height },
         )
-        assertEquals(
-            1_700_000_000L,
-            batches.first().metadata.first().captureEpochSeconds,
-        )
+        val first = items.first()
+        assertEquals(1_700_000_000L, first.captureEpochSeconds)
+        assertEquals("DCIM/Camera/", first.relativePath)
     }
 
     @Test
@@ -123,7 +125,9 @@ class AndroidMediaStoreReaderTest {
                     volumeVersions = { mapOf("external_primary" to version) },
                 )
                 suspend fun assertDates() {
-                    val images = reader().readBatches(3).toList().single().metadata.filterNot { it.isVideo }
+                    val images = reader().readBatches(3).toList()
+                        .flatMap { it.metadata }
+                        .filterNot { it.isVideo }
                     assertEquals(2, images.size)
                     images.forEach { image ->
                         assertEquals(epoch, image.captureEpochSeconds)
@@ -147,6 +151,35 @@ class AndroidMediaStoreReaderTest {
         } finally {
             jpeg.delete()
         }
+    }
+
+    @Test
+    fun emptyLibraryReportsOneCompletedScan() = runBlocking {
+        val provider = FixtureMediaProvider(rows = emptyList())
+        val reader = AndroidMediaStoreReader(ContentResolver.wrap(provider))
+
+        val batch = reader.readBatches(batchSize = 2).toList().single()
+
+        assertEquals(LocalMediaIndexProgress(0, 0), batch.progress)
+        assertTrue(batch.metadata.isEmpty())
+    }
+
+    @Test
+    fun disconnectingVolumePreventsPublishingACompleteScan() {
+        val provider = FixtureMediaProvider(rows = listOf(FixtureRow(30)))
+        val reader = AndroidMediaStoreReader(
+            ContentResolver.wrap(provider),
+            volumeVersions = {
+                if (provider.fileOpens.get() == 0) mapOf("external_primary" to "v1") else emptyMap()
+            },
+        )
+
+        val batches = mutableListOf<LocalMediaBatch>()
+        assertThrows(MediaStoreChangedDuringScanException::class.java) {
+            // Receive progress before the failing scan can cancel buffered emissions.
+            runBlocking { reader.readBatches(batchSize = 1).buffer(0).toList(batches) }
+        }
+        assertEquals(LocalMediaIndexProgress(0, 1), batches.single().progress)
     }
 
     @Test
@@ -184,6 +217,7 @@ class AndroidMediaStoreReaderTest {
                 CREATE TABLE files (
                     ${MediaStore.Files.FileColumns._ID} INTEGER PRIMARY KEY,
                     ${MediaStore.MediaColumns.VOLUME_NAME} TEXT,
+                    ${MediaStore.MediaColumns.RELATIVE_PATH} TEXT,
                     ${MediaStore.MediaColumns.GENERATION_MODIFIED} INTEGER,
                     ${MediaStore.Files.FileColumns.MEDIA_TYPE} INTEGER,
                     ${MediaStore.MediaColumns.DISPLAY_NAME} TEXT,
@@ -245,6 +279,7 @@ class AndroidMediaStoreReaderTest {
             val video = mediaType == VIDEO
             put(MediaStore.Files.FileColumns._ID, id)
             put(MediaStore.MediaColumns.VOLUME_NAME, "external_primary")
+            put(MediaStore.MediaColumns.RELATIVE_PATH, "DCIM/Camera/")
             put(MediaStore.Files.FileColumns.MEDIA_TYPE, mediaType)
             put(MediaStore.MediaColumns.DISPLAY_NAME, "media-$id")
             put(MediaStore.MediaColumns.MIME_TYPE, if (video) "video/mp4" else "image/jpeg")

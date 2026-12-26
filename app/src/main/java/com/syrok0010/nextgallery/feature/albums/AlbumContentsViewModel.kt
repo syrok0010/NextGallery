@@ -22,7 +22,7 @@ internal class AlbumContentsViewModel(
     val removing: StateFlow<Boolean> = albums.removing
     val departedIds: StateFlow<Set<MediaId>> = state
         .runningFold(DepartureTracker()) { tracker, current ->
-            val ids = current.items.mapTo(mutableSetOf()) { it.mediaId }
+            val ids = current.slots.mapNotNullTo(mutableSetOf()) { it.mediaId }
             DepartureTracker(
                 previous = ids,
                 departed = (tracker.departed + (tracker.previous - ids)) - ids,

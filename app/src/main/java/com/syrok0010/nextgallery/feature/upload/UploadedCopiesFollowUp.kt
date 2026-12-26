@@ -11,7 +11,7 @@ import com.syrok0010.nextgallery.core.session.AccountCredentials
  */
 internal class UploadedCopiesFollowUp(
     private val identities: MediaIdentityRegistry,
-    private val recordUpload: (String, Long) -> Unit,
+    private val recordUpload: suspend (String, Long) -> Unit,
 ) : UploadFollowUp {
     /** Without a server file id there is nothing exact to link. Linking again is harmless. */
     override suspend fun run(

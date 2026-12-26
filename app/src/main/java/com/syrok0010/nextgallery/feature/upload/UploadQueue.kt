@@ -89,7 +89,7 @@ internal class UploadQueue(
     /** Queues the phone-only objects among [mediaIds]; [album] gets them once they are uploaded. */
     suspend fun submit(mediaIds: Collection<MediaId>, album: UploadAlbum? = null): EnqueueResult =
         commands.withLock {
-            val index = library.state.value
+            val index = library.current.byId
             val files = mediaIds.distinct().mapNotNull { id -> index[id]?.let(::uploadSelection) }
             if (files.isEmpty()) return@withLock EnqueueResult.NothingToTransfer
             // A file that cannot be read now is still queued and then needs attention.
@@ -122,8 +122,8 @@ internal class UploadQueue(
     /** The user knows the server is reachable again and does not want to wait out the backoff. */
     fun retryNow() =
         command {
-            if (!paused.value) return@command
-            backoff.value = false
+            // The UI can still show the pause after another tap has claimed this retry.
+            if (!paused.value || !backoff.compareAndSet(true, false)) return@command
             try {
                 restart()
             } catch (cancelled: CancellationException) {

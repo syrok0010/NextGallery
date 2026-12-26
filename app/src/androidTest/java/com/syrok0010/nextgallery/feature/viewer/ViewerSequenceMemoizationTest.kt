@@ -13,12 +13,16 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.syrok0010.nextgallery.app.library.MediaLibraryStore
 import com.syrok0010.nextgallery.core.media.MediaAssetRef
 import com.syrok0010.nextgallery.core.media.MediaId
 import com.syrok0010.nextgallery.core.media.MediaItem
+import com.syrok0010.nextgallery.di.MediaTestContext
 import com.syrok0010.nextgallery.feature.collection.MediaSlot
 import com.syrok0010.nextgallery.feature.collection.MediaSlotKey
 import com.syrok0010.nextgallery.feature.collection.rememberViewerSequence
+import com.syrok0010.nextgallery.feature.library.rememberMediaItem
+import com.syrok0010.nextgallery.feature.library.seed
 import com.syrok0010.nextgallery.feature.timeline.MemoriesConfig
 import com.syrok0010.nextgallery.feature.timeline.TimelineDay
 import com.syrok0010.nextgallery.feature.timeline.TimelineSnapshot
@@ -63,7 +67,36 @@ class ViewerSequenceMemoizationTest {
         composeRule.waitForIdle()
 
         assertNotSame(initialSequence, currentSequence.get())
-        assertEquals(listOf(hydratedItem.mediaId), currentSequence.get().items.map { it.mediaId })
+        assertEquals(listOf(hydratedItem.mediaId), currentSequence.get().ids)
+    }
+
+    @Test
+    fun reusedPageNeverDisplaysThePreviousPhotoWhileWaitingForItsNewId() {
+        val first = mediaItem("first", 11)
+        val next = mediaItem("next", 22)
+        val store = MediaLibraryStore().apply { seed(listOf(first)) }
+        val requested = mutableStateOf(first.mediaId)
+        val rendered = mutableListOf<MediaItem?>()
+        composeRule.setContent {
+            MediaTestContext(store = store) {
+                val photo = rememberMediaItem(requested.value)
+                SideEffect { rendered.add(photo) }
+            }
+        }
+
+        composeRule.runOnIdle {
+            assertEquals(first, rendered.last())
+            rendered.clear()
+            requested.value = next.mediaId
+        }
+        composeRule.runOnIdle {
+            assertEquals(setOf<MediaItem?>(null), rendered.toSet())
+            store.seed(listOf(first, next))
+        }
+        composeRule.runOnIdle {
+            assertEquals(next, rendered.last())
+            assertEquals(setOf(next), rendered.filterNotNull().toSet())
+        }
     }
 
     @Test
@@ -88,45 +121,59 @@ class ViewerSequenceMemoizationTest {
         val observedCurrentMediaId = AtomicReference<MediaId>()
         val surfaceCompositions = ConcurrentHashMap<MediaId, Int>()
 
+        val observedName = AtomicReference<String>()
         composeRule.setContent {
-            val sequence = rememberViewerSequence(
-                slots = snapshotState.value.slots,
-            )
-            val state = rememberPagerState(
-                initialPage = checkNotNull(sequence.pageIndex(current.mediaId)),
-            ) { sequence.items.size }
-            SideEffect {
-                currentSequence.set(sequence)
-                pagerState.set(state)
-            }
-            LaunchedEffect(state.currentPage, sequence.items) {
-                observedCurrentMediaId.set(sequence.items[state.currentPage].mediaId)
-            }
-            HorizontalPager(
-                state = state,
-                key = sequence::pageKey,
-                modifier = Modifier.fillMaxSize(),
-            ) { page ->
-                val item = sequence.items[page]
-                DisposableEffect(item.mediaId) {
-                    surfaceCompositions.compute(item.mediaId) { _, count -> (count ?: 0) + 1 }
-                    onDispose { }
+            MediaTestContext(items = snapshotState.value.items) {
+                val sequence = rememberViewerSequence(
+                    slots = snapshotState.value.slots,
+                )
+                val state = rememberPagerState(
+                    initialPage = checkNotNull(sequence.pageIndex(current.mediaId)),
+                ) { sequence.ids.size }
+                SideEffect {
+                    currentSequence.set(sequence)
+                    pagerState.set(state)
                 }
-                Box(Modifier.fillMaxSize())
+                LaunchedEffect(state.currentPage, sequence.ids) {
+                    observedCurrentMediaId.set(sequence.ids[state.currentPage])
+                }
+                HorizontalPager(
+                    state = state,
+                    key = sequence::pageKey,
+                    modifier = Modifier.fillMaxSize(),
+                ) { page ->
+                    val item = sequence.ids[page]
+                    val photo = rememberMediaItem(item)
+                    SideEffect { if (item == current.mediaId) observedName.set(photo?.displayName) }
+                    DisposableEffect(item) {
+                        surfaceCompositions.compute(item) { _, count -> (count ?: 0) + 1 }
+                        onDispose { }
+                    }
+                    Box(Modifier.fillMaxSize())
+                }
             }
         }
         composeRule.waitForIdle()
         assertEquals(1, surfaceCompositions[current.mediaId])
+
+        val beforeMetadata = currentSequence.get()
+        composeRule.runOnIdle {
+            snapshotState.value = snapshot(first, current.copy(displayName = "updated.jpg"), last)
+        }
+        composeRule.waitForIdle()
+        assertSame(beforeMetadata, currentSequence.get())
+        assertEquals("updated.jpg", observedName.get())
 
         composeRule.runOnIdle {
             snapshotState.value = snapshot(last, first, mergedCurrent)
         }
         composeRule.waitUntil {
             pagerState.get().currentPage == 2 &&
-                currentSequence.get().items[pagerState.get().currentPage].mediaId == current.mediaId
+                currentSequence.get().ids[pagerState.get().currentPage] == current.mediaId
         }
 
-        assertEquals("merged-current.jpg", currentSequence.get().item(current.mediaId)?.displayName)
+        composeRule.waitForIdle()
+        assertEquals("merged-current.jpg", observedName.get())
         assertEquals(current.mediaId, observedCurrentMediaId.get())
         assertEquals(1, surfaceCompositions[current.mediaId])
     }
@@ -141,6 +188,7 @@ class ViewerSequenceMemoizationTest {
             )
         }
         return TimelineSnapshot(
+            items = mediaItems.filterNotNull(),
             config = MemoriesConfig(
                 version = "11.1.4",
                 timelinePath = "/Photos",

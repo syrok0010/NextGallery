@@ -2,8 +2,10 @@ package com.syrok0010.nextgallery.app.ui
 
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import com.syrok0010.nextgallery.R
 import com.syrok0010.nextgallery.core.session.AccountCredentials
@@ -34,7 +36,7 @@ class NextGalleryAppSignInTest {
                 rule.onAllNodesWithText(photosTitle).fetchSemanticsNodes().isNotEmpty() &&
                     rule.onAllNodesWithText(loginTitle).fetchSemanticsNodes().isEmpty()
             }
-            rule.onNodeWithText(photosTitle).assertIsDisplayed()
+            rule.onNodeWithTag("library_page:Photos").assertIsDisplayed().assertIsSelected()
         } finally {
             rule.runOnIdle { mounted.value = false }
             rule.waitForIdle()

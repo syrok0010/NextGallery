@@ -14,8 +14,8 @@ internal sealed interface MediaGridItem {
     }
 
     data class Slot(val slotIndex: Int, val slot: MediaSlot) : MediaGridItem {
-        override val key: String = slot.mediaItem
-            ?.let { "media:${it.mediaId.value}" }
+        override val key: String = slot.mediaId
+            ?.let { "media:${it.value}" }
             ?: "slot:${slot.key.dayId}:${slot.key.indexInDay}"
     }
 }

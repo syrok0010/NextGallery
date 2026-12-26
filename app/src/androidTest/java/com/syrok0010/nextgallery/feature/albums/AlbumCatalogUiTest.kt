@@ -8,11 +8,12 @@ import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.syrok0010.nextgallery.R
+import com.syrok0010.nextgallery.app.library.LocalIndexingOperations
+import com.syrok0010.nextgallery.app.library.MediaLibraryStore
 import com.syrok0010.nextgallery.app.ui.*
 import com.syrok0010.nextgallery.core.operation.OperationKind
 import com.syrok0010.nextgallery.core.ui.theme.NextGalleryTheme
 import com.syrok0010.nextgallery.feature.library.LocalLibraryStatus
-import com.syrok0010.nextgallery.feature.library.MediaLibraryIndex
 import com.syrok0010.nextgallery.feature.library.local.LocalMediaIndexProgress
 import com.syrok0010.nextgallery.router.AppNavigator
 import com.syrok0010.nextgallery.string
@@ -63,8 +64,8 @@ class AlbumCatalogUiTest {
     }
 
     @Test fun initialIndexingRendersThroughOperationStatusPillAndOpensPanel() {
-        val library = MediaLibraryIndex()
-        library.publishLocalOperation(
+        val library = MediaLibraryStore()
+        library.publishLocalStatus(
             LocalLibraryStatus(
                 hasAccess = true,
                 loading = true,
@@ -75,9 +76,12 @@ class AlbumCatalogUiTest {
                 ),
             ),
         )
+        lateinit var source: LocalIndexingOperations
         rule.setContent {
             NextGalleryTheme {
-                val operations = rememberOperationStatus(sources = listOf(library))
+                val scope = rememberCoroutineScope()
+                source = remember { LocalIndexingOperations(library.localStatus, scope) }
+                val operations = rememberOperationStatus(sources = listOf(source))
                 OperationStatusPill(
                     status = operations,
                     visible = true,
@@ -92,7 +96,7 @@ class AlbumCatalogUiTest {
         rule.onNodeWithTag("operation_status").performClick()
         rule.onNodeWithTag("operation_status_list").assertIsDisplayed()
 
-        val snapshot = library.operations.value.single()
+        val snapshot = source.operations.value.single()
         assertEquals(OperationKind.LocalIndexing, snapshot.kind)
         assertFalse(snapshot.blocksLogout)
     }

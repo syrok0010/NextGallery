@@ -50,15 +50,11 @@ class MediaScrollRestorationTest {
     }
 
     @Test fun `a merged copy of the object is the same object`() {
-        val local = anchor.withAsset(
-            MediaAssetRef.LocalContent("content://media/external/images/media/42", 1, 1),
-        )
-        val merged = anchor.withAsset(
-            MediaAssetRef.LocalFirst(
-                local = local.mediaItem!!.assetRef as MediaAssetRef.LocalContent,
-                remote = MediaAssetRef.MemoriesFile(42),
-            ),
-        )
+        val phone = MediaAssetRef.LocalContent("content://media/external/images/media/42", 1, 1)
+        val photo = media("anchor", anchor.dayId)
+        val local = listOf(photo.copy(assetRef = phone)).toMediaSlots().single()
+        val copies = MediaAssetRef.LocalFirst(phone, MediaAssetRef.MemoriesFile(42))
+        val merged = listOf(photo.copy(assetRef = copies)).toMediaSlots().single()
         val before = layout(local, measured = listOf(at(gridKey("anchor"), 1, top = -12)))
 
         assertEquals(
@@ -103,11 +99,7 @@ class MediaScrollRestorationTest {
     private fun at(key: String, index: Int, top: Int) =
         MeasuredGridItem(key, index, IntRect(0, top, 100, top + 100))
 
-    private fun MediaSlot.mediaId() = mediaItem!!.mediaId
+    private fun MediaSlot.mediaId() = requireNotNull(mediaId)
 
-    private fun MediaSlot.takenAt(seconds: Long) =
-        copy(mediaItem = mediaItem!!.copy(takenAtEpochSeconds = seconds))
-
-    private fun MediaSlot.withAsset(asset: MediaAssetRef) =
-        copy(mediaItem = mediaItem!!.copy(assetRef = asset))
+    private fun MediaSlot.takenAt(seconds: Long) = copy(takenAtEpochSeconds = seconds)
 }

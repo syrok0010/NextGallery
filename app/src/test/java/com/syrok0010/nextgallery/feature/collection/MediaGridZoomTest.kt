@@ -272,7 +272,7 @@ class MediaGridZoomTest {
             initialLevel = MediaGridZoomLevel.Months12,
         ) { harness ->
             var openedInViewer = false
-            val tappedItem = requireNotNull(slots[2].mediaItem)
+            val tappedItem = media(requireNotNull(slots[2].mediaId).value, slots[2].dayId)
             harness.state.onTileTap(
                 item = tappedItem,
                 selectionActive = false,
@@ -311,7 +311,7 @@ class MediaGridZoomTest {
         ) { harness ->
             var delegated = false
             harness.state.onTileTap(
-                item = requireNotNull(slots.first().mediaItem),
+                item = media(requireNotNull(slots.first().mediaId).value, slots.first().dayId),
                 selectionActive = true,
             ) { delegated = true }
 
@@ -331,7 +331,7 @@ class MediaGridZoomTest {
             initialLevel = MediaGridZoomLevel.Months12,
         ) { harness ->
             harness.state.onTileTap(
-                item = requireNotNull(slots.first().mediaItem),
+                item = media(requireNotNull(slots.first().mediaId).value, slots.first().dayId),
                 selectionActive = false,
             ) {}
             harness.sendFrameMs(0)
@@ -452,7 +452,7 @@ class MediaGridZoomTest {
         assertTrue(dayHeaders.all { it.fromY != null && it.toY == null })
         assertTrue(monthHeaders.all { it.fromY == null && it.toY != null })
 
-        val row1Cell = plan.cells.first { it.fromSlot?.mediaItem?.mediaId == MediaId("d2-0") }
+        val row1Cell = plan.cells.first { it.fromSlot?.mediaId == MediaId("d2-0") }
         assertTrue("Expected row 1 to move up as day gap collapses", row1Cell.toY < row1Cell.fromY)
     }
 

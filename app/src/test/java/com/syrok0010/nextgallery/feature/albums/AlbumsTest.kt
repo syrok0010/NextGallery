@@ -1,18 +1,20 @@
 package com.syrok0010.nextgallery.feature.albums
 
 import androidx.lifecycle.ViewModelStore
+import com.syrok0010.nextgallery.app.library.MediaLibraryStore
 import com.syrok0010.nextgallery.core.media.MediaAssetRef
 import com.syrok0010.nextgallery.core.media.MediaId
+import com.syrok0010.nextgallery.core.media.MediaItem
 import com.syrok0010.nextgallery.core.media.localCopy
 import com.syrok0010.nextgallery.core.media.remoteCopy
 import com.syrok0010.nextgallery.core.network.dav.DavFilePath
 import com.syrok0010.nextgallery.core.network.memories.MemoriesPhotoDto
 import com.syrok0010.nextgallery.core.session.AccountCredentials
-import com.syrok0010.nextgallery.feature.library.LocalLibraryStatus
-import com.syrok0010.nextgallery.feature.library.MediaLibraryIndex
-import com.syrok0010.nextgallery.feature.library.local.LocalMediaIndexProgress
-import com.syrok0010.nextgallery.feature.timeline.remote.toMediaItem
 import com.syrok0010.nextgallery.core.transfer.EnqueueResult
+import com.syrok0010.nextgallery.feature.library.LocalLibraryStatus
+import com.syrok0010.nextgallery.feature.library.local.LocalMediaIndexProgress
+import com.syrok0010.nextgallery.feature.library.seed
+import com.syrok0010.nextgallery.feature.timeline.remote.toMediaItem
 import com.syrok0010.nextgallery.feature.upload.UploadAlbum
 import com.syrok0010.nextgallery.feature.upload.UploadJob
 import com.syrok0010.nextgallery.feature.upload.UploadSelection
@@ -26,8 +28,8 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.awaitCancellation
-import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -51,8 +53,8 @@ class AlbumsTest {
     @Test fun `remote catalog failure preserves local folders and refresh recovers both`() = scenario { harness, scope ->
         var failRemote = true
         val localRefreshes = AtomicInteger()
-        val library = MediaLibraryIndex().apply {
-            publish(listOf(localFolderItem("cam-1", "external_primary", "DCIM/Camera/", 10)))
+        val library = MediaLibraryStore().apply {
+            seed(listOf(localFolderItem("cam-1", "external_primary", "DCIM/Camera/", 10)))
         }
         val albums = harness.albums(
             scope,
@@ -79,7 +81,7 @@ class AlbumsTest {
     }
 
     @Test fun `local indexing status exposes loading state in catalog and open folder`() = scenario { harness, scope ->
-        val library = MediaLibraryIndex()
+        val library = MediaLibraryStore()
         val albums = harness.albums(scope, library = library)
         val folder = AlbumLocation.Folder("external_primary", "Pictures/")
 
@@ -95,22 +97,22 @@ class AlbumsTest {
         assertTrue(catalogLoading.local.loading)
 
         val folderLoading = albums.observeContents(folder).first { it.loading }
-        assertTrue(folderLoading.items.isEmpty())
+        assertTrue(folderLoading.slots.isEmpty())
 
-        library.publish(listOf(localFolderItem("pic-1", "external_primary", "Pictures/", 20)))
+        library.seed(listOf(localFolderItem("pic-1", "external_primary", "Pictures/", 20)))
         library.publishLocalStatus(LocalLibraryStatus(hasAccess = true, loading = false))
 
         val catalogReady = albums.catalog.first { !it.local.loading && it.local.items.size == 1 }
         assertEquals("Pictures", catalogReady.local.items.single().name)
         val folderReady = albums.observeContents(folder).first { !it.loading && it.loaded == 1 }
-        assertEquals(listOf(MediaId("pic-1")), folderReady.items.map { it.mediaId })
+        assertEquals(listOf(MediaId("pic-1")), folderReady.slots.map { it.mediaId })
     }
 
     @Test fun `partial addition applies only confirmed ids and cancels an older in-flight read`() = scenario { harness, scope ->
         val started = CompletableDeferred<Unit>()
         val cancelled = CompletableDeferred<Unit>()
         val reads = AtomicInteger()
-        val library = MediaLibraryIndex().apply { publish(listOf(first, third)) }
+        val library = MediaLibraryStore().apply { seed(listOf(first, third)) }
         val albums = harness.albums(
             scope,
             library = library,
@@ -136,9 +138,9 @@ class AlbumsTest {
         val addition = requireNotNull(albums.prepareAddition(listOf(first.mediaId, third.mediaId)))
         assertTrue(albums.add(AlbumTarget.Existing(album, "album"), addition))
         cancelled.await()
-        val after = contents.first { !it.loading && it.items.any { item -> item.mediaId == first.mediaId } }
-        assertEquals(setOf(first.mediaId, second.mediaId), after.items.map { it.mediaId }.toSet())
-        assertFalse(after.items.any { it.mediaId == third.mediaId })
+        val after = contents.first { !it.loading && it.slots.any { item -> item.mediaId == first.mediaId } }
+        assertEquals(setOf(first.mediaId, second.mediaId), after.slots.map { it.mediaId }.toSet())
+        assertFalse(after.slots.any { it.mediaId == third.mediaId })
         assertEquals(2, albums.catalog.first { it.remote.items.singleOrNull()?.count == 2 }.remote.items.single().count)
         assertEquals(2, reads.get())
     }
@@ -146,7 +148,7 @@ class AlbumsTest {
     @Test fun `adding to an unopened album refreshes catalog without reading contents`() = scenario { harness, scope ->
         val reads = AtomicInteger()
         val refreshes = AtomicInteger()
-        val library = MediaLibraryIndex().apply { publish(listOf(first)) }
+        val library = MediaLibraryStore().apply { seed(listOf(first)) }
         val albums = harness.albums(
             scope,
             library = library,
@@ -215,7 +217,7 @@ class AlbumsTest {
         val canonical = first.copy(
             assetRef = MediaAssetRef.LocalFirst(requireNotNull(local.localCopy), requireNotNull(first.remoteCopy)),
         )
-        val library = MediaLibraryIndex().apply { publish(listOf(canonical)) }
+        val library = MediaLibraryStore().apply { seed(listOf(canonical)) }
         val reads = AtomicInteger()
         val albums = harness.albums(
             scope,
@@ -236,8 +238,8 @@ class AlbumsTest {
             AlbumUploadFollowUp(albums).run(harness.credentials, job, uploaded, false)
         }
         assertTrue(accepted)
-        val after = contents.first { it.items.size == 2 }
-        assertEquals(1L, after.items.single { it.mediaId == first.mediaId }.remoteFileId)
+        val after = contents.first { it.slots.size == 2 }
+        assertEquals(1L, library[requireNotNull(after.slots.single { it.mediaId == first.mediaId }.mediaId)]?.remoteFileId)
         assertEquals(1, reads.get())
     }
 
@@ -269,7 +271,7 @@ class AlbumsTest {
         // Album was closed, so upload does not fetch contents in the background.
         assertEquals(1, reads.get())
         val reopened = albums.observeContents(album).first { !it.loading && it.loaded == 1 }
-        assertEquals(listOf(first), reopened.items)
+        assertEquals(listOf(first.mediaId), reopened.slots.map { it.mediaId })
         assertEquals(2, reads.get())
     }
 
@@ -294,26 +296,60 @@ class AlbumsTest {
         contents.first { !it.loading && it.loaded == 2 }
         albums.refresh(album)
         val failed = contents.first { it.failed }
-        assertEquals(setOf(first.mediaId, second.mediaId), failed.items.map { it.mediaId }.toSet())
+        assertEquals(setOf(first.mediaId, second.mediaId), failed.slots.map { it.mediaId }.toSet())
         albums.refresh(album)
-        val empty = contents.first { !it.loading && !it.failed && it.items.isEmpty() }
+        val empty = contents.first { !it.loading && !it.failed && it.slots.isEmpty() }
         assertEquals(0, empty.total)
+    }
+
+    @Test fun `an album member is actionable as soon as it becomes visible`() = scenario { harness, scope ->
+        val library = MediaLibraryStore()
+        val page = CompletableDeferred<List<MediaItem>>()
+        val albums = harness.albums(
+            scope,
+            library = library,
+            remoteContents = { flowOf(AlbumContentsBatch(listOf(first), 1)) },
+            observeCopies = { page.complete(it) },
+        )
+        val contents = albums.observeContents(album)
+        val pending = contents.first { it.total == 1 }
+        assertTrue(pending.loading)
+        assertTrue(pending.slots.isEmpty())
+        library.seed(page.await())
+        val visible = contents.first { !it.loading }
+        assertEquals(first, library[requireNotNull(visible.slots.single().mediaId)])
+        assertTrue(albums.prepareAddition(listOf(first.mediaId)) != null)
+    }
+
+    @Test fun `cached membership follows the canonical identity and metadata by file id`() = scenario { harness, scope ->
+        val library = MediaLibraryStore()
+        val albums = harness.albums(
+            scope,
+            library = library,
+            remoteContents = { flowOf(AlbumContentsBatch(listOf(first), 1)) },
+        )
+        val contents = albums.observeContents(album)
+        assertEquals(first, library[requireNotNull(contents.first { !it.loading }.slots.single().mediaId)])
+        val linked = first.copy(mediaId = MediaId("canonical"), isFavorite = true)
+        library.seed(listOf(linked))
+        assertEquals(linked, library[requireNotNull(contents.first { !it.loading }.slots.single().mediaId)])
+        assertTrue(albums.prepareAddition(listOf(linked.mediaId)) != null)
     }
 
     @Test fun `completed read with mismatched total succeeds without failing`() = scenario { harness, scope ->
         val albums = harness.albums(
             scope,
-            remoteContents = { flowOf(AlbumContentsBatch(listOf(first), total = 2, loaded = 1)) },
+            remoteContents = { flowOf(AlbumContentsBatch(listOf(first), total = 2)) },
         )
         val state = albums.observeContents(album).first { !it.loading }
         assertFalse(state.failed)
-        assertEquals(listOf(first), state.items)
+        assertEquals(listOf(first.mediaId), state.slots.map { it.mediaId })
         assertEquals(1, state.total)
     }
 
     @Test fun `permission loss hides folder contents and gaining permission restores them`() = scenario { harness, scope ->
-        val library = MediaLibraryIndex().apply {
-            publish(listOf(localFolderItem("pic-1", "external_primary", "Pictures/", 10)))
+        val library = MediaLibraryStore().apply {
+            seed(listOf(localFolderItem("pic-1", "external_primary", "Pictures/", 10)))
             publishLocalStatus(LocalLibraryStatus(hasAccess = false))
         }
         val albums = harness.albums(
@@ -326,11 +362,11 @@ class AlbumsTest {
         contents.first { it.loaded == 1 }
         library.publishLocalStatus(LocalLibraryStatus(hasAccess = false))
         val blocked = contents.first { it.permissionRequired }
-        assertTrue(blocked.items.isEmpty())
+        assertTrue(blocked.slots.isEmpty())
     }
 
     @Test fun `empty folder clears permission requirement after full access is restored`() = scenario { harness, scope ->
-        val library = MediaLibraryIndex().apply {
+        val library = MediaLibraryStore().apply {
             publishLocalStatus(LocalLibraryStatus(hasAccess = true))
         }
         val albums = harness.albums(
@@ -343,7 +379,7 @@ class AlbumsTest {
         contents.first { it.permissionRequired }
         library.publishLocalStatus(LocalLibraryStatus(hasAccess = true))
         val restored = contents.first { !it.loading && !it.permissionRequired }
-        assertTrue(restored.items.isEmpty())
+        assertTrue(restored.slots.isEmpty())
         assertEquals(0, restored.total)
         assertFalse(restored.failed)
     }
@@ -351,7 +387,7 @@ class AlbumsTest {
     @Test fun `removing from an unopened album refreshes catalog without reading contents`() = scenario { harness, scope ->
         val reads = AtomicInteger()
         val refreshes = AtomicInteger()
-        val library = MediaLibraryIndex().apply { publish(listOf(first)) }
+        val library = MediaLibraryStore().apply { seed(listOf(first)) }
         val albums = harness.albums(
             scope,
             library = library,
@@ -401,14 +437,14 @@ class AlbumsTest {
         started.await()
         assertTrue(albums.removeMembers(album, "album", setOf(first.mediaId, second.mediaId)))
         cancelled.await()
-        val after = contents.first { !it.loading && it.items.map { item -> item.mediaId } == listOf(second.mediaId) }
+        val after = contents.first { !it.loading && it.slots.map { item -> item.mediaId } == listOf(second.mediaId) }
         assertEquals(1, after.total)
         val projected = albums.catalog.first { it.remote.items.singleOrNull()?.count == 1 }.remote.items.single()
         assertEquals(AlbumCover.Remote(2L, null), projected.cover)
     }
 
     @Test fun `consumeSucceeded clears succeeded addition while keeping failed removal`() = scenario { harness, scope ->
-        val library = MediaLibraryIndex().apply { publish(listOf(first, second)) }
+        val library = MediaLibraryStore().apply { seed(listOf(first, second)) }
         val albums = harness.albums(
             scope,
             library = library,
@@ -457,7 +493,7 @@ class AlbumsTest {
             assertEquals(0, reads.get())
             val departedCollector = scope.launch { ownedVm.departedIds.collect {} }
             try {
-                ownedVm.state.first { !it.loading && it.items.size == 2 }
+                ownedVm.state.first { !it.loading && it.slots.size == 2 }
                 assertTrue(ownedVm.removeMembers("album", listOf(first.mediaId)))
                 val departed = ownedVm.departedIds.first { first.mediaId in it }
                 assertEquals(setOf(first.mediaId), departed)
@@ -497,7 +533,7 @@ class AlbumsTest {
 
         albums.removeRemoteCopies(setOf(1L))
 
-        val after = contents.first { it.items.map { item -> item.mediaId } == listOf(second.mediaId) }
+        val after = contents.first { it.slots.map { item -> item.mediaId } == listOf(second.mediaId) }
         assertEquals(1, after.total)
         while (catalogReads.get() == before) delay(10)
         val projected = albums.catalog.first { it.remote.items.singleOrNull()?.count == 1 }.remote.items.single()
@@ -505,12 +541,49 @@ class AlbumsTest {
         assertEquals(0, localReads.get())
     }
 
+    @Test fun `album cover follows delayed publication and later metadata changes`() = scenario { harness, scope ->
+        val library = MediaLibraryStore()
+        val page = CompletableDeferred<List<MediaItem>>()
+        val albums = harness.albums(
+            scope,
+            library = library,
+            catalog = { RemoteAlbumsCatalog(listOf(summary.copy(cover = AlbumCover.Remote(1, "old")))) },
+            remoteContents = { flowOf(AlbumContentsBatch(listOf(first.copy(etag = "new")), 1)) },
+            observeCopies = { page.complete(it) },
+        )
+        albums.catalog.first { it.remote.items.size == 1 }
+        val contents = albums.observeContents(album)
+        contents.first { it.total == 1 }
+        albums.catalog.first { it.remote.items.single().count == 1 }
+        library.seed(page.await())
+        assertEquals("new", library[requireNotNull(contents.first { !it.loading }.slots.single().mediaId)]?.etag)
+        albums.catalog.first { it.remote.items.single().cover == AlbumCover.Remote(1, "new") }
+        library.seed(listOf(first.copy(etag = "updated")))
+        albums.catalog.first { it.remote.items.single().cover == AlbumCover.Remote(1, "updated") }
+    }
+
+    @Test fun `album collects membership across pages and deduplicates overlapping files`() = scenario { harness, scope ->
+        val albums = harness.albums(
+            scope,
+            remoteContents = {
+                flowOf(
+                    AlbumContentsBatch(listOf(first), 2),
+                    AlbumContentsBatch(listOf(second), 2),
+                    AlbumContentsBatch(listOf(second), 2),
+                )
+            },
+        )
+        val contents = albums.observeContents(album).first { !it.loading }
+        assertEquals(2, contents.loaded)
+        assertEquals(setOf(first.mediaId, second.mediaId), contents.slots.map { it.mediaId }.toSet())
+    }
+
     private class Harness {
         val credentials = AccountCredentials("https://cloud.example", "anna", "secret", "anna")
 
         fun albums(
             scope: CoroutineScope,
-            library: MediaLibraryIndex = MediaLibraryIndex().apply {
+            library: MediaLibraryStore = MediaLibraryStore().apply {
                 publishLocalStatus(LocalLibraryStatus(hasAccess = true))
             },
             catalog: suspend () -> RemoteAlbumsCatalog = { RemoteAlbumsCatalog(emptyList()) },
@@ -520,6 +593,7 @@ class AlbumsTest {
             enqueue: suspend (Collection<MediaId>, UploadAlbum) -> EnqueueResult = { ids, _ ->
                 EnqueueResult.Accepted(ids.size)
             },
+            observeCopies: (List<MediaItem>) -> Unit = library::observeAlbumForTest,
             refreshLocal: () -> Unit = {},
             remove: suspend (AlbumAddress, Set<Long>) -> AlbumRemovalBatch = { _, ids ->
                 AlbumRemovalBatch(ids, 0)
@@ -545,7 +619,9 @@ class AlbumsTest {
                 override suspend fun remove(album: AlbumAddress, fileIds: Set<Long>) =
                     remove(album, fileIds)
             }
-            return Albums(credentials, remote, library, scope, enqueue, refreshLocal)
+            return Albums(
+                credentials, remote, library, scope, enqueue, library.albumFiles(observeCopies), refreshLocal,
+            )
         }
     }
 

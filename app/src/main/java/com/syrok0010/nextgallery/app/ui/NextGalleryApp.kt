@@ -41,7 +41,6 @@ import androidx.navigation3.runtime.rememberNavBackStack
 import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
 import androidx.navigation3.ui.NavDisplay
 import com.syrok0010.nextgallery.R
-import com.syrok0010.nextgallery.app.library.LibraryPublicationStore
 import com.syrok0010.nextgallery.app.library.MediaLibraryCoordinator
 import com.syrok0010.nextgallery.core.session.SessionUiState
 import com.syrok0010.nextgallery.core.ui.theme.NextGalleryTheme
@@ -56,6 +55,8 @@ import com.syrok0010.nextgallery.router.NextGalleryRoute
 import com.syrok0010.nextgallery.router.applyNavigationCommand
 import com.syrok0010.nextgallery.router.normalizedBackStack
 import com.syrok0010.nextgallery.router.topLevelRouteFromContentKey
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import org.koin.androidx.compose.koinViewModel
 import org.koin.compose.koinInject
@@ -192,12 +193,13 @@ private fun AuthenticatedApp(navigator: AppNavigator, darkTheme: Boolean, onLogo
     // UI and external links share the same retained command queue.
     val navigationLifecycle = LocalLifecycleOwner.current.lifecycle
     val prewarmer = koinInject<LocalThumbnailPrewarmer>()
-    val publication = koinInject<LibraryPublicationStore>()
     val libraryIndex = koinInject<MediaLibraryIndex>()
-    LaunchedEffect(prewarmer, publication, libraryIndex, navigationLifecycle) {
+    LaunchedEffect(prewarmer, libraryIndex, navigationLifecycle) {
         navigationLifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             prewarmer.run(
-                items = publication.state.map { it.library.items },
+                items = libraryIndex.structures.map { it.timelineItems() }.flowOn(
+                    Dispatchers.Default,
+                ),
                 paused = libraryIndex.localStatus.map { it.loading },
             )
         }

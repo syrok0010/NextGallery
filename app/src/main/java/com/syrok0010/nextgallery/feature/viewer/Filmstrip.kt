@@ -1,8 +1,7 @@
 package com.syrok0010.nextgallery.feature.viewer
 
-import android.os.SystemClock
 import android.graphics.Bitmap
-import androidx.compose.runtime.DisposableEffect
+import android.os.SystemClock
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.Orientation
@@ -18,13 +17,15 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import com.syrok0010.nextgallery.feature.library.rememberMediaItem
 
 internal val FilmstripTileWidth = 34.dp
 internal val FilmstripTileHeight = 60.dp
@@ -46,7 +47,7 @@ internal fun Filmstrip(
     /** Paces seeks while scrubbing; a test passes its own clock, which it advances by hand. */
     uptimeMillis: () -> Long = SystemClock::uptimeMillis,
 ) {
-    val items = state.items
+    val items = state.ids
     if (items.isEmpty()) return
     val lazyListState = state.lazyListState
 
@@ -81,8 +82,9 @@ internal fun Filmstrip(
         ) {
             itemsIndexed(
                 items = items,
-                key = { _, item -> filmstripKey(item.mediaId) },
-            ) { index, item ->
+                key = { _, id -> filmstripKey(id) },
+            ) { index, id ->
+                val item = rememberMediaItem(id) ?: return@itemsIndexed
                 val isSelected = item.mediaId == state.currentMediaId
                 val isExpanded = item.mediaId == state.expandedVideo
                 val usesActiveSize = item.mediaId == state.activeSizeMediaId
@@ -92,7 +94,7 @@ internal fun Filmstrip(
                 if (item.isVideo) {
                     VideoFilmstripItem(
                         item = item,
-                        onClick = { state.click(item.mediaId) },
+                        onClick = { state.click(item) },
                         placement = VideoFilmstripPlacement(
                             expanded = isExpanded,
                             selected = isSelected,
@@ -112,7 +114,7 @@ internal fun Filmstrip(
                         item = item,
                         width = compactWidth,
                         height = height,
-                        onClick = { state.click(item.mediaId) },
+                        onClick = { state.click(item) },
                         modifier = itemModifier,
                     )
                 }

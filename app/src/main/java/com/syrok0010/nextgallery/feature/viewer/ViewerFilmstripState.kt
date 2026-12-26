@@ -23,27 +23,28 @@ import kotlinx.coroutines.launch
 
 /** Interaction belongs to the viewer; the row and its cancellable frame loaders may disappear. */
 internal class ViewerFilmstripState(
-    items: State<List<MediaItem>>,
+    sequence: State<ViewerSequence>,
     currentMediaId: State<MediaId?>,
     private val onSelected: State<(MediaId) -> Unit>,
     val lazyListState: LazyListState,
     private val scope: CoroutineScope,
 ) {
-    val items by items
+    private val sequence by sequence
+    val ids get() = sequence.ids
     val currentMediaId by currentMediaId
     var expandedVideo by mutableStateOf<MediaId?>(null)
         private set
     private var expansionSelection by mutableStateOf<MediaId?>(null)
-    private val itemsByKey by derivedStateOf { this.items.associateBy { filmstripKey(it.mediaId) } }
+    private val itemsByKey by derivedStateOf { ids.associateBy(::filmstripKey) }
 
     val scrollState = ScrollableState { lazyListState.dispatchRawDelta(it) }
     val isScrolling get() = scrollState.isScrollInProgress
     val expanded get() = expandedVideo != null
     val activeSizeMediaId get() = expansionSelection ?: currentMediaId
-    val currentPage get() = items.indexOfFirst { it.mediaId == currentMediaId }
+    val currentPage get() = currentMediaId?.let(sequence::pageIndex) ?: -1
 
     fun reconcileExpansion() {
-        if (expandedVideo?.let { itemsByKey[filmstripKey(it)] }?.isVideo != true) {
+        if (expandedVideo?.let { it in sequence } != true) {
             expandedVideo = null
             expansionSelection = null
         } else if (expansionSelection?.let { filmstripKey(it) } !in itemsByKey) {
@@ -55,8 +56,9 @@ internal class ViewerFilmstripState(
         if (filmstripKey(id) in itemsByKey && id != currentMediaId) onSelected.value(id)
     }
 
-    fun click(id: MediaId) {
-        val item = itemsByKey[filmstripKey(id)] ?: return
+    fun click(item: MediaItem) {
+        val id = item.mediaId
+        if (id !in sequence) return
         if (item.isVideo) {
             if (expandedVideo == id) {
                 expandedVideo = null
@@ -87,7 +89,7 @@ internal class ViewerFilmstripState(
                     abs(it.offset + it.size / 2 - center)
                 }
             } ?: return null
-        return itemsByKey[nearest.key]?.mediaId
+        return itemsByKey[nearest.key]
     }
 
     fun fraction(id: MediaId): Float {
@@ -99,10 +101,10 @@ internal class ViewerFilmstripState(
 
     fun movePlayhead(id: MediaId, fraction: Float) {
         scope.launch {
-            val index = items.indexOfFirst { it.mediaId == id }
+            val index = sequence.pageIndex(id) ?: return@launch
             val layout = lazyListState.layoutInfo
             val info = layout.visibleItemsInfo.firstOrNull { it.key == filmstripKey(id) }
-            if (index < 0 || info == null) return@launch
+            if (info == null) return@launch
             val center = (layout.viewportStartOffset + layout.viewportEndOffset) / 2f
             lazyListState.scrollToItem(index, (info.size * fraction - center).toInt())
         }
@@ -113,24 +115,20 @@ internal fun filmstripKey(id: MediaId) = "filmstrip:${id.value}"
 
 @Composable
 internal fun rememberViewerFilmstripState(
-    items: List<MediaItem>,
+    sequence: ViewerSequence,
     currentMediaId: MediaId?,
     onSelected: (MediaId) -> Unit,
     lazyListState: LazyListState = rememberLazyListState(
-        initialFirstVisibleItemIndex = items
-            .indexOfFirst { it.mediaId == currentMediaId }
-            .coerceAtLeast(
-                0,
-            ),
+        initialFirstVisibleItemIndex = currentMediaId?.let(sequence::pageIndex) ?: 0,
     ),
 ): ViewerFilmstripState {
     val scope = rememberCoroutineScope()
-    val latestItems = rememberUpdatedState(items)
+    val latestSequence = rememberUpdatedState(sequence)
     val latestCurrentMediaId = rememberUpdatedState(currentMediaId)
     val latestOnSelected = rememberUpdatedState(onSelected)
     val state = remember(lazyListState, scope) {
         ViewerFilmstripState(
-            latestItems,
+            latestSequence,
             latestCurrentMediaId,
             latestOnSelected,
             lazyListState,
@@ -149,7 +147,7 @@ internal fun rememberViewerFilmstripState(
             it >= 0
         }
     }
-    LaunchedEffect(state, items, centerPage) {
+    LaunchedEffect(state, sequence, centerPage) {
         if (centerPage != null) lazyListState.animateScrollToItem(centerPage)
     }
     return state

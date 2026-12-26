@@ -1,23 +1,24 @@
 package com.syrok0010.nextgallery.feature.upload
 
+import com.syrok0010.nextgallery.core.network.dav.ContentMatch
 import com.syrok0010.nextgallery.core.network.dav.CreateFileResult
 import com.syrok0010.nextgallery.core.network.dav.DavFilePath
 import com.syrok0010.nextgallery.core.network.dav.DavFileProperties
+import com.syrok0010.nextgallery.core.network.dav.DavSha256Verifier
 import com.syrok0010.nextgallery.core.network.dav.FilesDavClient
+import com.syrok0010.nextgallery.core.network.dav.LocalFileContent
+import com.syrok0010.nextgallery.core.network.dav.LocalLengthChanged
 import com.syrok0010.nextgallery.core.network.dav.ReadFileResult
+import com.syrok0010.nextgallery.core.network.dav.sameVersionAs
 import java.io.InputStream
-import java.security.MessageDigest
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.withContext
-import okio.ByteString.Companion.toByteString
 import okio.buffer
 import okio.source
 
 /** One queue pass. Only a digest returned by our own PATCH can vouch for a stored checksum. */
 internal class UploadPlacement {
-    private val verified = mutableSetOf<DavFileProperties>()
+    private val verifier = DavSha256Verifier()
 
     /**
      * Puts [selection] at [path] or, while that name holds a different file, at the first free
@@ -37,7 +38,7 @@ internal class UploadPlacement {
         create: suspend (DavFilePath) -> CreateFileResult,
         openLocal: () -> InputStream,
     ): UploadedFile? {
-        val local = LocalFile(length, openLocal)
+        val local = LocalFileContent(length, openLocal)
         var index = 1
         var changes = 0
         while (index <= MAX_NAMES) {
@@ -48,7 +49,7 @@ internal class UploadPlacement {
                     segments = path.segments.dropLast(1) + neighbourName(path.name, index),
                 )
             }
-            val existing = dav.properties(candidate)
+            val existing = dav.verificationProperties(candidate)
             val outcome = if (existing == null) {
                 when (val created = create(candidate)) {
                     is CreateFileResult.Created ->
@@ -77,7 +78,7 @@ internal class UploadPlacement {
         dav: FilesDavClient,
         path: DavFilePath,
         remote: DavFileProperties,
-        local: LocalFile,
+        local: LocalFileContent,
     ): Existing {
         if (local.length >= 0L && remote.size != null && remote.size != local.length) {
             return Existing.Different
@@ -85,25 +86,16 @@ internal class UploadPlacement {
         // Without both we cannot tie the result to the object we would link.
         val id = remote.fileId ?: throw UploadException(UploadProblem.Unexpected)
         val etag = remote.etag ?: throw UploadException(UploadProblem.Unexpected)
-        val digest = when {
-            local.length < 0L || remote.size == null -> null
-
-            remote in verified -> remote.sha256
-
-            else -> when (val result = dav.recalculateSha256(path, etag)) {
-                ReadFileResult.Changed -> return Existing.Changed
-                is ReadFileResult.Read -> result.value
-            }
+        val match = try {
+            verifier.compare(dav, path, remote, local)
+        } catch (_: LocalLengthChanged) {
+            throw UploadException(UploadProblem.Source)
         }
-
-        if (digest != null) {
-            val same = local.sha256() == digest
-            val current = dav.properties(path)
-            if (!remote.sameVersion(current)) return Existing.Changed
-            if (current?.sha256 == digest) {
-                verified += current
-                return if (same) Existing.Same(id) else Existing.Different
-            }
+        when (match) {
+            ContentMatch.Same -> return Existing.Same(id)
+            ContentMatch.Different -> return Existing.Different
+            ContentMatch.Changed -> return Existing.Changed
+            ContentMatch.Unavailable -> Unit
         }
 
         val read = dav.readFile(path, etag) { stream ->
@@ -113,35 +105,9 @@ internal class UploadPlacement {
             ReadFileResult.Changed -> return Existing.Changed
             is ReadFileResult.Read -> read.value
         }
-        if (!remote.sameVersion(dav.properties(path))) return Existing.Changed
+        if (!remote.sameVersionAs(dav.verificationProperties(path))) return Existing.Changed
         return if (same) Existing.Same(id) else Existing.Different
     }
-}
-
-private fun DavFileProperties.sameVersion(other: DavFileProperties?): Boolean =
-    other != null && fileId == other.fileId && etag == other.etag && size == other.size
-
-/** Hash at most once per placement, even when several neighbours have the same size. */
-private class LocalFile(val length: Long, val open: () -> InputStream) {
-    private var digest: String? = null
-
-    suspend fun sha256(): String =
-        digest ?: withContext(Dispatchers.IO) {
-            val hash = MessageDigest.getInstance("SHA-256")
-            val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-            var total = 0L
-            open().use { input ->
-                while (true) {
-                    ensureActive()
-                    val count = input.read(buffer)
-                    if (count < 0) break
-                    hash.update(buffer, 0, count)
-                    total += count
-                }
-            }
-            if (total != length) throw UploadException(UploadProblem.Source)
-            hash.digest().toByteString().hex().also { digest = it }
-        }
 }
 
 /** `IMG_1.jpg` → `IMG_1 (2).jpg`; a leading dot is part of the name, not an extension. */

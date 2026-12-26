@@ -3,8 +3,9 @@ package com.syrok0010.nextgallery.di
 import android.content.Context
 import android.provider.MediaStore
 import coil3.ImageLoader
-import com.syrok0010.nextgallery.app.library.LibraryPublicationStore
+import com.syrok0010.nextgallery.app.library.LocalIndexingOperations
 import com.syrok0010.nextgallery.app.library.MediaLibraryCoordinator
+import com.syrok0010.nextgallery.app.library.MediaLibraryStore
 import com.syrok0010.nextgallery.app.library.TimelineProjectionStore
 import com.syrok0010.nextgallery.core.database.NextGalleryDatabase
 import com.syrok0010.nextgallery.core.database.RoomMediaIdentityRegistry
@@ -56,6 +57,7 @@ import com.syrok0010.nextgallery.feature.library.local.LocalMediaProjectionRepos
 import com.syrok0010.nextgallery.feature.library.local.LocalMediaProjectionStore
 import com.syrok0010.nextgallery.feature.library.local.LocalMediaReader
 import com.syrok0010.nextgallery.feature.library.local.LocalMediaSource
+import com.syrok0010.nextgallery.feature.timeline.CloudCatalog
 import com.syrok0010.nextgallery.feature.timeline.persistence.TimelineCacheRepository
 import com.syrok0010.nextgallery.feature.timeline.remote.MemoriesFiles
 import com.syrok0010.nextgallery.feature.timeline.remote.MemoriesRepository
@@ -115,11 +117,20 @@ internal fun authenticatedModule() =
             scoped<MemoriesAlbums>() bind RemoteAlbums::class
             scoped<LocalMediaPermissionCoordinator>()
             scoped<MemoriesFiles>()
+            scoped {
+                CloudCatalog(
+                    get(),
+                    get<MemoriesRepository>(),
+                    get(),
+                    get<MediaLibraryStore>(),
+                )
+            }
             scoped { UploadSource(get<Context>().contentResolver) }
             scoped {
                 Albums(
                     credentials = get(),
                     remote = get(),
+                    files = get<MediaLibraryStore>(),
                     library = get(),
                     scope = get(),
                     enqueueUploads = { ids, album -> get<UploadQueue>().submit(ids, album) },
@@ -140,9 +151,14 @@ internal fun authenticatedModule() =
             scoped<OperationStatusSource>(
                 named<MediaDeletionRepository>(),
             ) { get<MediaDeletionRepository>() }
-            scoped<MediaLibraryIndex>()
-            scoped<OperationStatusSource>(named<MediaLibraryIndex>()) { get<MediaLibraryIndex>() }
-            scoped<LibraryPublicationStore>()
+            scoped {
+                MediaLibraryStore(
+                    get<MediaIdentityRegistry>().bindings,
+                )
+            } bind MediaLibraryIndex::class
+            scoped<OperationStatusSource>(named<LocalIndexingOperations>()) {
+                LocalIndexingOperations(get<MediaLibraryIndex>().localStatus, get())
+            }
             scoped<TimelineProjectionStore>()
             scoped { create(::libraryCoordinator) }
             scoped<LocalMediaReader> { create(::mediaReader) }
@@ -229,7 +245,7 @@ private fun capabilitiesClient(transport: NextcloudTransport, credentials: Accou
     NextcloudCapabilitiesClient(transport) { credentials }
 private fun uploadQueue(
     credentials: AccountCredentials,
-    library: MediaLibraryIndex,
+    library: MediaLibraryStore,
     scope: CoroutineScope,
     journal: UploadJournal,
     source: UploadSource,
@@ -292,16 +308,14 @@ private fun mediaDownload(
     schedule = { DownloadWorker.schedule(context) },
 )
 private fun libraryCoordinator(
-    library: MediaLibraryIndex,
-    credentials: AccountCredentials,
-    remote: MemoriesRepository,
+    library: MediaLibraryStore,
+    cloud: CloudCatalog,
     local: LocalMediaSource,
     permissions: LocalMediaPermissionCoordinator,
     albums: Albums,
 ) = MediaLibraryCoordinator(
     library,
-    credentials,
-    remote,
+    cloud,
     local,
     permissions.mode,
     albums::removeRemoteCopies,

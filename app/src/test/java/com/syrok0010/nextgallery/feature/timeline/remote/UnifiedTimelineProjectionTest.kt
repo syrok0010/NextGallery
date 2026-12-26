@@ -1,11 +1,15 @@
 package com.syrok0010.nextgallery.feature.timeline.remote
 
+import com.syrok0010.nextgallery.app.library.TimelineSnapshotProjection
 import com.syrok0010.nextgallery.core.media.MediaAssetRef
 import com.syrok0010.nextgallery.core.media.MediaId
 import com.syrok0010.nextgallery.core.media.MediaItem
-import com.syrok0010.nextgallery.feature.library.projectMediaLibrary
-import com.syrok0010.nextgallery.app.library.TimelineSnapshotProjection
+import com.syrok0010.nextgallery.core.media.MediaSourceIdentity
+import com.syrok0010.nextgallery.core.media.MediaSourceKind
 import com.syrok0010.nextgallery.core.media.hasRemoteCopy
+import com.syrok0010.nextgallery.core.media.mediaIdentityCandidate
+import com.syrok0010.nextgallery.feature.library.projectMediaLibrary
+import com.syrok0010.nextgallery.feature.timeline.CloudCatalogState
 import com.syrok0010.nextgallery.feature.timeline.MemoriesConfig
 import com.syrok0010.nextgallery.feature.timeline.TimelineDay
 import com.syrok0010.nextgallery.feature.timeline.TimelineSnapshot
@@ -32,7 +36,7 @@ class UnifiedTimelineProjectionTest {
     fun `cloud copy joins only one of two local duplicates`() = runBlocking {
         val first = localItem(MediaId("first"), "same", contentUri = "content://images/1")
         val second = localItem(MediaId("second"), "same", contentUri = "content://images/2")
-        val remote = remoteItem(MediaId("remote"), "same")
+        val remote = remoteItem(MediaId("remote"), "same").indexedAfter(first, second)
 
         val items = requireNotNull(project(listOf(first, second), remoteSnapshot(remote))).items
 
@@ -64,7 +68,7 @@ class UnifiedTimelineProjectionTest {
     @Test
     fun `shared alias publishes one item with local identity bytes and Memories metadata`() = runBlocking {
         val local = localItem(mediaId = MediaId("local-published"), auid = "shared-auid")
-        val remote = remoteItem(mediaId = MediaId("remote-generated"), auid = "shared-auid")
+        val remote = remoteItem(mediaId = MediaId("remote-generated"), auid = "shared-auid").indexedAfter(local)
         val remoteSnapshot = TimelineSnapshotAssembler.assemble(
             config = memoriesConfig(),
             days = listOf(TimelineDay(remote.dayId, 1)),
@@ -109,7 +113,7 @@ class UnifiedTimelineProjectionTest {
             mediaId = MediaId("remote-generated"),
             auid = "remote-auid",
             buid = "shared-buid",
-        )
+        ).indexedAfter(local)
 
         val snapshot = requireNotNull(project(listOf(local), remoteSnapshot(remote)))
 
@@ -134,7 +138,7 @@ class UnifiedTimelineProjectionTest {
             mediaId = MediaId("remote-separate"),
             auid = "first-auid",
             buid = "second-buid",
-        )
+        ).indexedAfter(first, second)
         val remoteSnapshot = TimelineSnapshotAssembler.assemble(
             config = memoriesConfig(),
             days = listOf(TimelineDay(conflictingRemote.dayId, 1)),
@@ -154,7 +158,7 @@ class UnifiedTimelineProjectionTest {
     @Test
     fun `day details loaded later join the local copy already on screen`() = runBlocking {
         val local = localItem(mediaId = MediaId("local-published"), auid = "shared-auid")
-        val remote = remoteItem(mediaId = MediaId("remote-generated"), auid = "shared-auid")
+        val remote = remoteItem(mediaId = MediaId("remote-generated"), auid = "shared-auid").indexedAfter(local)
         val remoteIndex = TimelineSnapshotAssembler.assemble(
             config = memoriesConfig(),
             days = listOf(TimelineDay(remote.dayId, 1)),
@@ -163,8 +167,10 @@ class UnifiedTimelineProjectionTest {
         assertEquals(listOf(local.mediaId), requireNotNull(project(listOf(local), null)).items.map { it.mediaId })
         assertEquals(listOf(local.mediaId), requireNotNull(project(listOf(local), remoteIndex)).items.map { it.mediaId })
 
-        val withDetails = TimelineSnapshotAssembler.mergeLoadedItems(remoteIndex, listOf(remote), setOf(remote.dayId))
-        val merged = requireNotNull(project(listOf(local), withDetails))
+        val withDetails = CloudCatalogState().refresh(remoteIndex).loadDays(listOf(remote), setOf(remote.dayId))
+        val merged = requireNotNull(TimelineSnapshotProjection.project(
+            withDetails.timeline, projectMediaLibrary(listOf(local), listOf(remote)),
+        ))
 
         val item = merged.items.single()
         assertEquals(local.mediaId, item.mediaId)
@@ -232,9 +238,21 @@ class UnifiedTimelineProjectionTest {
         assertEquals(setOf(200, 300), snapshot.loadedDayIds)
     }
 
+    private suspend fun MediaItem.indexedAfter(vararg locals: MediaItem): MediaItem {
+        val registry = InMemoryMediaIdentityRegistry()
+        registry.resolve(locals.map { item ->
+            val uri = (item.assetRef as MediaAssetRef.LocalContent).contentUri
+            val key = MediaSourceIdentity(MediaSourceKind.Local, uri)
+            mediaIdentityCandidate(key, item.mediaId, item.auid, item.buid)
+        })
+        val key = MediaSourceIdentity(MediaSourceKind.Memories, remoteFileId.toString())
+        val result = registry.resolve(listOf(mediaIdentityCandidate(key, mediaId, auid, buid)))
+        return copy(mediaId = result.mediaIds.getValue(key))
+    }
+
     /** What the timeline shows: the canonical library laid over the remote day index. */
     private suspend fun project(local: List<MediaItem>, remote: TimelineSnapshot?): TimelineSnapshot? =
-        TimelineSnapshotProjection.project(remote, projectMediaLibrary(local, remote?.items.orEmpty()))
+        TimelineSnapshotProjection.project(remote?.let { CloudCatalogState().refresh(it).timeline }, projectMediaLibrary(local, remote?.items.orEmpty()))
 
     private fun localItem(
         mediaId: MediaId,

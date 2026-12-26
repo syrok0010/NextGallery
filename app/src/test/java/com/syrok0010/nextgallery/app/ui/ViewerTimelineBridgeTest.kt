@@ -25,11 +25,11 @@ class ViewerTimelineBridgeTest {
         val slots = members.toMediaSlots()
         assertEquals(listOf(0, 1, 0), slots.map { it.indexInDay })
         assertEquals(listOf(DAY_ID, DAY_ID, DAY_ID - 1), slots.map { it.dayId })
-        assertEquals(members, slots.toViewerSequence().items)
+        assertEquals(members.map { it.mediaId }, slots.toViewerSequence().ids)
         val enriched = second.copy(displayName = "canonical.jpg")
         val updated = listOf(first, enriched, yesterday).toMediaSlots().toViewerSequence()
-        assertSame(enriched, updated.item(second.mediaId))
-        assertEquals(members.map { it.mediaId }, updated.items.map { it.mediaId })
+        assertEquals(1, updated.pageIndex(second.mediaId))
+        assertEquals(members.map { it.mediaId }, updated.ids)
     }
 
     @Test fun `prefetch uses timeline slots with placeholders and excludes orphan media`() {
@@ -53,7 +53,7 @@ class ViewerTimelineBridgeTest {
     fun `timeline without slots gives an empty sequence`() {
         val sequence = emptyList<MediaSlot>().toViewerSequence()
 
-        assertEquals(emptyList<MediaItem>(), sequence.items)
+        assertEquals(emptyList<MediaId>(), sequence.ids)
     }
 
     @Test
@@ -63,11 +63,9 @@ class ViewerTimelineBridgeTest {
 
         val sequence = snapshot(first, null, second)
             .slots
-            .map {
-                MediaSlot(it.key, it.dayId, it.indexInDay, it.mediaItem)
-            }.toViewerSequence()
+            .toViewerSequence()
 
-        assertEquals(listOf(first, second), sequence.items)
+        assertEquals(listOf(first.mediaId, second.mediaId), sequence.ids)
         assertEquals(0, sequence.pageIndex(first.mediaId))
         assertEquals(1, sequence.pageIndex(second.mediaId))
         assertEquals(
@@ -88,7 +86,7 @@ class ViewerTimelineBridgeTest {
 
         val updated = snapshot(last, current, first).slots.toViewerSequence()
 
-        assertEquals(listOf(last, current, first), updated.items)
+        assertEquals(listOf(last.mediaId, current.mediaId, first.mediaId), updated.ids)
         assertEquals(1, updated.pageIndex(current.mediaId))
     }
 
@@ -102,11 +100,9 @@ class ViewerTimelineBridgeTest {
 
         val sequence = snapshot(first, null, second)
             .slots
-            .map {
-                MediaSlot(it.key, it.dayId, it.indexInDay, it.mediaItem)
-            }.toViewerSequence()
+            .toViewerSequence()
 
-        assertEquals(listOf(first.mediaId, second.mediaId), sequence.items.map { it.mediaId })
+        assertEquals(listOf(first.mediaId, second.mediaId), sequence.ids)
     }
 
     @Test
@@ -125,7 +121,7 @@ class ViewerTimelineBridgeTest {
         )
 
         val updated = snapshot(merged).slots.toViewerSequence()
-        assertSame(merged, updated.item(current.mediaId))
+        assertEquals(0, updated.pageIndex(current.mediaId))
         assertEquals(current.mediaId.value, updated.pageKey(0))
     }
 
@@ -139,6 +135,7 @@ class ViewerTimelineBridgeTest {
             )
         }
         return TimelineSnapshot(
+            items = mediaItems.filterNotNull(),
             config = MemoriesConfig(
                 version = "11.1.4",
                 timelinePath = "/Photos",

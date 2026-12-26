@@ -100,9 +100,12 @@ class LibraryHubTest {
         assertEquals("Dock capsules must share the same top edge", nav.top, capsule.top, 0.5f)
 
         val tab = rule.onNodeWithTag("library_page:Photos").fetchSemanticsNode().boundsInRoot
-        val icon = rule.onNodeWithTag("library_page_icon:Photos").fetchSemanticsNode().boundsInRoot
+        val icon = rule
+            .onNodeWithTag("library_page_icon:Photos", useUnmergedTree = true)
+            .fetchSemanticsNode()
+            .boundsInRoot
         val label = rule
-            .onNodeWithText(string(R.string.library_photos))
+            .onNodeWithText(string(R.string.library_photos), useUnmergedTree = true)
             .fetchSemanticsNode()
             .boundsInRoot
         assertTrue("The navigation icon must be above its label", icon.bottom <= label.top)

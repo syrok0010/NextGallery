@@ -1,29 +1,13 @@
 package com.syrok0010.nextgallery.feature.library
 
-import com.syrok0010.nextgallery.R
-import com.syrok0010.nextgallery.core.media.MediaAssetRef
 import com.syrok0010.nextgallery.core.media.MediaId
-import com.syrok0010.nextgallery.core.media.MediaIdentityRegistry
 import com.syrok0010.nextgallery.core.media.MediaItem
-import com.syrok0010.nextgallery.core.media.MediaSourceIdentity
-import com.syrok0010.nextgallery.core.media.MediaSourceKind
-import com.syrok0010.nextgallery.core.media.localCopy
-import com.syrok0010.nextgallery.core.media.mediaIdentityCandidate
-import com.syrok0010.nextgallery.core.media.remoteCopy
-import com.syrok0010.nextgallery.core.network.memories.MemoriesPhotoDto
-import com.syrok0010.nextgallery.core.operation.OperationKind
-import com.syrok0010.nextgallery.core.operation.OperationStatusSnapshot
-import com.syrok0010.nextgallery.core.operation.OperationStatusSource
-import com.syrok0010.nextgallery.core.ui.uiText
 import com.syrok0010.nextgallery.feature.library.local.LocalMediaIndexProgress
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.serialization.json.JsonElement
-import kotlinx.serialization.json.booleanOrNull
-import kotlinx.serialization.json.intOrNull
-import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 
-/** Indexing state of the single device-wide MediaStore scan published alongside [MediaLibraryIndex.state]. */
 internal data class LocalLibraryStatus(
     val hasAccess: Boolean = false,
     val loading: Boolean = false,
@@ -32,210 +16,17 @@ internal data class LocalLibraryStatus(
     val failed: Boolean = false,
 )
 
-/**
- * Session-scoped catalog of known media objects keyed by [MediaId].
- *
- * Combines the reconciled library publication (device index + hydrated timeline days) with
- * remote copies observed in other collections (such as albums) so every feature can resolve
- * any visible [MediaId] and its merged copies from one place.
- */
-internal class MediaLibraryIndex : OperationStatusSource {
-    private data class Snapshot(
-        val published: Map<MediaId, MediaItem> = emptyMap(),
-        val observedRemote: Map<MediaId, MediaItem> = emptyMap(),
-    ) {
-        val items: Map<MediaId, MediaItem> = mergeCatalog(published, observedRemote)
-    }
+/** Read-only view shared by albums and operations, independent of the timeline layout. */
+internal interface MediaLibraryIndex {
+    val current: CanonicalMediaLibrary
+    val changes: Flow<CanonicalMediaLibrary>
+    val localStatus: StateFlow<LocalLibraryStatus>
 
-    private var snapshot = Snapshot()
-    private val mutableState = MutableStateFlow<Map<MediaId, MediaItem>>(emptyMap())
-    private val mutableLocalStatus = MutableStateFlow(LocalLibraryStatus())
-    private val mutableOperations = MutableStateFlow<List<OperationStatusSnapshot>>(emptyList())
-    val state = mutableState.asStateFlow()
-    val localStatus = mutableLocalStatus.asStateFlow()
-    override val operations = mutableOperations.asStateFlow()
+    val structures: Flow<CanonicalMediaLibrary>
 
-    operator fun get(mediaId: MediaId): MediaItem? = state.value[mediaId]
+    fun observe(id: MediaId): Flow<MediaItem?> = changes.map { it.byId[id] }.distinctUntilChanged()
 
-    fun findByRemoteFileId(fileId: Long): MediaItem? =
-        state.value.values.firstOrNull { it.remoteFileId == fileId }
+    operator fun get(mediaId: MediaId): MediaItem? = current.byId[mediaId]
 
-    internal fun publish(items: List<MediaItem>) =
-        update {
-            copy(published = items.associateBy { it.mediaId })
-        }
-
-    /** Album observations change copies, not the membership or dates of timeline slots. */
-    internal fun applyIndexedCopies(library: CanonicalMediaLibrary): CanonicalMediaLibrary {
-        val current = synchronized(this) { snapshot }
-        if (current.observedRemote.isEmpty()) return library
-        val items = library.items.map { item ->
-            val copies = current.items[item.mediaId]?.assetRef as? MediaAssetRef.LocalFirst ?: return@map item
-            if (item.assetRef != copies.local) return@map item
-            item.copy(assetRef = copies)
-        }
-        return library.copy(items = items)
-    }
-
-    internal fun publishLocalStatus(status: LocalLibraryStatus) {
-        mutableLocalStatus.value = status
-    }
-
-    internal fun publishLocalOperation(status: LocalLibraryStatus?) {
-        mutableOperations.value = status?.toOperationSnapshots().orEmpty()
-    }
-
-    override fun consumeSucceeded() {}
-
-    override fun consumeAll() {}
-
-    /** A successful upload already identifies both copies, before Memories indexes the file. */
-    @Synchronized
-    internal fun recordUpload(uri: String, fileId: Long) {
-        val local = state.value.values.firstOrNull { it.localCopy?.contentUri == uri } ?: return
-        if (local.remoteFileId != null) return
-        observeRemote(listOf(local.copy(assetRef = MediaAssetRef.MemoriesFile(fileId))))
-    }
-
-    /** Records remote copies loaded outside the timeline and merges them with known local copies. */
-    internal fun observeRemote(items: Collection<MediaItem>) {
-        val incoming = items.mapNotNull { item ->
-            val remote = item.remoteCopy ?: return@mapNotNull null
-            item.mediaId to if (item.assetRef == remote) item else item.copy(assetRef = remote)
-        }
-        if (incoming.isNotEmpty()) update { copy(observedRemote = observedRemote + incoming) }
-    }
-
-    /** Drops confirmed deleted cloud copies immediately without waiting for the next timeline refresh. */
-    internal fun forgetRemote(fileIds: Set<Long>) {
-        if (fileIds.isEmpty()) return
-        update {
-            copy(
-                published = published.values
-                    .mapNotNull { item ->
-                        if (item.remoteFileId !in fileIds) {
-                            item
-                        } else {
-                            item.localCopy?.let { item.copy(assetRef = it) }
-                        }
-                    }.associateBy { it.mediaId },
-                observedRemote = observedRemote.filterValues { it.remoteFileId !in fileIds },
-            )
-        }
-    }
-
-    internal fun clear() {
-        update { Snapshot() }
-        mutableLocalStatus.value = LocalLibraryStatus()
-        mutableOperations.value = emptyList()
-    }
-
-    @Synchronized
-    private fun update(transform: Snapshot.() -> Snapshot) {
-        snapshot = snapshot.transform()
-        mutableState.value = snapshot.items
-    }
-}
-
-private fun mergeCatalog(
-    published: Map<MediaId, MediaItem>,
-    observedRemote: Map<MediaId, MediaItem>,
-): Map<MediaId, MediaItem> {
-    if (observedRemote.isEmpty()) return published
-    val mergedRemote = observedRemote.mapValues { (id, remoteItem) ->
-        val existing = published[id]
-        when {
-            existing == null -> remoteItem
-
-            existing.remoteCopy != null -> existing
-
-            existing.localCopy != null -> remoteItem.copy(
-                assetRef = MediaAssetRef.LocalFirst(
-                    requireNotNull(existing.localCopy),
-                    requireNotNull(remoteItem.remoteCopy),
-                ),
-            )
-
-            else -> remoteItem
-        }
-    }
-    return published + mergedRemote
-}
-
-/** Resolves persistent [MediaId]s for Memories photos. */
-internal suspend fun ingestRemotePhotos(
-    photos: List<MemoriesPhotoDto>,
-    identities: MediaIdentityRegistry,
-): List<MediaItem> {
-    if (photos.isEmpty()) return emptyList()
-    val candidates = photos.distinctBy { it.fileid }.map { photo ->
-        mediaIdentityCandidate(
-            source = MediaSourceIdentity(MediaSourceKind.Memories, photo.fileid.toString()),
-            auid = photo.auid,
-            buid = photo.buid,
-        )
-    }
-    val resolution = identities.resolve(candidates)
-    return photos.map { photo ->
-        photo.toMemoriesMediaItem(
-            resolution.mediaIds.getValue(
-                MediaSourceIdentity(MediaSourceKind.Memories, photo.fileid.toString()),
-            ),
-        )
-    }
-}
-
-internal fun MemoriesPhotoDto.toMemoriesMediaItem(mediaId: MediaId): MediaItem {
-    val isVideoValue = isVideo.asFlexibleBoolean() || mimetype?.startsWith("video/") == true
-    return MediaItem(
-        mediaId = mediaId,
-        dayId = dayid,
-        displayName = basename ?: "file-$fileid",
-        mimeType = mimetype,
-        width = w,
-        height = h,
-        etag = etag,
-        indexedAtEpochSeconds = indexedAt,
-        livePhotoId = liveid,
-        auid = auid,
-        buid = buid,
-        sharedBy = sharedBy,
-        takenAtEpochSeconds = epoch,
-        isVideo = isVideoValue,
-        videoDurationSeconds = videoDuration,
-        isFavorite = isFavorite.asFlexibleBoolean(),
-        isHidden = isHidden.asFlexibleBoolean(),
-        assetRef = MediaAssetRef.MemoriesFile(photoFileId = fileid),
-    )
-}
-
-private fun JsonElement?.asFlexibleBoolean(): Boolean {
-    val primitive = this?.jsonPrimitive ?: return false
-    return primitive.booleanOrNull
-        ?: primitive.intOrNull?.let { it != 0 }
-        ?: primitive.content.equals("true", ignoreCase = true) ||
-        primitive.content == "1"
-}
-
-private fun LocalLibraryStatus.toOperationSnapshots(): List<OperationStatusSnapshot> {
-    if (!hasAccess || !loading) return emptyList()
-    val indexed = progress?.indexedCount ?: 0
-    val total = progress?.totalCount ?: 0
-    val fraction = if (total > 0) (indexed.toFloat() / total).coerceIn(0f, 1f) else null
-    val title = if (progress != null) {
-        uiText(R.string.local_indexing_initial_progress, indexed, total)
-    } else {
-        uiText(R.string.local_indexing_reindexing)
-    }
-    val details = if (initial) listOf(uiText(R.string.local_indexing_one_time_note)) else emptyList()
-    return listOf(
-        OperationStatusSnapshot(
-            kind = OperationKind.LocalIndexing,
-            title = title,
-            details = details,
-            running = true,
-            progress = fraction,
-            blocksLogout = false,
-        ),
-    )
+    fun findByRemoteFileId(fileId: Long): MediaItem? = current.findByRemoteFileId(fileId)
 }

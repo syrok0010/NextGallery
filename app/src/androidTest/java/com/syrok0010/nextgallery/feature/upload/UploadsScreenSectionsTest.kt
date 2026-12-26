@@ -1,5 +1,6 @@
 package com.syrok0010.nextgallery.feature.upload
 
+import com.syrok0010.nextgallery.app.library.MediaLibraryStore
 import com.syrok0010.nextgallery.di.FakeMediaDownloadSource
 import com.syrok0010.nextgallery.feature.download.DownloadJobEntity
 import com.syrok0010.nextgallery.feature.download.DownloadJobState
@@ -30,7 +31,7 @@ import com.syrok0010.nextgallery.core.network.dav.DavFilePath
 import com.syrok0010.nextgallery.core.session.AccountCredentials
 import com.syrok0010.nextgallery.core.session.CredentialsStore
 import com.syrok0010.nextgallery.core.session.SessionStore
-import com.syrok0010.nextgallery.feature.library.MediaLibraryIndex
+import com.syrok0010.nextgallery.feature.library.seed
 import com.syrok0010.nextgallery.router.AppNavigator
 import com.syrok0010.nextgallery.string
 import java.io.IOException
@@ -69,7 +70,7 @@ class UploadsScreenSectionsTest {
                 override fun save(credentials: AccountCredentials) = Unit
             },
         )
-        val library = MediaLibraryIndex().apply { publish(files.mapIndexed(::media)) }
+        val library = MediaLibraryStore().apply { seed(files.mapIndexed(::media)) }
         scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         queue = UploadQueue(
             credentials = sessions.requireCredentials(),

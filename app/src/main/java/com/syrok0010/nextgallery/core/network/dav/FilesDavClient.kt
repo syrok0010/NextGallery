@@ -64,8 +64,19 @@ class FilesDavClient(
             credentials,
             file.url(credentials.serverUrl),
             depth = 0,
+            ::fileProperties,
+        )
+    }
+
+    /** Verification requires a strong entity tag and explicitly asks for stored checksums. */
+    internal suspend fun verificationProperties(file: DavFilePath): DavFileProperties? {
+        val account = credentials()
+        return transport.propfind(
+            account,
+            file.url(account.serverUrl),
+            depth = 0,
+            read = { fileProperties(it, forVerification = true) },
             properties = RequestedFileProps(checksums = Requested),
-            read = ::fileProperties,
         )
     }
 
@@ -221,7 +232,10 @@ sealed interface ReadFileResult<out T> {
 }
 
 /** Reads the first successful `propstat` of a multistatus body. */
-internal fun fileProperties(body: InputStream): DavFileProperties {
+internal fun fileProperties(
+    body: InputStream,
+    forVerification: Boolean = false,
+): DavFileProperties {
     val found = withMultistatusResponses(body) { responses ->
         responses.firstOrNull()?.propstats?.firstOrNull(PropStat::found)?.prop
     }
@@ -229,7 +243,13 @@ internal fun fileProperties(body: InputStream): DavFileProperties {
         size = found?.size?.trim()?.toLongOrNull(),
         fileId = found?.fileId?.trim()?.toLongOrNull()?.takeIf { it > 0L },
         // getetag is a quoted entity tag; If-Match adds the quotes back.
-        etag = found?.etag?.trim()?.let { STRONG_ETAG.matchEntire(it)?.groupValues?.get(1) },
+        etag = found?.etag?.trim()?.let {
+            if (forVerification) {
+                STRONG_ETAG.matchEntire(it)?.groupValues?.get(1)
+            } else {
+                it.removeSurrounding("\"").takeIf(String::isNotEmpty)
+            }
+        },
         sha256 = found?.checksums?.values?.mapNotNull(::sha256)?.singleOrNull(),
     )
 }

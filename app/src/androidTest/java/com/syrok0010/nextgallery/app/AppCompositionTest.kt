@@ -9,6 +9,8 @@ import androidx.work.WorkerFactory
 import androidx.work.WorkerParameters
 import androidx.work.testing.TestListenableWorkerBuilder
 import coil3.ImageLoader
+import com.syrok0010.nextgallery.app.library.LocalIndexingOperations
+import com.syrok0010.nextgallery.app.library.MediaLibraryStore
 import com.syrok0010.nextgallery.app.ui.SessionViewModel
 import com.syrok0010.nextgallery.core.operation.OperationStatusSource
 import com.syrok0010.nextgallery.core.session.AccountCredentials
@@ -69,8 +71,8 @@ class AppCompositionTest {
     }
 
     @Test fun loginStartsOneAuthenticatedGraphWithAllEntryPoints() {
-        InstrumentationRegistry.getInstrumentation().runOnMainSync {
-            ProductionGraph().use { graph ->
+        ProductionGraph().use { graph ->
+            InstrumentationRegistry.getInstrumentation().runOnMainSync {
                 val store = ViewModelStore()
                 try {
                     graph.koin.get<SessionStore>().signIn(account)
@@ -91,7 +93,8 @@ class AppCompositionTest {
                     assertTrue(sources.any { it === scope.get<MediaDownloadRepository>() })
                     assertTrue(sources.any { it === scope.get<Albums>() })
                     assertTrue(sources.any { it === scope.get<MediaDeletionRepository>() })
-                    assertTrue(sources.any { it === scope.get<MediaLibraryIndex>() })
+                    assertSame(scope.get<MediaLibraryStore>(), scope.get<MediaLibraryIndex>())
+                    assertTrue(sources.any { it is LocalIndexingOperations })
 
                     assertNull(graph.koin.getOrNull<UploadJournal>())
                     assertNotNull(scope.get<UploadJournal>())
@@ -126,18 +129,17 @@ class AppCompositionTest {
     }
 
     @Test fun savedCredentialsStartGraphWithoutAnActivityAndCloseCancelsItsWork() {
-        InstrumentationRegistry.getInstrumentation().runOnMainSync {
-            val graph = ProductionGraph(account)
-            val scope = graph.scope
-            val mainWork = scope.get<CoroutineScope>()
-            val thumbnailWork = scope.get<CoroutineScope>(named<ThumbnailBatchLoader>())
+        val graph = ProductionGraph(account)
+        val scope = graph.scope
+        val mainWork = scope.get<CoroutineScope>()
+        val thumbnailWork = scope.get<CoroutineScope>(named<ThumbnailBatchLoader>())
+        graph.use {
             assertTrue(mainWork.isActive)
             assertTrue(thumbnailWork.isActive)
-            graph.close()
-            assertFalse(mainWork.isActive)
-            assertFalse(thumbnailWork.isActive)
-            assertTrue(scope.closed)
         }
+        assertFalse(mainWork.isActive)
+        assertFalse(thumbnailWork.isActive)
+        assertTrue(scope.closed)
     }
 
     private fun buildUploadWorker(graph: ProductionGraph): UploadWorker {

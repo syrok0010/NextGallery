@@ -28,27 +28,27 @@ import com.syrok0010.nextgallery.R
 import com.syrok0010.nextgallery.core.media.MediaId
 import com.syrok0010.nextgallery.core.media.MediaItem
 import com.syrok0010.nextgallery.core.media.localCopy
-import com.syrok0010.nextgallery.feature.collection.MediaGridPanel
-import com.syrok0010.nextgallery.feature.collection.StandaloneGridHost
+import com.syrok0010.nextgallery.core.ui.rememberDateFormatter
 import com.syrok0010.nextgallery.feature.collection.MediaGridGrouping
 import com.syrok0010.nextgallery.feature.collection.MediaGridGroupingPolicy
+import com.syrok0010.nextgallery.feature.collection.MediaGridPanel
 import com.syrok0010.nextgallery.feature.collection.MediaGridPresentation
 import com.syrok0010.nextgallery.feature.collection.MediaGridZoomRange
+import com.syrok0010.nextgallery.feature.collection.MediaSlot
+import com.syrok0010.nextgallery.feature.collection.MediaSlotKey
 import com.syrok0010.nextgallery.feature.collection.MediaTileContent
 import com.syrok0010.nextgallery.feature.collection.MediaTileContentFactory
 import com.syrok0010.nextgallery.feature.collection.MediaTileMode
-import com.syrok0010.nextgallery.feature.collection.MediaSlot
-import com.syrok0010.nextgallery.feature.collection.MediaSlotKey
+import com.syrok0010.nextgallery.feature.collection.StandaloneGridHost
 import com.syrok0010.nextgallery.feature.collection.rememberMediaSelection
 import com.syrok0010.nextgallery.feature.deletion.FreeSpaceSelection
 import com.syrok0010.nextgallery.feature.deletion.FreeSpaceSort
 import com.syrok0010.nextgallery.feature.deletion.MediaDeletionRepository
-import com.syrok0010.nextgallery.feature.deletion.freeSpaceDeleteChunks
 import com.syrok0010.nextgallery.feature.deletion.PhoneDeletionMode
+import com.syrok0010.nextgallery.feature.deletion.freeSpaceDeleteChunks
 import com.syrok0010.nextgallery.feature.deletion.rememberPhoneDeletionAction
 import com.syrok0010.nextgallery.feature.deletion.sortFreeSpaceCandidates
 import com.syrok0010.nextgallery.feature.library.MediaLibraryIndex
-import com.syrok0010.nextgallery.core.ui.rememberDateFormatter
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import org.koin.compose.koinInject
@@ -59,9 +59,9 @@ internal fun FreeSpaceScreen(
     library: MediaLibraryIndex = koinInject(),
     deletion: MediaDeletionRepository = koinInject(),
 ) {
-    val items by library.state.collectAsStateWithLifecycle()
+    val catalog by library.structures.collectAsStateWithLifecycle(library.current)
     var sort by rememberSaveable { mutableStateOf(FreeSpaceSort.SizeDescending) }
-    val candidates = remember(items, sort) { sortFreeSpaceCandidates(items.values, sort) }
+    val candidates = remember(catalog, sort) { sortFreeSpaceCandidates(catalog.byId.values, sort) }
     val totalBytes = remember(candidates) { candidates.sumOf { it.localCopy?.sizeBytes ?: 0L } }
     val slots = remember(candidates) { candidates.toFreeSpaceSlots() }
     val selection = rememberMediaSelection()

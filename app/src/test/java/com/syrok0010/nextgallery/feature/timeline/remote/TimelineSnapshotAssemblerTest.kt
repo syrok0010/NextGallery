@@ -3,14 +3,15 @@ package com.syrok0010.nextgallery.feature.timeline.remote
 import com.syrok0010.nextgallery.core.media.MediaAssetRef
 import com.syrok0010.nextgallery.core.media.MediaId
 import com.syrok0010.nextgallery.core.media.MediaItem
-import com.syrok0010.nextgallery.feature.timeline.MemoriesConfig
-import com.syrok0010.nextgallery.feature.timeline.TimelineDay
 import com.syrok0010.nextgallery.feature.collection.MediaSlot
 import com.syrok0010.nextgallery.feature.collection.MediaSlotKey
+import com.syrok0010.nextgallery.feature.timeline.CloudCatalogState
+import com.syrok0010.nextgallery.feature.timeline.MemoriesConfig
+import com.syrok0010.nextgallery.feature.timeline.TimelineDay
 import com.syrok0010.nextgallery.feature.timeline.TimelineSnapshotAssembler
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertTrue
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TimelineSnapshotAssemblerTest {
@@ -84,7 +85,7 @@ class TimelineSnapshotAssemblerTest {
         assertEquals(MediaSlotKey(dayId = 19870, indexInDay = 0), snapshot.slots[0].key)
         assertEquals(MediaSlotKey(dayId = 19870, indexInDay = 1), snapshot.slots[1].key)
         assertEquals(MediaSlotKey(dayId = 19869, indexInDay = 0), snapshot.slots[2].key)
-        assertNull(snapshot.slots[0].mediaItem)
+        assertNull(snapshot.slots[0].mediaId)
                 assertEquals(3, snapshot.totalMediaCountHint)
     }
 
@@ -98,8 +99,8 @@ class TimelineSnapshotAssemblerTest {
         )
 
         assertEquals(2, snapshot.slots.size)
-        assertEquals(42L, snapshot.slots[0].mediaItem?.remoteFileId)
-        assertNull(snapshot.slots[1].mediaItem)
+        assertEquals(42L, snapshot.items.single().remoteFileId)
+        assertNull(snapshot.slots[1].mediaId)
         assertEquals(setOf(19870), snapshot.loadedDayIds)
     }
 
@@ -134,15 +135,14 @@ class TimelineSnapshotAssemblerTest {
         )
         val firstKey = snapshot.slots.first().key
 
-        val updated = TimelineSnapshotAssembler.mergeLoadedItems(
-            snapshot = snapshot,
+        val updated = CloudCatalogState().refresh(snapshot).loadDays(
             items = listOf(mediaItem(fileId = 43, dayId = 19869)),
-            loadedDayIds = setOf(19869),
+            dayIds = setOf(19869),
         )
 
-        assertEquals(firstKey, updated.slots.first().key)
-        assertEquals(listOf(42L, 43L), updated.items.map { it.remoteFileId })
-        assertEquals(setOf(19870, 19869), updated.loadedDayIds)
+        assertEquals(firstKey.dayId, updated.timeline!!.days.first().dayId)
+        assertEquals(listOf(42L, 43L), updated.timeline.fileIds)
+        assertEquals(setOf(19870, 19869), updated.timeline.loadedDayIds)
     }
 
     @Test
@@ -154,14 +154,13 @@ class TimelineSnapshotAssemblerTest {
             loadedDayIds = setOf(19870),
         )
 
-        val updated = TimelineSnapshotAssembler.mergeLoadedItems(
-            snapshot = snapshot,
+        val updated = CloudCatalogState().refresh(snapshot).loadDays(
             items = listOf(mediaItem(fileId = 43, dayId = 19870)),
-            loadedDayIds = setOf(19870),
+            dayIds = setOf(19870),
         )
 
-        assertEquals(listOf(43L), updated.items.map { it.remoteFileId })
-        assertEquals(setOf(19870), updated.loadedDayIds)
+        assertEquals(listOf(43L), updated.timeline!!.fileIds)
+        assertEquals(setOf(19870), updated.timeline.loadedDayIds)
     }
 
     @Test
@@ -184,7 +183,7 @@ class TimelineSnapshotAssemblerTest {
 
         assertEquals(listOf(19871, 19870), updated.days.map { it.dayId })
         assertEquals(listOf(MediaId("local-7")), updated.items.map { it.mediaId })
-        assertEquals(2, updated.slots.count { it.mediaItem == null })
+        assertEquals(2, updated.slots.count { it.mediaId == null })
         assertEquals(3, updated.totalMediaCountHint)
     }
 

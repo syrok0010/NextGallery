@@ -1,117 +1,56 @@
 package com.syrok0010.nextgallery.app.library
 
-import com.syrok0010.nextgallery.core.session.AccountCredentials
 import com.syrok0010.nextgallery.feature.deletion.DeletionUpdates
-import com.syrok0010.nextgallery.feature.library.CanonicalMediaLibrary
 import com.syrok0010.nextgallery.feature.library.LocalLibraryStatus
-import com.syrok0010.nextgallery.feature.library.MediaLibraryIndex
 import com.syrok0010.nextgallery.feature.library.local.LocalMediaIndexState
 import com.syrok0010.nextgallery.feature.library.local.LocalMediaPermissionMode
 import com.syrok0010.nextgallery.feature.library.local.LocalMediaSource
-import com.syrok0010.nextgallery.feature.library.projectMediaLibrary
-import com.syrok0010.nextgallery.feature.timeline.RemoteTimelineSource
-import com.syrok0010.nextgallery.feature.timeline.TimelineSnapshot
-import com.syrok0010.nextgallery.feature.timeline.TimelineWorkflow
-import com.syrok0010.nextgallery.feature.timeline.TimelineWorkflowState
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.ExperimentalCoroutinesApi
+import com.syrok0010.nextgallery.feature.timeline.CloudCatalog
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.filterNotNull
-import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.onEach
-import kotlinx.coroutines.flow.transformLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.withContext
 
-/** Owns a session's indexers and publishes their reconciled canonical media identities. */
-@OptIn(ExperimentalCoroutinesApi::class)
+/** Runs local indexing and registry observation for the session. */
 internal class MediaLibraryCoordinator(
-    private val index: MediaLibraryIndex,
-    private val credentials: AccountCredentials,
-    private val remoteSource: RemoteTimelineSource,
+    private val store: MediaLibraryStore,
+    private val cloud: CloudCatalog,
     private val localMedia: LocalMediaSource,
     private val permissions: StateFlow<LocalMediaPermissionMode?>,
     private val updateAlbums: (Set<Long>) -> Unit,
 ) : DeletionUpdates {
     private val running = Mutex()
-    private var remoteIndexer: TimelineWorkflow? = null
     private val localRefresh = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
 
-    suspend fun run(publish: suspend (LibraryPublication) -> Unit) {
+    suspend fun run() {
         check(running.tryLock()) { "Library indexing already running" }
         try {
             coroutineScope {
-                val remote = TimelineWorkflow(credentials, remoteSource, this)
-                remoteIndexer = remote
-                launch {
-                    val operationVisible = index.localStatus
-                        .map { it.operationVisibility() }
-                        .distinctUntilChanged()
-                        .transformLatest { visibility ->
-                            when (visibility) {
-                                LocalOperationVisibility.Hidden -> emit(false)
-
-                                LocalOperationVisibility.Immediate -> emit(true)
-
-                                LocalOperationVisibility.Delayed -> {
-                                    emit(false)
-                                    delay(REINDEX_PILL_DELAY_MILLIS)
-                                    emit(true)
-                                }
-                            }
-                        }
-                    combine(index.localStatus, operationVisible) { status, visible ->
-                        status.takeIf { visible }
-                    }.collect(index::publishLocalOperation)
-                }
-                val remoteSnapshots = remote.state
-                    .map { it.snapshot }
-                    .distinctUntilChanged { a, b -> a === b }
-                val localItems = localMedia
+                launch { store.observeBindings() }
+                localMedia
                     .updates(reconcileRequests = localRefresh, access = permissions)
-                    .onEach { index.publishLocalStatus(it.toLibraryStatus()) }
+                    .onEach { store.publishLocalStatus(it.toLibraryStatus()) }
                     .map { it.items }
                     .distinctUntilChanged { a, b -> a === b }
-                val projected = combine(remoteSnapshots, localItems) { snapshot, items ->
-                    snapshot to items
-                }.mapLatest { (snapshot, items) ->
-                    val library = projectMediaLibrary(items, snapshot?.items.orEmpty())
-                    currentCoroutineContext().ensureActive()
-                    if (remote.state.value.snapshot === snapshot) index.publish(library.items)
-                    ProjectedLibrary(snapshot, library)
-                }.flowOn(Dispatchers.Default)
-                val visible = combine(projected, index.state) { projection, _ -> projection }
-                    .mapLatest { projection ->
-                        projection.copy(library = index.applyIndexedCopies(projection.library))
-                    }.flowOn(Dispatchers.Default)
-                combine(remote.state, visible) { remoteState, projected ->
-                    if (remoteState.snapshot !== projected.snapshot) return@combine null
-                    LibraryPublication(remoteState, projected.library)
-                }.filterNotNull().collect(publish)
+                    .collect(store::replaceLocal)
             }
         } finally {
-            remoteIndexer = null
-            index.clear()
-            publish(LibraryPublication())
+            withContext(NonCancellable) { store.clear() }
             running.unlock()
         }
     }
 
     override suspend fun removeLocalCopies(uris: Set<String>) = localMedia.removeLocalCopies(uris)
 
-    override fun removeRemoteCopies(fileIds: Set<Long>) {
-        index.forgetRemote(fileIds)
-        remoteIndexer?.removeFiles(fileIds)
+    override suspend fun removeRemoteCopies(fileIds: Set<Long>) {
         updateAlbums(fileIds)
+        cloud.removeFiles(fileIds)
     }
 
     fun refreshAll() {
@@ -120,7 +59,7 @@ internal class MediaLibraryCoordinator(
     }
 
     fun refreshRemote() {
-        remoteIndexer?.refresh()
+        cloud.refresh()
     }
 
     override fun refreshLocal() {
@@ -128,14 +67,9 @@ internal class MediaLibraryCoordinator(
     }
 
     fun requestDays(dayIds: List<Int>, debounced: Boolean = false) {
-        remoteIndexer?.requestDays(dayIds, debounced)
+        cloud.requestDays(dayIds, debounced)
     }
 }
-
-private data class ProjectedLibrary(
-    val snapshot: TimelineSnapshot?,
-    val library: CanonicalMediaLibrary,
-)
 
 private fun LocalMediaIndexState.toLibraryStatus(): LocalLibraryStatus =
     if (!hasAccess) {
@@ -149,19 +83,3 @@ private fun LocalMediaIndexState.toLibraryStatus(): LocalLibraryStatus =
             failed = failure,
         )
     }
-
-private enum class LocalOperationVisibility { Hidden, Immediate, Delayed }
-
-private fun LocalLibraryStatus.operationVisibility(): LocalOperationVisibility =
-    when {
-        !hasAccess || !loading -> LocalOperationVisibility.Hidden
-        initial -> LocalOperationVisibility.Immediate
-        else -> LocalOperationVisibility.Delayed
-    }
-
-private const val REINDEX_PILL_DELAY_MILLIS = 600L
-
-internal data class LibraryPublication(
-    val remote: TimelineWorkflowState = TimelineWorkflowState(),
-    val library: CanonicalMediaLibrary = CanonicalMediaLibrary(),
-)
