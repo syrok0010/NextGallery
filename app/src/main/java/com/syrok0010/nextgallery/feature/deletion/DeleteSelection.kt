@@ -83,7 +83,7 @@ internal fun rememberDeleteAction(
             }
         }
     }
-    fun sendToTrash(targets: DeletionTargets) {
+    fun launchTrash(targets: DeletionTargets) {
         try {
             val request = MediaStore.createTrashRequest(
                 context.contentResolver,
@@ -97,6 +97,21 @@ internal fun rememberDeleteAction(
             pending = null
             Toast.makeText(context, R.string.delete_phone_failed, Toast.LENGTH_LONG).show()
         }
+    }
+    fun sendToTrash(targets: DeletionTargets) {
+        if (targets.backups.isEmpty()) {
+            launchTrash(targets)
+        } else {
+            pending = PendingDeletion(targets, DeletionStage.Checking)
+        }
+    }
+
+    pending?.takeIf { it.stage == DeletionStage.Checking }?.let { request ->
+        PhoneVerificationDialog(
+            backups = request.targets.backups,
+            onVerified = { if (pending === request) launchTrash(request.targets) },
+            onCancel = { pending = null },
+        )
     }
     val accessLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult(),
@@ -167,7 +182,7 @@ private val PendingDeletionSaver = Saver<PendingDeletion?, String>(
 )
 
 @Serializable
-private enum class DeletionStage { AccessOffer, Access, Trash }
+private enum class DeletionStage { AccessOffer, Access, Checking, Trash }
 
 internal const val MEDIA_MANAGEMENT_PREFERENCES = "deletion_permissions"
 internal const val MEDIA_MANAGEMENT_OFFERED = "manage_media_offered"

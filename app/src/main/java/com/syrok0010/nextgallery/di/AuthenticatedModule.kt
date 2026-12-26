@@ -27,8 +27,11 @@ import com.syrok0010.nextgallery.feature.albums.RemoteAlbums
 import com.syrok0010.nextgallery.feature.deletion.AndroidPhoneTrash
 import com.syrok0010.nextgallery.feature.deletion.CloudTrash
 import com.syrok0010.nextgallery.feature.deletion.MediaDeletionRepository
+import com.syrok0010.nextgallery.feature.deletion.MediaStoreFiles
 import com.syrok0010.nextgallery.feature.deletion.MemoriesCloudTrash
 import com.syrok0010.nextgallery.feature.deletion.NextcloudTrashBin
+import com.syrok0010.nextgallery.feature.deletion.PhoneCopyVerification
+import com.syrok0010.nextgallery.feature.deletion.VerifyPhoneCopies
 import com.syrok0010.nextgallery.feature.download.AndroidPhoneMediaSaver
 import com.syrok0010.nextgallery.feature.download.DownloadJobDao
 import com.syrok0010.nextgallery.feature.download.DownloadQueueDatabase
@@ -129,6 +132,9 @@ internal fun authenticatedModule() =
             scoped { create(::uploadQueue) }
             scoped<MemoriesCloudTrash>() bind CloudTrash::class
             scoped<NextcloudTrashBin>()
+            scoped<PhoneCopyVerification> {
+                VerifyPhoneCopies(get(), MediaStoreFiles(get<Context>().contentResolver))
+            }
             scoped { create(::mediaDeletion) }
             scoped<PhoneMediaSaver> { AndroidPhoneMediaSaver(get<Context>().contentResolver) }
             scoped { create(::mediaDownload) } bind MediaDownloadSource::class
