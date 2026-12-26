@@ -77,14 +77,6 @@ internal suspend fun <T : Any> NextcloudTransport.propfind(
     url: HttpUrl,
     depth: Int,
     read: (InputStream) -> T,
-): T? = propfind(credentials, url, depth, read, RequestedFileProps())
-
-internal suspend fun <T : Any> NextcloudTransport.propfind(
-    credentials: AccountCredentials,
-    url: HttpUrl,
-    depth: Int,
-    read: (InputStream) -> T,
-    properties: RequestedFileProps,
 ): T? =
     withContext(Dispatchers.IO) {
         val request = authenticatedRequestBuilder(
@@ -93,9 +85,7 @@ internal suspend fun <T : Any> NextcloudTransport.propfind(
             accept = "application/xml",
         ).method(
             "PROPFIND",
-            encodeDav(
-                PropFind(properties),
-            ).toRequestBody("application/xml; charset=utf-8".toMediaType()),
+            encodeDav(PropFind()).toRequestBody("application/xml; charset=utf-8".toMediaType()),
         ).header("Depth", depth.toString())
             .build()
         baseClient.newCall(request).awaitUse { response ->

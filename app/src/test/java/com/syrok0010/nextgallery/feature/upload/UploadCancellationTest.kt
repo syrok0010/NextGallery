@@ -42,11 +42,6 @@ class UploadCancellationTest {
                     when (it.requestMethod) {
                         "PROPFIND" -> it.sendResponseHeaders(404, -1)
 
-                        "OPTIONS" -> {
-                            it.responseHeaders.add("DAV", "nextcloud-checksum-update")
-                            it.sendResponseHeaders(200, -1)
-                        }
-
                         method -> {
                             entered.countDown()
                             release.await(5, TimeUnit.SECONDS)

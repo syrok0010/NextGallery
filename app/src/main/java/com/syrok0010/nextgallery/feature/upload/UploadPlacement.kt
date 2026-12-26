@@ -4,12 +4,13 @@ import com.syrok0010.nextgallery.core.network.dav.ContentMatch
 import com.syrok0010.nextgallery.core.network.dav.CreateFileResult
 import com.syrok0010.nextgallery.core.network.dav.DavFilePath
 import com.syrok0010.nextgallery.core.network.dav.DavFileProperties
+import com.syrok0010.nextgallery.core.network.dav.DavHttpException
 import com.syrok0010.nextgallery.core.network.dav.FilesDavClient
-import com.syrok0010.nextgallery.core.network.dav.LocalLengthChanged
+import com.syrok0010.nextgallery.core.network.dav.LocalReadFailure
 import com.syrok0010.nextgallery.core.network.dav.ReadFileResult
 import com.syrok0010.nextgallery.core.network.dav.compareSha256
-import com.syrok0010.nextgallery.core.network.dav.sameVersionAs
 import java.io.InputStream
+import java.net.SocketTimeoutException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import okio.buffer
@@ -43,7 +44,7 @@ internal suspend fun placeUpload(
                 segments = path.segments.dropLast(1) + neighbourName(path.name, index),
             )
         }
-        val existing = dav.verificationProperties(candidate)
+        val existing = dav.properties(candidate)
         val outcome = if (existing == null) {
             when (val created = create(candidate)) {
                 is CreateFileResult.Created ->
@@ -97,24 +98,34 @@ private suspend fun compare(
     val etag = remote.etag ?: throw UploadException(UploadProblem.Unexpected)
     val match = try {
         dav.compareSha256(path, remote, length, openLocal)
-    } catch (_: LocalLengthChanged) {
+    } catch (_: LocalReadFailure) {
         throw UploadException(UploadProblem.Source)
+    } catch (_: SocketTimeoutException) {
+        currentCoroutineContext().ensureActive()
+        ContentMatch.Unavailable
+    } catch (error: DavHttpException) {
+        if (error.code != 501 && error.code != 504) throw error
+        ContentMatch.Unavailable
     }
-    when (match) {
-        ContentMatch.Same -> return Existing.Same(id)
-        ContentMatch.Different -> return Existing.Different
-        ContentMatch.Changed -> return Existing.Changed
-        ContentMatch.Unavailable -> Unit
-    }
+    val same = when (match) {
+        ContentMatch.Same -> true
 
-    val read = dav.readFile(path, etag) { stream ->
-        openLocal().use { sameBytes(it, stream) }
+        ContentMatch.Different -> false
+
+        ContentMatch.Changed -> return Existing.Changed
+
+        ContentMatch.Unavailable -> {
+            val read = dav.readFile(path, etag) { stream ->
+                openLocal().use { sameBytes(it, stream) }
+            }
+            when (read) {
+                ReadFileResult.Changed -> return Existing.Changed
+                is ReadFileResult.Read -> read.value
+            }
+        }
     }
-    val same = when (read) {
-        ReadFileResult.Changed -> return Existing.Changed
-        is ReadFileResult.Read -> read.value
-    }
-    if (!remote.sameVersionAs(dav.verificationProperties(path))) return Existing.Changed
+    // A replacement may have the same ETag but a different fileId.
+    if (dav.properties(path) != remote) return Existing.Changed
     return if (same) Existing.Same(id) else Existing.Different
 }
 

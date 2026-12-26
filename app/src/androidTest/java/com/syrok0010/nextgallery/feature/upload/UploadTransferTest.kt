@@ -138,16 +138,12 @@ class UploadTransferTest {
                   <d:response><d:propstat><d:prop>
                     <d:getcontentlength>$PHOTO_SIZE</d:getcontentlength>
                     <d:getetag>"v1"</d:getetag><oc:fileid>42</oc:fileid>
-                    <oc:checksums><oc:checksum>$checksum</oc:checksum></oc:checksums>
                   </d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>
                 </d:multistatus>
             """.trimIndent()
-            val feature = "nextcloud-checksum-update"
             override = { request ->
                 when (request.method) {
                     "PROPFIND" -> MockResponse.Builder().code(207).body(properties).build()
-
-                    "OPTIONS" -> MockResponse.Builder().addHeader("DAV", feature).build()
 
                     "PATCH" -> {
                         stamp = stamp.copy(generation = 2)
@@ -161,7 +157,7 @@ class UploadTransferTest {
             queue.drain(transfer::upload)
 
             assertEquals(
-                listOf("PROPFIND", "OPTIONS", "PATCH", "PROPFIND"),
+                listOf("PROPFIND", "PATCH", "PROPFIND"),
                 recorded.filter { it.target == PHOTO_PATH }.map { it.method },
             )
             val job = journal.jobs().single()
