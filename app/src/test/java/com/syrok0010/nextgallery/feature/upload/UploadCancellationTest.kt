@@ -19,7 +19,7 @@ import org.junit.Test
 class UploadCancellationTest {
     @Test fun `cancellation closes an in-flight PUT`() =
         cancelRequest("PUT") { dav ->
-            UploadPlacement().place(
+            placeUpload(
                 dav,
                 PATH,
                 SELECTION,

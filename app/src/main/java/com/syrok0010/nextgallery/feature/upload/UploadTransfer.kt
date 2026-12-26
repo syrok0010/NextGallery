@@ -38,7 +38,6 @@ internal class UploadTransfer(
     private val memories: MemoriesApiClient,
     private val queue: UploadQueue,
 ) {
-    private val placement = UploadPlacement()
     private var directory: String? = null
     private var partSize: Long? = null
 
@@ -122,7 +121,7 @@ internal class UploadTransfer(
             }
         }
         return try {
-            placement.place(dav, path, selection, length, create, openLocal)
+            placeUpload(dav, path, selection, length, create, openLocal)
         } catch (error: DavHttpException) {
             val problem = if (error.code == 404 || error.code == 409) UploadProblem.Directory else UploadProblem.Http
             throw UploadException(problem, error.code)

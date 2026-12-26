@@ -81,7 +81,7 @@ class UploadPlacementTest {
             }
         }
 
-    @Test fun `only a digest confirmed for this version in this pass can skip PATCH`() =
+    @Test fun `every comparison recalculates the digest even for an unchanged candidate`() =
         runBlocking {
             Cloud().use { cloud ->
                 val first = StoredFile(phone, id = 7).apply { checksum = phone.checksum() }
@@ -89,8 +89,7 @@ class UploadPlacementTest {
                 assertEquals(7L, cloud.place()?.fileId)
                 assertEquals(HASH_CHECK, cloud.calls())
                 assertEquals(7L, cloud.place()?.fileId)
-                val reuse = listOf("PROPFIND a.jpg", "PROPFIND a.jpg")
-                assertEquals(HASH_CHECK + reuse, cloud.calls())
+                assertEquals(HASH_CHECK + HASH_CHECK, cloud.calls())
 
                 // A stale checksum carried onto another version is not evidence.
                 cloud.files["a.jpg"] = StoredFile("phone bytez".toByteArray(), id = 7).apply {
@@ -98,7 +97,13 @@ class UploadPlacementTest {
                 }
                 assertEquals(neighbour("a (2).jpg"), cloud.place()?.path)
                 assertEquals(
-                    HASH_CHECK + reuse + HASH_CHECK + listOf("PROPFIND a (2).jpg", "PUT a (2).jpg"),
+                    HASH_CHECK +
+                        HASH_CHECK +
+                        HASH_CHECK +
+                        listOf(
+                            "PROPFIND a (2).jpg",
+                            "PUT a (2).jpg",
+                        ),
                     cloud.calls(),
                 )
             }
@@ -131,7 +136,7 @@ class UploadPlacementTest {
 
                 assertEquals(UploadedFile(SELECTION, path, false, 9), result)
                 assertEquals(HASH_CHECK + HASH_CHECK, cloud.calls())
-                assertEquals(1, opens)
+                assertEquals(2, opens)
             }
         }
 
@@ -140,8 +145,13 @@ class UploadPlacementTest {
             Cloud().use { cloud ->
                 cloud.files["a.jpg"] = StoredFile(phone, id = 7)
                 val result = cloud.place {
-                    cloud.files["a.jpg"] = StoredFile("phone bytez".toByteArray(), id = 7).apply {
-                        checksum = phone.checksum()
+                    if (cloud.files.getValue("a.jpg").bytes.contentEquals(phone)) {
+                        cloud.files["a.jpg"] = StoredFile(
+                            "phone bytez".toByteArray(),
+                            id = 7,
+                        ).apply {
+                            checksum = phone.checksum()
+                        }
                     }
                     phone.inputStream()
                 }
@@ -394,7 +404,7 @@ class UploadPlacementTest {
     private suspend fun Cloud.place(
         open: () -> InputStream = { phone.inputStream() },
     ): UploadedFile? =
-        placement.place(
+        placeUpload(
             dav = server.client,
             path = path,
             selection = SELECTION,
@@ -415,7 +425,6 @@ class UploadPlacementTest {
     private class Cloud : AutoCloseable {
         val files = ConcurrentHashMap<String, StoredFile>()
         private val nextId = AtomicLong(1)
-        val placement = UploadPlacement()
         var supported = true
         var getResponse: DavResponseStub? = null
         var patchResponse: DavResponseStub? = null
