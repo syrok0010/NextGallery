@@ -115,17 +115,12 @@ class FilesDavClient(
                     encodeDav(SearchRequest.files(user, ids))
                         .toRequestBody(XML_MEDIA_TYPE.toMediaType()),
                 ).build()
-            val filesRoot = davRoot(credentials.serverUrl)
-                .addPathSegment("files")
-                .addPathSegment(user)
-                .build()
             transport.baseClient.newCall(request).awaitUse { response ->
                 if (response.code != 207) throw DavHttpException(response.code, SEARCH)
-                val body = response.body.byteStream()
-                body.use {
-                    withMultistatusResponses(
-                        it,
-                    ) { foundFiles(it, ids, request.url, filesRoot, user) }
+                response.body.byteStream().use { body ->
+                    withMultistatusResponses(body) { responses ->
+                        parseSearchResults(responses, ids, request.url, user)
+                    }
                 }
             }
         }
@@ -198,6 +193,9 @@ internal data class DavFile(val path: DavFilePath, val properties: DavFileProper
 private val STRONG_ETAG = Regex("\"([!#-~]+)\"")
 private val SHA256 = Regex("SHA256:([a-fA-F0-9]{64})", RegexOption.IGNORE_CASE)
 
+private fun strongEtag(value: String?): String? =
+    value?.trim()?.let { STRONG_ETAG.matchEntire(it)?.groupValues?.get(1) }
+
 private fun sha256(value: String): String? =
     SHA256.matchEntire(value.trim())?.groupValues?.get(1)?.lowercase()
 
@@ -220,36 +218,36 @@ internal fun fileProperties(body: InputStream): DavFileProperties {
     )
 }
 
-/** Accept only requested ids with an unambiguous path inside the user's files root. */
-private fun foundFiles(
+private fun parseSearchResults(
     responses: Sequence<MultistatusResponse>,
     ids: Set<Long>,
-    base: HttpUrl,
-    filesRoot: HttpUrl,
+    davRoot: HttpUrl,
     user: String,
-): Map<Long, DavFile> =
-    buildMap {
-        val prefix = filesRoot.pathSegments.filter(String::isNotEmpty)
-        val seen = mutableSetOf<Long>()
-        for (response in responses) {
-            val props = response.propstats.firstOrNull(PropStat::found)?.prop ?: continue
-            val id = props.fileId?.trim()?.toLongOrNull() ?: continue
-            if (id !in ids || id <= 0L) continue
-            val parts = base
-                .resolve(
-                    response.href.trim(),
-                )?.pathSegments
-                ?.filter(String::isNotEmpty) ?: continue
-            if (parts.size <= prefix.size || parts.take(prefix.size) != prefix) continue
-            if (!seen.add(id)) {
-                remove(id)
-                continue
-            }
-            val etag = props.etag?.trim()?.let { STRONG_ETAG.matchEntire(it)?.groupValues?.get(1) }
-            val path = DavFilePath(user, parts.drop(prefix.size))
-            put(id, DavFile(path, DavFileProperties(props.size?.trim()?.toLongOrNull(), id, etag)))
-        }
+): Map<Long, DavFile> {
+    val prefix = davRoot.pathSegments.filter(String::isNotEmpty) + listOf("files", user)
+
+    fun parseFile(response: MultistatusResponse): Pair<Long, DavFile>? {
+        val props = response.propstats.firstOrNull(PropStat::found)?.prop ?: return null
+        val id = props.fileId?.trim()?.toLongOrNull() ?: return null
+        if (id <= 0 || id !in ids) return null
+
+        val url = davRoot.resolve(response.href.trim()) ?: return null
+        val parts = url.pathSegments.filter(String::isNotEmpty)
+        if (parts.size <= prefix.size || parts.take(prefix.size) != prefix) return null
+
+        val path = DavFilePath(user, parts.drop(prefix.size))
+        val size = props.size?.trim()?.toLongOrNull()
+        return id to DavFile(path, DavFileProperties(size, id, strongEtag(props.etag)))
     }
+
+    return responses
+        .mapNotNull(::parseFile)
+        // A file can be mounted at several paths with different permissions.
+        .groupBy { (id, _) -> id }
+        .values
+        .mapNotNull { matches -> matches.singleOrNull() }
+        .toMap()
+}
 
 /**
  * File id from the `OC-FileId` response header: the id zero-padded to eight digits, followed by

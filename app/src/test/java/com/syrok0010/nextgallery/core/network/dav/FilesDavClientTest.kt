@@ -272,6 +272,22 @@ class FilesDavClientTest {
             }
         }
 
+    @Test fun `multiple mounts of one file leave other search results intact`() = runBlocking {
+        val body = """
+            <d:multistatus xmlns:d="DAV:" xmlns:oc="http://owncloud.org/ns">
+              ${searchRow(295, "Team/a.jpg")}
+              ${searchRow(296, "Photos/b.jpg")}
+              ${searchRow(295, "Shared/a.jpg")}
+              ${searchRow(295, "External/a.jpg")}
+            </d:multistatus>
+        """.trimIndent()
+        DavFixtureServer { DavResponseStub(207, body = body) }.use { fixture ->
+            val files = fixture.client.findFiles(listOf(295L, 296L))
+            assertEquals(setOf(296L), files.keys)
+            assertEquals(DavFilePath.of("anna", "/Photos/b.jpg"), files.getValue(296L).path)
+        }
+    }
+
     @Test fun `search body is a namespaced basic search`() {
         val body = encodeDav(SearchRequest.files("anna", listOf(295L)))
         assertFalse(
@@ -376,6 +392,12 @@ class FilesDavClientTest {
         fun searchResult(fileId: Long, path: String, root: String = "/remote.php/dav") =
             """
             <d:multistatus xmlns:d="DAV:" xmlns:oc="http://owncloud.org/ns">
+              ${searchRow(fileId, path, root)}
+            </d:multistatus>
+            """.trimIndent()
+
+        fun searchRow(fileId: Long, path: String, root: String = "/remote.php/dav") =
+            """
               <d:response>
                 <d:href>$root/files/anna/$path</d:href>
                 <d:propstat>
@@ -383,7 +405,6 @@ class FilesDavClientTest {
                   <d:status>HTTP/1.1 200 OK</d:status>
                 </d:propstat>
               </d:response>
-            </d:multistatus>
             """.trimIndent()
 
         val MULTISTATUS =
