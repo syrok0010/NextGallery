@@ -49,13 +49,11 @@ class RoomMediaIdentityRegistry(
         return commit { current ->
             val rows = lookup(candidates)
             val observations = candidates.associate { it.source to it.aliases }
-            val sources = mutableMapOf<MediaSourceIdentity, MediaId>()
             val aliases = mutableMapOf<MediaSourceIdentity, Set<MediaAlias>>()
             val owners = mutableMapOf<MediaAlias, MediaId>()
             for (row in rows) {
                 val id = row.identity.mediaId
                 for (source in row.identity.sources()) {
-                    sources[source] = id
                     val stored = row.aliases(source.source)
                     aliases[source] = stored
                     // Ignore retired aliases only on the side indexed in this batch.
@@ -67,11 +65,8 @@ class RoomMediaIdentityRegistry(
             }
             val reconciliation = reconcileMediaIdentities(
                 candidates = candidates,
-                initialSourceMediaIds = sources,
+                initialIdentities = rows.map { it.identity },
                 initialAliasMediaIds = owners,
-                initialLocalMediaIds = rows.mapNotNullTo(mutableSetOf()) { row ->
-                    row.identity.mediaId.takeIf { row.identity.localUri != null }
-                },
                 mediaIdFactory = mediaIdFactory,
             )
             val resolution = reconciliation.resolution
@@ -79,7 +74,7 @@ class RoomMediaIdentityRegistry(
             for ((source, observed) in observations) {
                 aliases[source] = if (source in conflicts) emptySet() else observed
             }
-            persist(rows, reconciliation.sourceMediaIds, aliases)
+            persist(rows, reconciliation.identities, aliases)
             forEachChunk(observations.keys - conflicts.keys, dao::deleteConflicts)
             if (conflicts.isNotEmpty()) dao.upsertConflicts(conflicts.values.map { it.toEntity() })
             resolution to current.resolved(reconciliation)
@@ -88,21 +83,15 @@ class RoomMediaIdentityRegistry(
 
     private suspend fun persist(
         rows: List<MediaIdentityEntity>,
-        assignments: Map<MediaSourceIdentity, MediaId>,
+        identities: Map<MediaId, MediaIdentity>,
         aliases: Map<MediaSourceIdentity, Set<MediaAlias>>,
     ) {
         val previous = rows.associateBy { it.identity.mediaId }
-        val grouped = assignments.entries.groupBy({ it.value }, { it.key })
-        val next = grouped.mapValues { (id, sources) ->
-            val local = sources.singleOrNull { it.source == MediaSourceKind.Local }
-            val remote = sources.singleOrNull { it.source == MediaSourceKind.Memories }
-            check(
-                sources.size == listOfNotNull(local, remote).size,
-            ) { "Multiple copies from one source" }
-            val phone = aliases[local].orEmpty()
-            val cloud = aliases[remote].orEmpty()
+        val next = identities.mapValues { (_, identity) ->
+            val phone = aliases[identity.source(MediaSourceKind.Local)].orEmpty()
+            val cloud = aliases[identity.source(MediaSourceKind.Memories)].orEmpty()
             MediaIdentityEntity(
-                identity = MediaIdentity(id, local?.sourceKey, remote?.sourceKey?.toLong()),
+                identity = identity,
                 localAuid = phone.valueOf(MediaAliasKind.Auid),
                 localBuid = phone.valueOf(MediaAliasKind.Buid),
                 remoteAuid = cloud.valueOf(MediaAliasKind.Auid),
@@ -124,18 +113,12 @@ class RoomMediaIdentityRegistry(
     private suspend fun lookup(
         candidates: List<MediaIdentityCandidate>,
     ): List<MediaIdentityEntity> {
-        val exact = candidates.groupBy { it.source.source }.flatMap { (kind, copies) ->
-            copies
-                .map { it.source.sourceKey }
-                .distinct()
-                .chunked(
-                    QUERY_CHUNK_SIZE,
-                ).flatMap { keys ->
-                    when (kind) {
-                        MediaSourceKind.Local -> dao.byLocalUris(keys)
-                        MediaSourceKind.Memories -> dao.byFileIds(keys.map(String::toLong))
-                    }
-                }
+        val exact = mutableListOf<MediaIdentityEntity>()
+        forEachChunk(candidates.map { it.source }) { kind, keys ->
+            exact += when (kind) {
+                MediaSourceKind.Local -> dao.byLocalUris(keys)
+                MediaSourceKind.Memories -> dao.byFileIds(keys.map(String::toLong))
+            }
         }
         val aliased = candidates
             .flatMapTo(mutableSetOf()) { it.aliases }
@@ -189,7 +172,7 @@ class RoomMediaIdentityRegistry(
     ): Boolean =
         commit { current ->
             val row = dao.find(existing) ?: return@commit false to current
-            val occupied = row.identity.sources().find { it.source == linked.source }
+            val occupied = row.identity.source(linked.source)
             if (occupied != null && occupied != linked) return@commit false to current
             if (occupied == null) {
                 // A file indexed between PUT and the follow-up can have its own standalone row.
@@ -252,12 +235,6 @@ class RoomMediaIdentityRegistry(
         const val CONFLICT_SEPARATOR = "\n"
     }
 }
-
-private fun MediaIdentity.sources(): List<MediaSourceIdentity> =
-    listOfNotNull(
-        localUri?.let { MediaSourceIdentity(MediaSourceKind.Local, it) },
-        fileId?.let { MediaSourceIdentity(MediaSourceKind.Memories, it.toString()) },
-    )
 
 internal fun MediaIdentityEntity.aliases(source: MediaSourceKind): Set<MediaAlias> =
     buildSet {
