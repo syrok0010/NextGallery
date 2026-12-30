@@ -1,7 +1,6 @@
 package com.syrok0010.nextgallery.feature.deletion
 
 import com.syrok0010.nextgallery.core.media.MediaId
-import com.syrok0010.nextgallery.core.media.MediaIdentity
 import com.syrok0010.nextgallery.core.media.MediaItem
 import com.syrok0010.nextgallery.core.media.localCopy
 import com.syrok0010.nextgallery.core.media.remoteCopy
@@ -42,12 +41,10 @@ internal fun sortFreeSpaceCandidates(
     return freeSpaceCandidates(items).sortedWith(order.thenBy { it.mediaId.value })
 }
 
-internal fun freeSpaceDeletionTargets(items: Collection<MediaItem>): List<DeletionTarget> =
-    items.distinctBy(MediaItem::mediaId).mapNotNull { item ->
-        val local = item.localCopy ?: return@mapNotNull null
-        DeletionTarget(
-            MediaIdentity(item.mediaId, local.contentUri),
-            DeletionScope.PhoneOnly,
-            item.isVideo,
-        )
-    }
+internal fun freeSpaceDeletionTargets(items: Collection<MediaItem>): List<DeletionTarget> {
+    val candidates = freeSpaceCandidates(items).distinctBy(MediaItem::mediaId)
+    return DeletionPreparation
+        .of(candidates)
+        ?.confirm(DeletionScope.PhoneOnly, cloudAllowed = false)
+        .orEmpty()
+}
