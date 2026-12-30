@@ -103,11 +103,38 @@ class FilesDavClientTest {
                 assertEquals("PROPFIND", request.method)
                 assertEquals("0", request.headers["depth"])
                 assertTrue(request.body.decodeToString().contains("oc:fileid"))
+                assertFalse(request.body.decodeToString().contains("oc:checksums"))
                 code = 404
                 assertNull(fixture.client.properties(file))
                 code = 403
                 val error = runCatching { fixture.client.properties(file) }.exceptionOrNull()
                 assertEquals(403, (error as DavHttpException).code)
+            }
+        }
+
+    @Test fun `conditional PATCH requires a single SHA256 response`() =
+        runBlocking {
+            var digest = "SHA256:" + "ab".repeat(32)
+            var status = 204
+            DavFixtureServer {
+                DavResponseStub(status, mapOf("OC-Checksum" to digest))
+            }.use { fixture ->
+                suspend fun recalculate() = fixture.client.recalculateSha256(file, "v1")
+                assertEquals(ReadFileResult.Read("ab".repeat(32)), recalculate())
+                val patch = fixture.requests.last()
+                assertEquals("PATCH", patch.method)
+                assertEquals(fixture.requests.first().target, patch.target)
+                assertEquals("\"v1\"", patch.headers["if-match"])
+                assertEquals("sha256", patch.headers["x-recalculate-hash"])
+                assertTrue(patch.body.isEmpty())
+                for (value in listOf("SHA1:" + "ab".repeat(32), "SHA256:abc", "$digest,$digest")) {
+                    digest = value
+                    assertEquals(ReadFileResult.Read(null), recalculate())
+                }
+                for (code in listOf(404, 412)) {
+                    status = code
+                    assertEquals(ReadFileResult.Changed, recalculate())
+                }
             }
         }
 
@@ -144,6 +171,18 @@ class FilesDavClientTest {
             DavFileProperties(size = null, fileId = 87, etag = "6aee17d638e4e"),
             properties,
         )
+    }
+
+    @Test fun `weak and unquoted entity tags cannot pin an upload comparison`() {
+        for (tag in listOf("W/\"version\"", "version")) {
+            val xml = """
+                <d:multistatus xmlns:d="DAV:"><d:response><d:propstat>
+                <d:prop><d:getetag>$tag</d:getetag></d:prop>
+                <d:status>HTTP/1.1 200 OK</d:status>
+                </d:propstat></d:response></d:multistatus>
+            """.trimIndent()
+            assertNull(fileProperties(xml.byteInputStream()).etag)
+        }
     }
 
     @Test fun `properties refuse a document type declaration`() {
@@ -245,8 +284,24 @@ class FilesDavClientTest {
             }
         }
 
+    @Test fun `multiple mounts of one file leave other search results intact`() = runBlocking {
+        val body = """
+            <d:multistatus xmlns:d="DAV:" xmlns:oc="http://owncloud.org/ns">
+              ${searchRow(295, "Team/a.jpg")}
+              ${searchRow(296, "Photos/b.jpg")}
+              ${searchRow(295, "Shared/a.jpg")}
+              ${searchRow(295, "External/a.jpg")}
+            </d:multistatus>
+        """.trimIndent()
+        DavFixtureServer { DavResponseStub(207, body = body) }.use { fixture ->
+            val files = fixture.client.findFiles(listOf(295L, 296L))
+            assertEquals(setOf(296L), files.keys)
+            assertEquals(DavFilePath.of("anna", "/Photos/b.jpg"), files.getValue(296L).path)
+        }
+    }
+
     @Test fun `search body is a namespaced basic search`() {
-        val body = encodeDav(SearchRequest.fileId("anna", 295))
+        val body = encodeDav(SearchRequest.files("anna", listOf(295L)))
         assertFalse(
             "SabreDAV rejects XML 1.1 declarations: $body",
             body.trimStart().startsWith("<?xml"),
@@ -264,6 +319,21 @@ class FilesDavClientTest {
         assertEquals(2, ids.length)
         assertEquals("295", document.getElementsByTagNameNS("DAV:", "literal").item(0).textContent)
     }
+
+    @Test fun `grouped searches select the version and limit each request to a hundred distinct ids`() =
+        runBlocking {
+            DavFixtureServer { DavResponseStub(207, body = """<d:multistatus xmlns:d="DAV:"/>""") }.use { fixture ->
+                fixture.client.findFiles((1L..101L).toList() + 1L)
+                val requests = fixture.requests.map { it.body.decodeToString() }
+                assertEquals(2, requests.size)
+                assertTrue(requests.first().contains("<d:or>"))
+                assertTrue(requests.first().contains("d:getetag"))
+                assertTrue(requests.first().contains("d:getcontentlength"))
+                assertEquals(100, Regex("<d:literal>").findAll(requests.first()).count())
+                assertFalse(requests.last().contains("<d:or>"))
+                assertTrue(requests.last().contains("<d:literal>101</d:literal>"))
+            }
+        }
 
     @Test fun `read is pinned to the etag and reports a replaced file`() =
         runBlocking {
@@ -334,6 +404,12 @@ class FilesDavClientTest {
         fun searchResult(fileId: Long, path: String, root: String = "/remote.php/dav") =
             """
             <d:multistatus xmlns:d="DAV:" xmlns:oc="http://owncloud.org/ns">
+              ${searchRow(fileId, path, root)}
+            </d:multistatus>
+            """.trimIndent()
+
+        fun searchRow(fileId: Long, path: String, root: String = "/remote.php/dav") =
+            """
               <d:response>
                 <d:href>$root/files/anna/$path</d:href>
                 <d:propstat>
@@ -341,7 +417,6 @@ class FilesDavClientTest {
                   <d:status>HTTP/1.1 200 OK</d:status>
                 </d:propstat>
               </d:response>
-            </d:multistatus>
             """.trimIndent()
 
         val MULTISTATUS =

@@ -65,11 +65,43 @@ class FilesDavClient(
         )
     }
 
+    /** Only the response to this conditional PATCH can vouch for a SHA-256. */
+    internal suspend fun recalculateSha256(
+        file: DavFilePath,
+        etag: String,
+    ): ReadFileResult<String?> {
+        val response = transport.dav(
+            credentials(),
+            "PATCH",
+            mapOf("X-Recalculate-Hash" to "sha256", "If-Match" to "\"$etag\""),
+            ByteArray(0).toRequestBody(),
+        ) { file.url(it) }
+        return when (response.code) {
+            404, 412 -> ReadFileResult.Changed
+
+            204 -> ReadFileResult.Read(
+                response.headers("OC-Checksum").singleOrNull()?.let(::sha256),
+            )
+
+            401, 429, in 500..599 -> response.unexpected("PATCH")
+
+            else -> ReadFileResult.Read(null)
+        }
+    }
+
     /**
      * `SEARCH` for the file with [fileId] in the user's files; null when none has it. Nextcloud
      * answers from its file cache, so a fresh upload is found before Memories indexes it.
      */
-    suspend fun findFile(fileId: Long): DavFilePath? =
+    suspend fun findFile(fileId: Long): DavFilePath? = findFiles(listOf(fileId))[fileId]?.path
+
+    /** Bound the number of OR terms per SEARCH independently of Android's request size. */
+    internal suspend fun findFiles(ids: Collection<Long>): Map<Long, DavFile> =
+        buildMap {
+            for (group in ids.distinct().chunked(100)) putAll(search(group.toSet()))
+        }
+
+    private suspend fun search(ids: Set<Long>): Map<Long, DavFile> =
         withContext(Dispatchers.IO) {
             val credentials = credentials()
             val user = credentials.userId
@@ -80,20 +112,15 @@ class FilesDavClient(
                     accept = "application/xml",
                 ).method(
                     SEARCH,
-                    encodeDav(SearchRequest.fileId(user, fileId))
+                    encodeDav(SearchRequest.files(user, ids))
                         .toRequestBody(XML_MEDIA_TYPE.toMediaType()),
                 ).build()
-            val filesRoot = davRoot(credentials.serverUrl)
-                .addPathSegment("files")
-                .addPathSegment(user)
-                .build()
             transport.baseClient.newCall(request).awaitUse { response ->
                 if (response.code != 207) throw DavHttpException(response.code, SEARCH)
-                val body = response.body.byteStream()
-                body.use {
-                    withMultistatusResponses(
-                        it,
-                    ) { foundFile(it, fileId, request.url, filesRoot, user) }
+                response.body.byteStream().use { body ->
+                    withMultistatusResponses(body) { responses ->
+                        parseSearchResults(responses, ids, request.url, user)
+                    }
                 }
             }
         }
@@ -120,7 +147,7 @@ class FilesDavClient(
                 .build()
             transport.baseClient.newCall(request).awaitUse { response ->
                 when {
-                    response.isSuccessful -> ReadFileResult.Read(
+                    response.code == 200 -> ReadFileResult.Read(
                         response.body.byteStream().use {
                             read(
                                 it,
@@ -161,6 +188,17 @@ enum class DeleteFileResult { Deleted, Missing, Conflict }
 /** Values from one successful `propstat`; each is null when the server did not return it. */
 data class DavFileProperties(val size: Long?, val fileId: Long?, val etag: String?)
 
+internal data class DavFile(val path: DavFilePath, val properties: DavFileProperties)
+
+private val STRONG_ETAG = Regex("\"([!#-~]+)\"")
+private val SHA256 = Regex("SHA256:([a-fA-F0-9]{64})", RegexOption.IGNORE_CASE)
+
+private fun strongEtag(value: String?): String? =
+    value?.trim()?.let { STRONG_ETAG.matchEntire(it)?.groupValues?.get(1) }
+
+private fun sha256(value: String): String? =
+    SHA256.matchEntire(value.trim())?.groupValues?.get(1)?.lowercase()
+
 sealed interface ReadFileResult<out T> {
     data class Read<T>(val value: T) : ReadFileResult<T>
 
@@ -176,31 +214,39 @@ internal fun fileProperties(body: InputStream): DavFileProperties {
     return DavFileProperties(
         size = found?.size?.trim()?.toLongOrNull(),
         fileId = found?.fileId?.trim()?.toLongOrNull()?.takeIf { it > 0L },
-        // getetag is a quoted entity tag; If-Match adds the quotes back.
-        etag = found?.etag?.trim()?.removeSurrounding("\"")?.takeIf { it.isNotEmpty() },
+        etag = strongEtag(found?.etag),
     )
 }
 
-/**
- * Path of the response that reports [fileId] as found. Its `href` is resolved against the request
- * [base] and must lie under [filesRoot], the user's files collection.
- */
-private fun foundFile(
+private fun parseSearchResults(
     responses: Sequence<MultistatusResponse>,
-    fileId: Long,
-    base: HttpUrl,
-    filesRoot: HttpUrl,
+    ids: Set<Long>,
+    davRoot: HttpUrl,
     user: String,
-): DavFilePath? {
-    val prefix = filesRoot.pathSegments.filter(String::isNotEmpty)
-    return responses.firstNotNullOfOrNull { response ->
-        val id = response.propstats.firstOrNull(PropStat::found)?.prop?.fileId?.trim()
-        val segments = base.resolve(response.href.trim())?.pathSegments?.filter(String::isNotEmpty)
-        if (id?.toLongOrNull() != fileId || segments == null) return@firstNotNullOfOrNull null
-        segments
-            .takeIf { it.size > prefix.size && it.subList(0, prefix.size) == prefix }
-            ?.let { DavFilePath(user, it.drop(prefix.size)) }
+): Map<Long, DavFile> {
+    val prefix = davRoot.pathSegments.filter(String::isNotEmpty) + listOf("files", user)
+
+    fun parseFile(response: MultistatusResponse): Pair<Long, DavFile>? {
+        val props = response.propstats.firstOrNull(PropStat::found)?.prop ?: return null
+        val id = props.fileId?.trim()?.toLongOrNull() ?: return null
+        if (id <= 0 || id !in ids) return null
+
+        val url = davRoot.resolve(response.href.trim()) ?: return null
+        val parts = url.pathSegments.filter(String::isNotEmpty)
+        if (parts.size <= prefix.size || parts.take(prefix.size) != prefix) return null
+
+        val path = DavFilePath(user, parts.drop(prefix.size))
+        val size = props.size?.trim()?.toLongOrNull()
+        return id to DavFile(path, DavFileProperties(size, id, strongEtag(props.etag)))
     }
+
+    return responses
+        .mapNotNull(::parseFile)
+        // A file can be mounted at several paths with different permissions.
+        .groupBy { (id, _) -> id }
+        .values
+        .mapNotNull { matches -> matches.singleOrNull() }
+        .toMap()
 }
 
 /**

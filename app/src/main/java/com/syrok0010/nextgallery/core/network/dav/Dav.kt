@@ -47,6 +47,8 @@ internal class DavResponse(val code: Int, private val headers: Headers) {
 
     fun header(name: String): String? = headers[name]
 
+    fun headers(name: String): List<String> = headers.values(name)
+
     fun unexpected(method: String): Nothing = throw DavHttpException(code, method)
 }
 
