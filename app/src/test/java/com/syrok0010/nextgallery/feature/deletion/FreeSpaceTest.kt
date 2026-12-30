@@ -2,6 +2,7 @@ package com.syrok0010.nextgallery.feature.deletion
 
 import com.syrok0010.nextgallery.core.media.MediaAssetRef
 import com.syrok0010.nextgallery.core.media.MediaId
+import com.syrok0010.nextgallery.core.media.MediaIdentity
 import com.syrok0010.nextgallery.core.media.MediaItem
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -20,6 +21,13 @@ class FreeSpaceTest {
         )
 
         assertEquals(listOf(merged), freeSpaceCandidates(listOf(local, remote, merged)))
+        assertTrue(freeSpaceDeletionTargets(listOf(local, remote)).isEmpty())
+        val request = freeSpaceDeletionTargets(listOf(local, remote, merged, merged))
+        assertEquals(listOf("content://merged"), request.requestUris)
+        val target = request.single()
+        assertEquals(MediaIdentity(merged.mediaId, "content://merged", 3), target.identity)
+        assertTrue(target.requiresVerification)
+        assertTrue(request.cloudDeleteIds.isEmpty())
     }
 
     @Test fun `default sorting puts largest local copies first`() {
@@ -66,12 +74,14 @@ class FreeSpaceTest {
 
     @Test fun `cleanup keeps each local target once in selection order`() {
         val first = item("first", local("uri-1", 10))
-        val second = item("second", local("uri-2", 20))
+        val second = item("second", local("uri-2", 20, fileId = 2))
         val remote = item("remote", MediaAssetRef.MemoriesFile(2))
         val targets = freeSpaceDeletionTargets(listOf(first, remote, second, first))
 
         assertEquals(listOf(first.mediaId, second.mediaId), targets.mediaIds)
         assertEquals(listOf("uri-1", "uri-2"), targets.requestUris)
+        assertEquals(listOf(1L, 2L), targets.map { it.identity.fileId })
+        assertTrue(targets.all { it.requiresVerification })
         assertTrue(targets.cloudDeleteIds.isEmpty())
     }
 
@@ -96,9 +106,9 @@ class FreeSpaceTest {
             assetRef = asset,
         )
 
-    private fun local(uri: String, size: Long) =
+    private fun local(uri: String, size: Long, fileId: Long = 1) =
         MediaAssetRef.LocalFirst(
             MediaAssetRef.LocalContent(uri, modifiedAtEpochSeconds = 1, sizeBytes = size),
-            MediaAssetRef.MemoriesFile(1),
+            MediaAssetRef.MemoriesFile(fileId),
         )
 }

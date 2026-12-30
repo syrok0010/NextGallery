@@ -515,6 +515,65 @@ class DeleteActionRestorationTest {
         }
     }
 
+    @Test fun permanentCleanupContinuesPastAnEmptyBatch() = checkCleanup(offline = false)
+
+    @Test fun permanentCleanupStopsOnServerFailure() = checkCleanup(offline = true)
+
+    private fun checkCleanup(offline: Boolean) {
+        setMediaAccess(true)
+        val registry = TrashRegistry()
+        val owner = object : ActivityResultRegistryOwner {
+            override val activityResultRegistry = registry
+        }
+        val targets = phoneTargets(2 * MAX_MEDIASTORE_REQUEST + 1).mapIndexed { index, target ->
+            target.copy(identity = target.identity.copy(fileId = index.toLong() + 1))
+        }
+        val batches = targets.chunked(MAX_MEDIASTORE_REQUEST)
+        val checked = mutableListOf<List<DeletionTarget>>()
+        val verification = PhoneCopyVerification { batch, _ ->
+            checked.add(batch)
+            when {
+                checked.size != 2 -> VerificationResult.Completed(batch.take(1), SkippedCopies(batch.size - 1))
+                offline -> VerificationResult.Unavailable
+                else -> VerificationResult.Completed(emptyList(), SkippedCopies(batch.size, redacted = batch.size))
+            }
+        }
+        val app = koinApplication { modules(module { single<PhoneCopyVerification> { verification } }) }
+        try {
+            val confirmed = mutableListOf<List<DeletionTarget>>()
+            lateinit var delete: (List<DeletionTarget>) -> Unit
+            val restoration = StateRestorationTester(rule)
+            restoration.setContent {
+                KoinIsolatedContext(app) {
+                    CompositionLocalProvider(LocalActivityResultRegistryOwner provides owner) {
+                        val action = rememberPhoneDeletionAction(PhoneDeletionMode.Permanent, confirmed::add)
+                        SideEffect { delete = action }
+                    }
+                }
+            }
+            rule.runOnIdle { delete(targets) }
+            restoration.emulateSavedInstanceStateRestore()
+            rule.runOnIdle {
+                assertEquals(batches.take(1), checked)
+                registry.dispatchResult(registry.requests.single(), Activity.RESULT_OK, null)
+            }
+            rule.runOnIdle {
+                assertEquals(listOf(targets.first()), confirmed.single())
+                if (offline) {
+                    assertEquals(batches.take(2), checked)
+                    assertEquals(1, registry.requests.size)
+                } else {
+                    assertEquals(batches, checked)
+                    assertEquals(2, registry.requests.size)
+                    registry.dispatchResult(registry.requests.last(), Activity.RESULT_OK, null)
+                    assertEquals(listOf(targets.first(), targets.last()), confirmed.flatten())
+                }
+            }
+        } finally {
+            app.close()
+        }
+    }
+
     private fun singleTarget(id: String, uri: String?, fileId: Long, scope: DeletionScope) =
         listOf(DeletionTarget(MediaIdentity(MediaId(id), uri, fileId), scope, isVideo = false))
 
