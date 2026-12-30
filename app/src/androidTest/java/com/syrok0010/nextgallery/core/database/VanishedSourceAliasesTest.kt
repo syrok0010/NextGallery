@@ -344,7 +344,7 @@ class VanishedSourceAliasesTest {
 
     private suspend fun storedAliases(source: MediaSourceIdentity): Set<MediaAlias> {
         val entity = checkNotNull(database.mediaIdentityDao().find(source))
-        return entity.aliases(source.source)
+        return entity.record().aliases(source.source)
     }
 
     private suspend fun assertRemoteAliasesPresent() {
