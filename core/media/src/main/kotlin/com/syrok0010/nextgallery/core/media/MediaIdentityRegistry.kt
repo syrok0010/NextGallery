@@ -76,7 +76,7 @@ data class MediaIdentityReassignment(
 
 data class MediaIdentityReconciliation(
     val resolution: MediaIdentityResolution,
-    val sourceMediaIds: Map<MediaSourceIdentity, MediaId>,
+    val identities: Map<MediaId, MediaIdentity>,
     val aliasMediaIds: Map<MediaAlias, MediaId>,
     val reassignments: List<MediaIdentityReassignment>,
 )
@@ -84,27 +84,35 @@ data class MediaIdentityReconciliation(
 /**
  * An alias joins a copy to an object only while that object has no other copy from the same
  * source: two local URIs or server files with one AUID stay two objects and are reported as a
- * conflict. [initialMediaSources] lists known copies of objects the aliases may point to.
+ * conflict. [initialIdentities] includes both sides, even if only one is being indexed.
  */
 fun reconcileMediaIdentities(
     candidates: List<MediaIdentityCandidate>,
-    initialSourceMediaIds: Map<MediaSourceIdentity, MediaId>,
+    initialIdentities: Collection<MediaIdentity>,
     initialAliasMediaIds: Map<MediaAlias, MediaId>,
-    initialLocalMediaIds: Set<MediaId>,
     mediaIdFactory: () -> MediaId,
-    initialMediaSources: Map<MediaId, Set<MediaSourceIdentity>> = emptyMap(),
 ): MediaIdentityReconciliation {
-    val sourceMediaIds = initialSourceMediaIds.toMutableMap()
-    val aliasMediaIds = initialAliasMediaIds.toMutableMap()
-    val localMediaIds = initialLocalMediaIds.toMutableSet()
-    val mediaSources = mutableMapOf<MediaId, MutableSet<MediaSourceIdentity>>()
-    initialMediaSources.forEach { (mediaId, sources) -> mediaSources.getOrPut(mediaId, ::mutableSetOf) += sources }
-    initialSourceMediaIds.forEach { (source, mediaId) -> mediaSources.getOrPut(mediaId, ::mutableSetOf) += source }
-    fun assign(source: MediaSourceIdentity, mediaId: MediaId) {
-        sourceMediaIds[source]?.let { previous -> mediaSources[previous]?.remove(source) }
-        sourceMediaIds[source] = mediaId
-        mediaSources.getOrPut(mediaId, ::mutableSetOf) += source
+    val identities = initialIdentities.associateByTo(mutableMapOf()) { it.mediaId }
+    val sourceMediaIds = mutableMapOf<MediaSourceIdentity, MediaId>()
+    for (identity in initialIdentities) {
+        for (source in identity.sources()) sourceMediaIds[source] = identity.mediaId
     }
+    val aliasMediaIds = initialAliasMediaIds.toMutableMap()
+    // Local candidates run first, so only a pre-existing remote identity can move.
+    val aliasesById by lazy(LazyThreadSafetyMode.NONE) {
+        initialAliasMediaIds.entries.groupBy({ it.value }, { it.key })
+    }
+
+    fun assign(source: MediaSourceIdentity, mediaId: MediaId) {
+        val existing = identities[mediaId]
+        check(existing?.source(source.source) == null) { "Multiple copies from one source" }
+        identities[mediaId] = when (source.source) {
+            MediaSourceKind.Local -> MediaIdentity(mediaId, source.sourceKey, existing?.fileId)
+            MediaSourceKind.Memories -> MediaIdentity(mediaId, existing?.localUri, source.sourceKey.toLong())
+        }
+        sourceMediaIds[source] = mediaId
+    }
+
     val conflicts = mutableListOf<MediaIdentityConflict>()
     val resolved = mutableMapOf<MediaSourceIdentity, MediaId>()
     val reassignments = mutableListOf<MediaIdentityReassignment>()
@@ -126,22 +134,14 @@ fun reconcileMediaIdentities(
                     aliases = candidate.aliases,
                     conflictingMediaIds = conflictingMediaIds + knownSourceMediaId,
                 )
-                assign(candidate.source, knownSourceMediaId)
-                resolved[candidate.source] = knownSourceMediaId
-                return
+            } else {
+                candidate.aliases.forEach { alias -> aliasMediaIds[alias] = knownSourceMediaId }
             }
-            assign(candidate.source, knownSourceMediaId)
-            candidate.aliases.forEach { alias -> aliasMediaIds[alias] = knownSourceMediaId }
-            if (candidate.source.source == MediaSourceKind.Local) localMediaIds += knownSourceMediaId
             resolved[candidate.source] = knownSourceMediaId
             return
         }
 
-        val occupied = matchedMediaIds.any { mediaId ->
-            mediaSources[mediaId].orEmpty().any {
-                it != candidate.source && it.source == candidate.source.source
-            }
-        }
+        val occupied = matchedMediaIds.any { identities[it]?.source(candidate.source.source) != null }
         if (matchedMediaIds.size > 1 || occupied) {
             conflicts += MediaIdentityConflict(
                 source = candidate.source,
@@ -158,12 +158,15 @@ fun reconcileMediaIdentities(
         val mediaId = if (
             candidate.source.source == MediaSourceKind.Local &&
             matchedMediaId != null &&
-            matchedMediaId !in localMediaIds
+            matchedMediaId != publishedMediaId
         ) {
-            sourceMediaIds.replaceAll { _, value -> if (value == matchedMediaId) publishedMediaId else value }
-            val moved = mediaSources.remove(matchedMediaId).orEmpty()
-            mediaSources.getOrPut(publishedMediaId, ::mutableSetOf) += moved
-            aliasMediaIds.replaceAll { _, value -> if (value == matchedMediaId) publishedMediaId else value }
+            // The local copy keeps its published ID. Only the matching remote copy moves.
+            val remote = identities.remove(matchedMediaId) ?: error("Alias without a media object")
+            check(publishedMediaId !in identities) { "Cannot replace an existing media object" }
+            identities[publishedMediaId] = remote.copy(mediaId = publishedMediaId)
+            val moved = remote.sources().toSet()
+            for (source in moved) sourceMediaIds[source] = publishedMediaId
+            for (alias in aliasesById[matchedMediaId].orEmpty()) aliasMediaIds[alias] = publishedMediaId
             reassignments += MediaIdentityReassignment(matchedMediaId, publishedMediaId, moved)
             publishedMediaId
         } else {
@@ -171,7 +174,6 @@ fun reconcileMediaIdentities(
         }
         assign(candidate.source, mediaId)
         candidate.aliases.forEach { alias -> aliasMediaIds[alias] = mediaId }
-        if (candidate.source.source == MediaSourceKind.Local) localMediaIds += mediaId
         resolved[candidate.source] = mediaId
     }
 
@@ -186,7 +188,7 @@ fun reconcileMediaIdentities(
 
     return MediaIdentityReconciliation(
         resolution = MediaIdentityResolution(resolved, conflicts),
-        sourceMediaIds = sourceMediaIds,
+        identities = identities,
         aliasMediaIds = aliasMediaIds,
         reassignments = reassignments,
     )
