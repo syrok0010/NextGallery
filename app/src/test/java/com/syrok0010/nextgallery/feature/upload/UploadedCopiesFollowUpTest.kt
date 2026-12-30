@@ -48,6 +48,24 @@ class UploadedCopiesFollowUpTest {
             assertTrue(library.timelineItems().single().assetRef is MediaAssetRef.LocalFirst)
         }
 
+    @Test
+    fun `forgetting a phone copy retires its aliases without losing the uploaded file`() =
+        runBlocking {
+            val original = resolveLocal()
+            assertTrue(followUp.link(PICKED_CONTENT_URI, FILE_ID))
+            registry.forget(listOf(MediaSourceIdentity(MediaSourceKind.Local, CONTENT_URI)))
+
+            val other =
+                MediaSourceIdentity(
+                    MediaSourceKind.Local,
+                    "content://media/external/images/media/99",
+                )
+            val candidate = mediaIdentityCandidate(other, auid = LOCAL_AUID, buid = LOCAL_BUID)
+            val replacement = registry.resolve(listOf(candidate)).mediaIds.getValue(other)
+            assertNotEquals(original, replacement)
+            assertEquals(original, resolveRemote())
+        }
+
     private suspend fun resolveLocal(): MediaId {
         val source = MediaSourceIdentity(MediaSourceKind.Local, CONTENT_URI)
         val candidate = mediaIdentityCandidate(source, auid = LOCAL_AUID, buid = LOCAL_BUID)

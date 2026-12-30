@@ -13,8 +13,7 @@ class MediaContractTest {
                 MediaIdentityCandidate(first, MediaId("first"), setOf(alias)),
                 MediaIdentityCandidate(second, MediaId("second"), setOf(alias)),
             ),
-            initialIdentities = emptyList(),
-            initialAliasMediaIds = emptyMap(),
+            initialRecords = emptyList(),
             mediaIdFactory = { error("published IDs are present") },
         )
 
@@ -29,8 +28,12 @@ class MediaContractTest {
         val alias = MediaAlias(MediaAliasKind.Auid, "same")
         val result = reconcileMediaIdentities(
             candidates = listOf(MediaIdentityCandidate(second, MediaId("separate"), setOf(alias))),
-            initialIdentities = listOf(MediaIdentity(shared, localUri = first.sourceKey)),
-            initialAliasMediaIds = mapOf(alias to shared),
+            initialRecords = listOf(
+                MediaIdentityRecord(
+                    MediaIdentity(shared, localUri = first.sourceKey),
+                    localAliases = setOf(alias),
+                ),
+            ),
             mediaIdFactory = { error("published ID is present") },
         )
 
@@ -45,14 +48,15 @@ class MediaContractTest {
         val old = MediaId("remote")
         val result = reconcileMediaIdentities(
             candidates = listOf(MediaIdentityCandidate(local, MediaId("local"), setOf(alias))),
-            initialIdentities = listOf(MediaIdentity(old, fileId = 42)),
-            initialAliasMediaIds = mapOf(alias to old),
+            initialRecords = listOf(
+                MediaIdentityRecord(MediaIdentity(old, fileId = 42), remoteAliases = setOf(alias)),
+            ),
             mediaIdFactory = { error("published ID is present") },
         )
         assertEquals(MediaId("local"), result.resolution.mediaIds[local])
         assertEquals(
             listOf(MediaIdentity(MediaId("local"), local.sourceKey, 42)),
-            result.identities.values.toList(),
+            result.records.values.map { it.identity },
         )
         assertEquals(
             MediaIdentityReassignment(old, MediaId("local"), setOf(remote)),
@@ -72,14 +76,18 @@ class MediaContractTest {
                 MediaIdentityCandidate(first, id, setOf(auid)),
                 MediaIdentityCandidate(second, MediaId("second"), setOf(buid)),
             ),
-            initialIdentities = listOf(MediaIdentity(old, fileId = 42)),
-            initialAliasMediaIds = mapOf(auid to old, buid to old),
+            initialRecords = listOf(
+                MediaIdentityRecord(
+                    MediaIdentity(old, fileId = 42),
+                    remoteAliases = setOf(auid, buid),
+                ),
+            ),
             mediaIdFactory = { error("published IDs are present") },
         )
-        assertEquals(MediaIdentity(id, first.sourceKey, 42), result.identities[id])
-        assertEquals(id, result.aliasMediaIds[buid])
-        assertEquals(second, result.resolution.conflicts.single().source)
-        assertFalse(old in result.identities)
+        assertEquals(MediaIdentity(id, first.sourceKey, 42), result.records.getValue(id).identity)
+        assertEquals(setOf(auid, buid), result.records.getValue(id).remoteAliases)
+        assertEquals(second, result.resolution.conflicts.keys.single())
+        assertFalse(old in result.records)
     }
 
     @Test fun `different local URIs remain separate without aliases or with only equal BUID`() {
@@ -91,8 +99,7 @@ class MediaContractTest {
                     MediaIdentityCandidate(first, MediaId("first"), aliases),
                     MediaIdentityCandidate(second, MediaId("second"), aliases),
                 ),
-                initialIdentities = emptyList(),
-                initialAliasMediaIds = emptyMap(),
+                initialRecords = emptyList(),
                 mediaIdFactory = { error("published IDs are present") },
             )
             assertEquals(MediaId("first"), result.resolution.mediaIds[first])
@@ -109,14 +116,14 @@ class MediaContractTest {
                 MediaIdentityCandidate(first, MediaId("first"), setOf(alias)),
                 MediaIdentityCandidate(second, MediaId("second"), setOf(alias)),
             ),
-            initialIdentities = emptyList(),
-            initialAliasMediaIds = emptyMap(),
+            initialRecords = emptyList(),
             mediaIdFactory = { error("published ID is present") },
         )
         assertEquals(MediaId("first"), result.resolution.mediaIds[first])
         assertEquals(MediaId("second"), result.resolution.mediaIds[second])
-        assertEquals(listOf(second), result.resolution.conflicts.map { it.source })
-        assertEquals(MediaId("first"), result.aliasMediaIds[alias])
+        assertEquals(setOf(second), result.resolution.conflicts.keys)
+        assertEquals(setOf(alias), result.records.getValue(MediaId("first")).remoteAliases)
+        assertTrue(result.records.getValue(MediaId("second")).remoteAliases.isEmpty())
     }
 
     @Test fun `alias does not join an object whose server copy is known only by id`() {
@@ -127,14 +134,16 @@ class MediaContractTest {
         val shared = MediaId("shared")
         val result = reconcileMediaIdentities(
             candidates = listOf(MediaIdentityCandidate(other, MediaId("other"), setOf(alias))),
-            initialIdentities = listOf(
-                MediaIdentity(shared, local.sourceKey, linked.sourceKey.toLong()),
+            initialRecords = listOf(
+                MediaIdentityRecord(
+                    MediaIdentity(shared, local.sourceKey, linked.sourceKey.toLong()),
+                    localAliases = setOf(alias),
+                ),
             ),
-            initialAliasMediaIds = mapOf(alias to shared),
             mediaIdFactory = { error("published ID is present") },
         )
         assertEquals(MediaId("other"), result.resolution.mediaIds[other])
-        assertEquals(shared, result.aliasMediaIds[alias])
+        assertEquals(setOf(alias), result.records.getValue(shared).localAliases)
     }
 
     @Test fun `persisted source identity outranks a stale alias`() {
@@ -151,15 +160,27 @@ class MediaContractTest {
                     aliases = setOf(alias),
                 ),
             ),
-            initialIdentities = listOf(MediaIdentity(exact, fileId = 42)),
-            initialAliasMediaIds = mapOf(alias to stale),
+            initialRecords = listOf(
+                MediaIdentityRecord(MediaIdentity(exact, fileId = 42)),
+                MediaIdentityRecord(
+                    MediaIdentity(stale, localUri = "old"),
+                    localAliases = setOf(alias),
+                ),
+            ),
             mediaIdFactory = { error("Persisted source identity must not generate an ID") },
         )
 
         assertEquals(exact, result.resolution.mediaIds[source])
-        assertEquals(source, result.identities.getValue(exact).source(MediaSourceKind.Memories))
-        assertEquals(stale, result.aliasMediaIds[alias])
-        assertEquals(setOf(exact, stale), result.resolution.conflicts.single().conflictingMediaIds)
+        assertEquals(
+            source,
+            result.records.getValue(exact).identity.source(MediaSourceKind.Memories),
+        )
+        assertEquals(setOf(alias), result.records.getValue(stale).localAliases)
+        assertTrue(result.records.getValue(exact).remoteAliases.isEmpty())
+        assertEquals(
+            setOf(exact, stale),
+            result.resolution.conflicts.getValue(source).conflictingMediaIds,
+        )
     }
 
     @Test fun `derived identity and day stay consistent through copy`() {
