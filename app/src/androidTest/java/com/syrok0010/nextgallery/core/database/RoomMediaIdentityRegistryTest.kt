@@ -243,9 +243,14 @@ class RoomMediaIdentityRegistryTest {
         val projected = MediaLibraryProjection.project(
             listOf(local), mapOf(FILE_ID to cached), listOf(FILE_ID), registry.bindings.value,
         )
-        val identity = projected.timelineItems().single().identity
-        assertEquals(MediaIdentity(local.mediaId, LOCAL_CONTENT_URI, FILE_ID), identity)
-        assertEquals(identity, database.mediaIdentityDao().find(localSource)?.identity)
+        val joined = projected.timelineItems().single()
+        assertEquals(local.mediaId, joined.mediaId)
+        assertEquals(local.localCopy, joined.localCopy)
+        assertEquals(FILE_ID, joined.remoteFileId)
+        assertEquals(
+            MediaIdentity(local.mediaId, LOCAL_CONTENT_URI, FILE_ID),
+            database.mediaIdentityDao().find(localSource)?.identity,
+        )
         assertTrue(projected.findByRemoteFileId(FILE_ID)?.assetRef is MediaAssetRef.LocalFirst)
         assertNull(projected.byId[remoteId])
 

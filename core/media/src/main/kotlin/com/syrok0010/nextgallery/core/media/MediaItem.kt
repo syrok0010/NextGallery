@@ -24,9 +24,6 @@ data class MediaItem(
     /** Server preview revision; reindexing can change it without changing the file ETag. */
     val indexedAtEpochSeconds: Long? = null,
 ) {
-    /** Snapshot of the copies present in this projection, without their metadata. */
-    val identity: MediaIdentity get() = MediaIdentity(mediaId, localCopy?.contentUri, remoteFileId)
-
     val day: LocalDate get() = LocalDate.ofEpochDay(dayId.toLong())
     val remoteFileId: Long? get() = when (val asset = assetRef) {
         is MediaAssetRef.MemoriesFile -> asset.photoFileId
