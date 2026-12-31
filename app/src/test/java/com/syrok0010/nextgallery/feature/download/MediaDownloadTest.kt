@@ -8,7 +8,6 @@ import com.syrok0010.nextgallery.core.media.MediaId
 import com.syrok0010.nextgallery.core.media.MediaIdentityCandidate
 import com.syrok0010.nextgallery.core.media.MediaItem
 import com.syrok0010.nextgallery.core.media.MediaSourceIdentity
-import com.syrok0010.nextgallery.core.media.MediaSourceKind
 import com.syrok0010.nextgallery.core.network.memories.MediaStreamBody
 import com.syrok0010.nextgallery.core.network.memories.MemoriesStreamHttpException
 import com.syrok0010.nextgallery.core.operation.OperationKind
@@ -42,8 +41,8 @@ class MediaDownloadTest {
     @Test fun `drains cloud-only photo and video, writes bytes, and links local copies`() =
         runBlocking {
             val identities = InMemoryMediaIdentityRegistry()
-            val photoSource = MediaSourceIdentity(MediaSourceKind.Memories, "101")
-            val videoSource = MediaSourceIdentity(MediaSourceKind.Memories, "202")
+            val photoSource = MediaSourceIdentity.Remote(101)
+            val videoSource = MediaSourceIdentity.Remote(202)
             val resolved = identities.resolve(
                 listOf(
                     MediaIdentityCandidate(photoSource, aliases = emptySet()),
@@ -123,8 +122,8 @@ class MediaDownloadTest {
 
                 val photoUri = savedUris.getValue(DownloadDisplayName.sanitize("IMG_101.jpg"))
                 val videoUri = savedUris.getValue(DownloadDisplayName.sanitize("VID_202.mp4"))
-                val photoLocal = MediaSourceIdentity(MediaSourceKind.Local, photoUri)
-                val videoLocal = MediaSourceIdentity(MediaSourceKind.Local, videoUri)
+                val photoLocal = MediaSourceIdentity.Local(photoUri)
+                val videoLocal = MediaSourceIdentity.Local(videoUri)
                 val localResolution = identities.resolve(
                     listOf(
                         MediaIdentityCandidate(photoLocal, aliases = emptySet()),
@@ -393,7 +392,7 @@ class MediaDownloadTest {
                         resolve(
                             listOf(
                                 MediaIdentityCandidate(
-                                    MediaSourceIdentity(MediaSourceKind.Memories, "77"),
+                                    MediaSourceIdentity.Remote(77),
                                     aliases = emptySet(),
                                 ),
                             ),

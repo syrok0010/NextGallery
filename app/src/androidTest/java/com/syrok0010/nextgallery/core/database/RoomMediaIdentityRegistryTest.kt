@@ -13,7 +13,6 @@ import com.syrok0010.nextgallery.core.media.MediaIdentity
 import com.syrok0010.nextgallery.core.media.MediaIdentityCandidate
 import com.syrok0010.nextgallery.core.media.MediaItem
 import com.syrok0010.nextgallery.core.media.MediaSourceIdentity
-import com.syrok0010.nextgallery.core.media.MediaSourceKind
 import com.syrok0010.nextgallery.core.media.localCopy
 import com.syrok0010.nextgallery.core.session.AccountCredentials
 import com.syrok0010.nextgallery.feature.library.MediaLibraryProjection
@@ -65,7 +64,7 @@ class RoomMediaIdentityRegistryTest {
 
     @Test
     fun localContentUriKeepsMediaIdAcrossRegistryInstances() = runBlocking {
-        val local = MediaSourceIdentity(MediaSourceKind.Local, LOCAL_CONTENT_URI)
+        val local = MediaSourceIdentity.Local(LOCAL_CONTENT_URI)
         val first = registry.resolveId(local)
 
         database.close()
@@ -79,9 +78,9 @@ class RoomMediaIdentityRegistryTest {
         database.close()
         openDatabase(mediaIdFactory = MediaId::generate)
         val aliases = setOf(MediaAlias(MediaAliasKind.Auid, "shared-auid"), MediaAlias(MediaAliasKind.Buid, "shared-buid"))
-        val first = MediaSourceIdentity(MediaSourceKind.Local, LOCAL_CONTENT_URI)
-        val second = MediaSourceIdentity(MediaSourceKind.Local, OTHER_CONTENT_URI)
-        val remote = MediaSourceIdentity(MediaSourceKind.Memories, FILE_ID.toString())
+        val first = MediaSourceIdentity.Local(LOCAL_CONTENT_URI)
+        val second = MediaSourceIdentity.Local(OTHER_CONTENT_URI)
+        val remote = MediaSourceIdentity.Remote(FILE_ID)
         val firstCandidate = MediaIdentityCandidate(first, aliases = aliases)
         val secondCandidate = MediaIdentityCandidate(second, aliases = aliases)
         val firstId = registry.resolve(listOf(firstCandidate)).mediaIds.getValue(first)
@@ -174,8 +173,8 @@ class RoomMediaIdentityRegistryTest {
         database.close()
         val generatedIds = listOf(MediaId("remote-id"), MediaId("local-id")).iterator()
         openDatabase(mediaIdFactory = generatedIds::next)
-        val remote = MediaSourceIdentity(MediaSourceKind.Memories, "42")
-        val local = MediaSourceIdentity(MediaSourceKind.Local, "42")
+        val remote = MediaSourceIdentity.Remote(42)
+        val local = MediaSourceIdentity.Local("42")
 
         val first = registry.resolveIds(listOf(remote, local))
 
@@ -188,7 +187,7 @@ class RoomMediaIdentityRegistryTest {
 
     @Test
     fun remoteMediaIdSurvivesDatabaseReopenAndNetworkRefresh() = runBlocking {
-        val remote = MediaSourceIdentity(MediaSourceKind.Memories, FILE_ID.toString())
+        val remote = MediaSourceIdentity.Remote(FILE_ID)
         val firstMediaId = registry.resolveId(remote)
         cacheRepository.saveTimelineSnapshot(credentials, snapshot(mediaItem(firstMediaId)))
 
@@ -211,7 +210,7 @@ class RoomMediaIdentityRegistryTest {
     @Test
     fun bothProjectionsKeepCloudIdAfterPhoneScanAndReopen() = runBlocking {
         val sharedAlias = MediaAlias(MediaAliasKind.Auid, "shared-auid")
-        val remoteSource = MediaSourceIdentity(MediaSourceKind.Memories, FILE_ID.toString())
+        val remoteSource = MediaSourceIdentity.Remote(FILE_ID)
         val remoteId = registry.resolve(
             listOf(
                 MediaIdentityCandidate(
@@ -226,7 +225,7 @@ class RoomMediaIdentityRegistryTest {
         val cached = requireNotNull(cacheRepository.loadTimelineSnapshot(credentials)).items.single()
         assertEquals(remoteId, cached.mediaId)
 
-        val localSource = MediaSourceIdentity(MediaSourceKind.Local, LOCAL_CONTENT_URI)
+        val localSource = MediaSourceIdentity.Local(LOCAL_CONTENT_URI)
         val resolved = registry.resolve(listOf(MediaIdentityCandidate(localSource, setOf(sharedAlias))))
         val local = localMediaItem(resolved.mediaIds.getValue(localSource))
         assertEquals(remoteId, local.mediaId)
@@ -257,9 +256,9 @@ class RoomMediaIdentityRegistryTest {
     fun serverDuplicatesWithOneAliasJoinPhoneFileOnlyOnce() = runBlocking {
         val generatedIds = listOf("local-id", "second-id").map(::MediaId).iterator()
         val alias = MediaAlias(MediaAliasKind.Auid, "shared-auid")
-        val local = MediaSourceIdentity(MediaSourceKind.Local, LOCAL_CONTENT_URI)
-        val first = MediaSourceIdentity(MediaSourceKind.Memories, FILE_ID.toString())
-        val second = MediaSourceIdentity(MediaSourceKind.Memories, (FILE_ID + 1).toString())
+        val local = MediaSourceIdentity.Local(LOCAL_CONTENT_URI)
+        val first = MediaSourceIdentity.Remote(FILE_ID)
+        val second = MediaSourceIdentity.Remote(FILE_ID + 1)
 
         database.close()
         openDatabase(mediaIdFactory = generatedIds::next)
@@ -279,9 +278,9 @@ class RoomMediaIdentityRegistryTest {
     @Test
     fun unloadedExactLinkStillReservesThePhoneCopyAfterRestart() = runBlocking {
         val alias = MediaAlias(MediaAliasKind.Auid, "shared-auid")
-        val phone = MediaSourceIdentity(MediaSourceKind.Local, LOCAL_CONTENT_URI)
-        val linked = MediaSourceIdentity(MediaSourceKind.Memories, "7")
-        val other = MediaSourceIdentity(MediaSourceKind.Memories, FILE_ID.toString())
+        val phone = MediaSourceIdentity.Local(LOCAL_CONTENT_URI)
+        val linked = MediaSourceIdentity.Remote(7)
+        val other = MediaSourceIdentity.Remote(FILE_ID)
         val phoneId = registry.resolve(listOf(MediaIdentityCandidate(phone, aliases = setOf(alias))))
             .mediaIds.getValue(phone)
         assertTrue(registry.link(phone, linked))
@@ -305,8 +304,8 @@ class RoomMediaIdentityRegistryTest {
     fun dayRefreshUsesCommittedLinkBeforeTheLibraryCollectsIt() = runBlocking {
         database.close()
         openDatabase(mediaIdFactory = MediaId::generate)
-        val phone = MediaSourceIdentity(MediaSourceKind.Local, LOCAL_CONTENT_URI)
-        val remote = MediaSourceIdentity(MediaSourceKind.Memories, FILE_ID.toString())
+        val phone = MediaSourceIdentity.Local(LOCAL_CONTENT_URI)
+        val remote = MediaSourceIdentity.Remote(FILE_ID)
         val local = localMediaItem(registry.resolveId(phone))
         val cloud = mediaItem(registry.resolveId(remote))
         val store = MediaLibraryStore(registry.bindings)
@@ -337,8 +336,8 @@ class RoomMediaIdentityRegistryTest {
         database.close()
         val generatedIds = listOf(MediaId("local-id"), MediaId("remote-id")).iterator()
         openDatabase(mediaIdFactory = generatedIds::next)
-        val local = MediaSourceIdentity(MediaSourceKind.Local, LOCAL_CONTENT_URI)
-        val remote = MediaSourceIdentity(MediaSourceKind.Memories, FILE_ID.toString())
+        val local = MediaSourceIdentity.Local(LOCAL_CONTENT_URI)
+        val remote = MediaSourceIdentity.Remote(FILE_ID)
         val localId = registry.resolveId(local)
         val earlyRemoteId = registry.resolveId(remote)
         cacheRepository.saveTimelineSnapshot(credentials, snapshot(mediaItem(earlyRemoteId)))
@@ -362,9 +361,9 @@ class RoomMediaIdentityRegistryTest {
         database.close()
         val generatedIds = listOf("local-id", "early-remote-id", "first-copy-id").map(::MediaId).iterator()
         openDatabase(mediaIdFactory = generatedIds::next)
-        val local = MediaSourceIdentity(MediaSourceKind.Local, LOCAL_CONTENT_URI)
-        val first = MediaSourceIdentity(MediaSourceKind.Memories, FILE_ID.toString())
-        val second = MediaSourceIdentity(MediaSourceKind.Memories, (FILE_ID + 1).toString())
+        val local = MediaSourceIdentity.Local(LOCAL_CONTENT_URI)
+        val first = MediaSourceIdentity.Remote(FILE_ID)
+        val second = MediaSourceIdentity.Remote(FILE_ID + 1)
         val serverAlias = MediaAlias(MediaAliasKind.Auid, "server-auid")
         val localId = registry.resolveId(local)
         registry.resolve(listOf(MediaIdentityCandidate(source = second, aliases = setOf(serverAlias))))
@@ -387,8 +386,8 @@ class RoomMediaIdentityRegistryTest {
         database.close()
         val generatedIds = listOf("local-id", "early-remote-id").map(::MediaId).iterator()
         openDatabase(mediaIdFactory = generatedIds::next)
-        val local = MediaSourceIdentity(MediaSourceKind.Local, LOCAL_CONTENT_URI)
-        val remote = MediaSourceIdentity(MediaSourceKind.Memories, FILE_ID.toString())
+        val local = MediaSourceIdentity.Local(LOCAL_CONTENT_URI)
+        val remote = MediaSourceIdentity.Remote(FILE_ID)
         val serverAliases = setOf(
             MediaAlias(MediaAliasKind.Auid, "server-auid"),
             MediaAlias(MediaAliasKind.Buid, "server-buid"),
@@ -415,9 +414,9 @@ class RoomMediaIdentityRegistryTest {
         database.close()
         val generatedIds = listOf("other-local-id", "local-id").map(::MediaId).iterator()
         openDatabase(mediaIdFactory = generatedIds::next)
-        val other = MediaSourceIdentity(MediaSourceKind.Local, OTHER_CONTENT_URI)
-        val local = MediaSourceIdentity(MediaSourceKind.Local, LOCAL_CONTENT_URI)
-        val remote = MediaSourceIdentity(MediaSourceKind.Memories, FILE_ID.toString())
+        val other = MediaSourceIdentity.Local(OTHER_CONTENT_URI)
+        val local = MediaSourceIdentity.Local(LOCAL_CONTENT_URI)
+        val remote = MediaSourceIdentity.Remote(FILE_ID)
         val otherId = registry.resolveId(other)
         assertEquals(true, registry.link(existing = other, linked = remote))
         val localId = registry.resolveId(local)
@@ -434,9 +433,9 @@ class RoomMediaIdentityRegistryTest {
         database.close()
         val generatedIds = listOf("local-id", "restored-id").map(::MediaId).iterator()
         openDatabase(mediaIdFactory = generatedIds::next)
-        val local = MediaSourceIdentity(MediaSourceKind.Local, LOCAL_CONTENT_URI)
-        val deleted = MediaSourceIdentity(MediaSourceKind.Memories, FILE_ID.toString())
-        val reuploaded = MediaSourceIdentity(MediaSourceKind.Memories, (FILE_ID + 1).toString())
+        val local = MediaSourceIdentity.Local(LOCAL_CONTENT_URI)
+        val deleted = MediaSourceIdentity.Remote(FILE_ID)
+        val reuploaded = MediaSourceIdentity.Remote(FILE_ID + 1)
         val localId = registry.resolveId(local)
         assertEquals(true, registry.link(existing = local, linked = deleted))
 
@@ -454,8 +453,8 @@ class RoomMediaIdentityRegistryTest {
     fun downloadAndForgetUpdateCopiesHeldAcrossSubscriptions() = runBlocking {
         database.close()
         openDatabase(mediaIdFactory = MediaId::generate)
-        val phone = MediaSourceIdentity(MediaSourceKind.Local, LOCAL_CONTENT_URI)
-        val remote = MediaSourceIdentity(MediaSourceKind.Memories, FILE_ID.toString())
+        val phone = MediaSourceIdentity.Local(LOCAL_CONTENT_URI)
+        val remote = MediaSourceIdentity.Remote(FILE_ID)
         val original = localMediaItem(registry.resolveId(phone))
         val cloudId = registry.resolveId(remote)
         val before = registry.bindings.value
@@ -471,8 +470,8 @@ class RoomMediaIdentityRegistryTest {
 
     @Test
     fun unknownExistingSourceIsNotLinked() = runBlocking {
-        val local = MediaSourceIdentity(MediaSourceKind.Local, LOCAL_CONTENT_URI)
-        val remote = MediaSourceIdentity(MediaSourceKind.Memories, FILE_ID.toString())
+        val local = MediaSourceIdentity.Local(LOCAL_CONTENT_URI)
+        val remote = MediaSourceIdentity.Remote(FILE_ID)
 
         assertEquals(false, registry.link(existing = local, linked = remote))
         assertEquals(MediaId("first-persistent-id"), registry.resolveId(remote))

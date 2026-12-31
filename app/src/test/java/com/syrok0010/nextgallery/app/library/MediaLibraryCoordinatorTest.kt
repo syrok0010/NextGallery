@@ -5,7 +5,6 @@ import com.syrok0010.nextgallery.core.media.MediaAssetRef
 import com.syrok0010.nextgallery.core.media.MediaId
 import com.syrok0010.nextgallery.core.media.MediaItem
 import com.syrok0010.nextgallery.core.media.MediaSourceIdentity
-import com.syrok0010.nextgallery.core.media.MediaSourceKind
 import com.syrok0010.nextgallery.core.media.mediaIdentityCandidate
 import com.syrok0010.nextgallery.core.network.NextcloudFixture
 import com.syrok0010.nextgallery.core.network.dav.PhotosAlbumsDavClient
@@ -514,7 +513,7 @@ class MediaLibraryCoordinatorTest {
         }
 
     private suspend fun ingest(file: MediaItem): MediaItem {
-        val key = MediaSourceIdentity(MediaSourceKind.Memories, file.remoteFileId.toString())
+        val key = MediaSourceIdentity.Remote(requireNotNull(file.remoteFileId))
         val result = identities.resolve(listOf(mediaIdentityCandidate(key, file.auid, file.buid)))
         return file.copy(mediaId = result.mediaIds.getValue(key))
     }
@@ -607,8 +606,8 @@ class MediaLibraryCoordinatorTest {
         val server = ingest(cloudItem("cloud:8"))
         index.observeAlbum(listOf(server))
         waitFor { index[server.mediaId] == server }
-        val remoteKey = MediaSourceIdentity(MediaSourceKind.Memories, "8")
-        val localKey = MediaSourceIdentity(MediaSourceKind.Local, PHONE_FILE)
+        val remoteKey = MediaSourceIdentity.Remote(8)
+        val localKey = MediaSourceIdentity.Local(PHONE_FILE)
         assertTrue(identities.link(remoteKey, localKey))
         waitFor { index[server.mediaId]?.assetRef is MediaAssetRef.LocalFirst }
         assertEquals(null, index[MediaId(PHONE_FILE)])

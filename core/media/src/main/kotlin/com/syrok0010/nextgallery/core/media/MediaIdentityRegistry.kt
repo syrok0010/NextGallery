@@ -88,7 +88,7 @@ private class IdentityBatch(
         for (record in records.values) {
             for (source in record.identity.sources()) {
                 ids[source] = record.mediaId
-                val stored = record.aliases(source.source)
+                val stored = record.aliasesFor(source)
                 val current = observations[source]
                 if (current == null || current == stored) {
                     for (alias in stored) index(source, alias)
@@ -148,7 +148,7 @@ private class IdentityBatch(
                 assign(candidate, known, conflict)
             }
 
-            matched != null && records.getValue(matched).identity.source(source.source) == null ->
+            matched != null && records.getValue(matched).identity.canAttach(source) ->
                 assign(candidate, matched)
 
             else -> assign(candidate, mediaIdFactory(), matches)
@@ -169,7 +169,7 @@ private class IdentityBatch(
         if (source in conflicts) {
             for (alias in candidate.aliases) owners[alias]?.remove(source)
         }
-        for (alias in previous?.aliases(source.source).orEmpty()) {
+        for (alias in previous?.aliasesFor(source).orEmpty()) {
             if (alias !in aliases) owners[alias]?.remove(source)
         }
         records[id] = recordCopy(id, source, aliases, previous)

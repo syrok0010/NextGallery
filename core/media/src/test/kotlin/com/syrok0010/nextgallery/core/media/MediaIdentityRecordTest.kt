@@ -4,14 +4,14 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class MediaIdentityRecordTest {
-    private val phone = MediaSourceIdentity(MediaSourceKind.Local, "content://media/1")
-    private val cloud = MediaSourceIdentity(MediaSourceKind.Memories, "42")
+    private val phone = MediaSourceIdentity.Local("content://media/1")
+    private val cloud = MediaSourceIdentity.Remote(42)
     private val localId = MediaId("local")
     private val remoteId = MediaId("cloud")
     private val auid = MediaAlias(MediaAliasKind.Auid, "time")
     private val buid = MediaAlias(MediaAliasKind.Buid, "name")
     private val local = MediaIdentityRecord(
-        MediaIdentity(localId, localUri = phone.sourceKey),
+        MediaIdentity(localId, localUri = phone.uri),
         localAliases = setOf(auid),
     )
     private val remote = MediaIdentityRecord(
@@ -22,7 +22,7 @@ class MediaIdentityRecordTest {
     @Test fun `upload and download preserve the chosen id and aliases of each side`() {
         val pair =
             MediaIdentityRecord(
-                MediaIdentity(localId, phone.sourceKey, 42),
+                MediaIdentity(localId, phone.uri, 42),
                 setOf(auid),
                 setOf(buid),
             )
@@ -36,11 +36,11 @@ class MediaIdentityRecordTest {
     }
 
     @Test fun `exact link never takes a copy from another pair or replaces an occupied side`() {
-        val other = phone.copy(sourceKey = "content://media/2")
+        val other = phone.copy(uri = "content://media/2")
         val pair = requireNotNull(remote.link(other, null))
         assertNull(local.link(cloud, pair))
         assertNull(pair.link(phone, local))
-        assertNull(pair.link(cloud.copy(sourceKey = "43"), null))
+        assertNull(pair.link(cloud.copy(fileId = 43), null))
     }
 
     @Test fun `retired aliases cannot match even an earlier candidate in the batch`() {
@@ -92,7 +92,7 @@ class MediaIdentityRecordTest {
             remote.copy(remoteAliases = setOf(auid)),
         )
         val update = MediaIdentityCandidate(cloud, aliases = setOf(auid, b))
-        val next = MediaIdentityCandidate(cloud.copy(sourceKey = "43"), aliases = setOf(auid, c))
+        val next = MediaIdentityCandidate(cloud.copy(fileId = 43), aliases = setOf(auid, c))
         fun resolve(batch: List<MediaIdentityCandidate>, rows: Collection<MediaIdentityRecord>) =
             reconcileMediaIdentities(batch, rows) { MediaId("unexpected") }
 
@@ -112,7 +112,7 @@ class MediaIdentityRecordTest {
         val paired = requireNotNull(local.link(cloud, remote.copy(remoteAliases = setOf(auid))))
         val other = MediaIdentityRecord(MediaIdentity(remoteId, fileId = 43), remoteAliases = setOf(buid))
         val update = MediaIdentityCandidate(cloud, aliases = setOf(auid, buid))
-        val next = MediaIdentityCandidate(phone.copy(sourceKey = "content://media/2"), aliases = setOf(auid))
+        val next = MediaIdentityCandidate(phone.copy(uri = "content://media/2"), aliases = setOf(auid))
         val result = reconcileMediaIdentities(listOf(update, next), listOf(paired, other)) { MediaId("new") }
         assertEquals(paired.copy(remoteAliases = emptySet()), result.records[localId])
         assertEquals(setOf(localId), result.resolution.conflicts.getValue(next.source).conflictingMediaIds)
@@ -151,8 +151,8 @@ class MediaIdentityRecordTest {
 
     @Test fun `a rejected known copy cannot block another update and change the next discovery`() {
         fun aliases(a: String, b: String) = mediaAliases(a, b)
-        val first = MediaSourceIdentity(MediaSourceKind.Memories, "41")
-        val third = MediaSourceIdentity(MediaSourceKind.Memories, "43")
+        val first = MediaSourceIdentity.Remote(41)
+        val third = MediaSourceIdentity.Remote(43)
         val secondId = MediaId("local-2")
         val firstId = MediaId("remote-41")
         val stored = listOf(

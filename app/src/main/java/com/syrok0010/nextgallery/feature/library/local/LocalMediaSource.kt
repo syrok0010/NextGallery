@@ -7,7 +7,6 @@ import com.syrok0010.nextgallery.core.media.MediaIdentityRegistry
 import com.syrok0010.nextgallery.core.media.MemoriesMediaIdentity
 import com.syrok0010.nextgallery.core.media.MediaItem
 import com.syrok0010.nextgallery.core.media.MediaSourceIdentity
-import com.syrok0010.nextgallery.core.media.MediaSourceKind
 import com.syrok0010.nextgallery.core.media.mediaIdentityCandidate
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
@@ -316,10 +315,7 @@ class LocalMediaSource(
     private fun MediaItem.localContentUri(): String =
         (assetRef as MediaAssetRef.LocalContent).contentUri
 
-    private fun LocalMediaMetadata.sourceIdentity() = MediaSourceIdentity(
-        source = MediaSourceKind.Local,
-        sourceKey = contentUri,
-    )
+    private fun LocalMediaMetadata.sourceIdentity() = MediaSourceIdentity.Local(contentUri)
 
     private companion object {
         const val DEFAULT_BATCH_SIZE = 200

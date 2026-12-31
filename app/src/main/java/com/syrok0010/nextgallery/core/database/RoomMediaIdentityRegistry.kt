@@ -11,7 +11,6 @@ import com.syrok0010.nextgallery.core.media.MediaIdentityRecord
 import com.syrok0010.nextgallery.core.media.MediaIdentityRegistry
 import com.syrok0010.nextgallery.core.media.MediaIdentityResolution
 import com.syrok0010.nextgallery.core.media.MediaSourceIdentity
-import com.syrok0010.nextgallery.core.media.MediaSourceKind
 import com.syrok0010.nextgallery.core.media.mediaAliases
 import com.syrok0010.nextgallery.core.media.reconcileMediaIdentities
 import kotlinx.coroutines.NonCancellable
@@ -54,7 +53,7 @@ class RoomMediaIdentityRegistry(
             persist(rows, reconciliation.records.values)
             val resolution = reconciliation.resolution
             val conflicts = resolution.conflicts
-            forEachChunk(resolution.mediaIds.keys - conflicts.keys, dao::deleteConflicts)
+            deleteConflicts(resolution.mediaIds.keys - conflicts.keys)
             if (conflicts.isNotEmpty()) dao.upsertConflicts(conflicts.values.map { it.toEntity() })
             resolution to current.resolved(resolution)
         }
@@ -79,12 +78,11 @@ class RoomMediaIdentityRegistry(
         candidates: List<MediaIdentityCandidate>,
     ): List<MediaIdentityEntity> {
         val exact = mutableListOf<MediaIdentityEntity>()
-        forEachChunk(candidates.map { it.source }) { kind, keys ->
-            exact += when (kind) {
-                MediaSourceKind.Local -> dao.byLocalUris(keys)
-                MediaSourceKind.Memories -> dao.byFileIds(keys.map(String::toLong))
-            }
-        }
+        forEachChunk(
+            candidates.map { it.source },
+            local = { exact += dao.byLocalUris(it) },
+            remote = { exact += dao.byFileIds(it) },
+        )
         val aliased = candidates
             .flatMapTo(mutableSetOf()) { it.aliases }
             .groupBy { it.kind }
@@ -101,35 +99,48 @@ class RoomMediaIdentityRegistry(
 
     private suspend fun forEachChunk(
         sources: Collection<MediaSourceIdentity>,
-        action: suspend (MediaSourceKind, List<String>) -> Unit,
+        local: suspend (List<String>) -> Unit,
+        remote: suspend (List<Long>) -> Unit,
     ) {
-        sources.groupBy({ it.source }, { it.sourceKey }).forEach { (kind, keys) ->
-            keys.distinct().chunked(QUERY_CHUNK_SIZE).forEach { action(kind, it) }
+        val uris = mutableSetOf<String>()
+        val ids = mutableSetOf<Long>()
+        for (source in sources) {
+            when (source) {
+                is MediaSourceIdentity.Local -> uris += source.uri
+                is MediaSourceIdentity.Remote -> ids += source.fileId
+            }
         }
+        uris.chunked(QUERY_CHUNK_SIZE).forEach { local(it) }
+        ids.chunked(QUERY_CHUNK_SIZE).forEach { remote(it) }
     }
 
     override suspend fun forget(sources: Collection<MediaSourceIdentity>) {
         if (sources.isEmpty()) return
         commit { current ->
-            forEachChunk(sources) { kind, keys ->
-                when (kind) {
-                    MediaSourceKind.Local -> {
-                        dao.deleteLocalOnly(keys)
-                        dao.detachLocal(keys)
-                    }
-
-                    MediaSourceKind.Memories -> {
-                        val ids = keys.map(String::toLong)
-                        database.memoriesTimelineDao().deleteFiles(ids)
-                        dao.deleteRemoteOnly(ids)
-                        dao.detachRemote(ids)
-                    }
-                }
-                dao.deleteConflicts(kind, keys)
-            }
+            forEachChunk(
+                sources,
+                local = { uris ->
+                    dao.deleteLocalOnly(uris)
+                    dao.detachLocal(uris)
+                    dao.deleteConflicts(MediaSourceKind.Local, uris)
+                },
+                remote = { ids ->
+                    database.memoriesTimelineDao().deleteFiles(ids)
+                    dao.deleteRemoteOnly(ids)
+                    dao.detachRemote(ids)
+                    dao.deleteConflicts(MediaSourceKind.Memories, ids.map(Long::toString))
+                },
+            )
             Unit to current.forgotten(sources)
         }
     }
+
+    private suspend fun deleteConflicts(sources: Collection<MediaSourceIdentity>) =
+        forEachChunk(
+            sources,
+            local = { dao.deleteConflicts(MediaSourceKind.Local, it) },
+            remote = { dao.deleteConflicts(MediaSourceKind.Memories, it.map(Long::toString)) },
+        )
 
     override suspend fun link(
         existing: MediaSourceIdentity,
@@ -141,35 +152,41 @@ class RoomMediaIdentityRegistry(
             val joined = row.record().link(linked, previous?.record())
                 ?: return@commit false to current
             persist(listOfNotNull(row, previous), listOf(joined))
-            dao.deleteConflicts(linked.source, listOf(linked.sourceKey))
+            deleteConflicts(listOf(linked))
             true to current.linked(linked, joined.mediaId)
         }
 
     suspend fun conflicts(): List<MediaIdentityConflict> =
         dao.conflicts().map { entity ->
+            val source = when (entity.source) {
+                MediaSourceKind.Local -> MediaSourceIdentity.Local(entity.sourceKey)
+                MediaSourceKind.Memories -> MediaSourceIdentity.Remote(entity.sourceKey.toLong())
+            }
+            val ids = entity.conflictingMediaIds
+                .split(
+                    CONFLICT_SEPARATOR,
+                ).filter(String::isNotBlank)
             MediaIdentityConflict(
-                source = MediaSourceIdentity(entity.source, entity.sourceKey),
+                source = source,
                 aliases = mediaAliases(entity.auid, entity.buid),
-                conflictingMediaIds = entity.conflictingMediaIds
-                    .split(
-                        CONFLICT_SEPARATOR,
-                    ).filter(String::isNotBlank)
-                    .mapTo(mutableSetOf(), ::MediaId),
+                conflictingMediaIds = ids.mapTo(mutableSetOf(), ::MediaId),
             )
         }
 
-    private fun MediaIdentityConflict.toEntity() =
-        MediaIdentityConflictEntity(
-            source = source.source,
-            sourceKey = source.sourceKey,
+    private fun MediaIdentityConflict.toEntity(): MediaIdentityConflictEntity {
+        val (kind, key) = when (val copy = source) {
+            is MediaSourceIdentity.Local -> MediaSourceKind.Local to copy.uri
+            is MediaSourceIdentity.Remote -> MediaSourceKind.Memories to copy.fileId.toString()
+        }
+        val ids = conflictingMediaIds.map { it.value }.sorted()
+        return MediaIdentityConflictEntity(
+            source = kind,
+            sourceKey = key,
             auid = aliases.valueOf(MediaAliasKind.Auid),
             buid = aliases.valueOf(MediaAliasKind.Buid),
-            conflictingMediaIds = conflictingMediaIds
-                .map {
-                    it.value
-                }.sorted()
-                .joinToString(CONFLICT_SEPARATOR),
+            conflictingMediaIds = ids.joinToString(CONFLICT_SEPARATOR),
         )
+    }
 
     private companion object {
         // An alias query binds every value twice, once for each side of the identity row.

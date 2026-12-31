@@ -4,7 +4,6 @@ import com.syrok0010.nextgallery.core.media.MediaAssetRef
 import com.syrok0010.nextgallery.core.media.MediaId
 import com.syrok0010.nextgallery.core.media.MediaItem
 import com.syrok0010.nextgallery.core.media.MediaSourceIdentity
-import com.syrok0010.nextgallery.core.media.MediaSourceKind
 import com.syrok0010.nextgallery.core.media.mediaIdentityCandidate
 import com.syrok0010.nextgallery.core.session.AccountCredentials
 import com.syrok0010.nextgallery.core.session.CredentialsStore
@@ -53,13 +52,10 @@ class UploadedCopiesFollowUpTest {
         runBlocking {
             val original = resolveLocal()
             assertTrue(followUp.link(PICKED_CONTENT_URI, FILE_ID))
-            registry.forget(listOf(MediaSourceIdentity(MediaSourceKind.Local, CONTENT_URI)))
+            registry.forget(listOf(MediaSourceIdentity.Local(CONTENT_URI)))
 
             val other =
-                MediaSourceIdentity(
-                    MediaSourceKind.Local,
-                    "content://media/external/images/media/99",
-                )
+                MediaSourceIdentity.Local("content://media/external/images/media/99")
             val candidate = mediaIdentityCandidate(other, auid = LOCAL_AUID, buid = LOCAL_BUID)
             val replacement = registry.resolve(listOf(candidate)).mediaIds.getValue(other)
             assertNotEquals(original, replacement)
@@ -67,14 +63,14 @@ class UploadedCopiesFollowUpTest {
         }
 
     private suspend fun resolveLocal(): MediaId {
-        val source = MediaSourceIdentity(MediaSourceKind.Local, CONTENT_URI)
+        val source = MediaSourceIdentity.Local(CONTENT_URI)
         val candidate = mediaIdentityCandidate(source, auid = LOCAL_AUID, buid = LOCAL_BUID)
         return registry.resolve(listOf(candidate)).mediaIds.getValue(source)
     }
 
     /** A receipt links exact copies without relying on heuristic aliases. */
     private suspend fun resolveRemote(): MediaId {
-        val source = MediaSourceIdentity(MediaSourceKind.Memories, FILE_ID.toString())
+        val source = MediaSourceIdentity.Remote(FILE_ID)
         val candidate = mediaIdentityCandidate(source, auid = null, buid = null)
         return registry.resolve(listOf(candidate)).mediaIds.getValue(source)
     }

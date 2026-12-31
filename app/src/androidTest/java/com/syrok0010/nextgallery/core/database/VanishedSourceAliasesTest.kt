@@ -11,7 +11,6 @@ import com.syrok0010.nextgallery.core.media.MediaId
 import com.syrok0010.nextgallery.core.media.MediaIdentityCandidate
 import com.syrok0010.nextgallery.core.media.MediaItem
 import com.syrok0010.nextgallery.core.media.MediaSourceIdentity
-import com.syrok0010.nextgallery.core.media.MediaSourceKind
 import com.syrok0010.nextgallery.core.network.NextcloudTransport
 import com.syrok0010.nextgallery.core.network.memories.MemoriesApiClient
 import com.syrok0010.nextgallery.core.session.AccountCredentials
@@ -55,8 +54,8 @@ class VanishedSourceAliasesTest {
         MediaAlias(MediaAliasKind.Auid, "old-auid"),
         MediaAlias(MediaAliasKind.Buid, "old-buid"),
     )
-    private val local = MediaSourceIdentity(MediaSourceKind.Local, "content://media/1")
-    private val remote = MediaSourceIdentity(MediaSourceKind.Memories, "42")
+    private val local = MediaSourceIdentity.Local("content://media/1")
+    private val remote = MediaSourceIdentity.Remote(42)
 
     @Before
     fun setUp() {
@@ -131,7 +130,7 @@ class VanishedSourceAliasesTest {
     fun unavailableLocalRowRetainsAliasesAtCompletedScan() = runBlocking {
         saveLocal()
 
-        localProjection.finishLocalMediaReconciliation(setOf(local.sourceKey))
+        localProjection.finishLocalMediaReconciliation(setOf(local.uri))
 
         assertEquals(aliases, storedAliases(local))
     }
@@ -140,7 +139,7 @@ class VanishedSourceAliasesTest {
     fun localRowWithoutTimelineDateDoesNotCountAsVanished() = runBlocking {
         resolve(local)
         val metadata = LocalMediaMetadata(
-            contentUri = local.sourceKey,
+            contentUri = local.uri,
             displayName = "photo.jpg",
             mimeType = "image/jpeg",
             width = null,
@@ -192,7 +191,7 @@ class VanishedSourceAliasesTest {
     @Test
     fun partialCloudDetailsDoNotRetireMissingAliases() = runBlocking {
         saveLinkedRemote()
-        val other = item(remote.copy(sourceKey = "43"), resolve(remote.copy(sourceKey = "43"), emptySet()))
+        val other = item(remote.copy(fileId = 43), resolve(remote.copy(fileId = 43), emptySet()))
 
         cloudCache.saveDayDetails(listOf(other), emptySet())
 
@@ -218,7 +217,7 @@ class VanishedSourceAliasesTest {
     @Test
     fun completeSnapshotReplacesDayEvenWhenCountDidNotChange() = runBlocking {
         val id = saveLinkedRemote()
-        val replacement = remote.copy(sourceKey = "43")
+        val replacement = remote.copy(fileId = 43)
         val replacementItem = item(replacement, resolve(replacement, emptySet()))
 
         saveSnapshot(listOf(TimelineDay(DAY, 1)), listOf(replacementItem), setOf(DAY))
@@ -245,7 +244,7 @@ class VanishedSourceAliasesTest {
         assertRemoteAliasesPresent()
         assertTrue(requireNotNull(cloudCache.loadTimelineSnapshot(credentials)).items.isEmpty())
 
-        val other = remote.copy(sourceKey = "43")
+        val other = remote.copy(fileId = 43)
         val replacement = item(other, resolve(other, emptySet())).copy(dayId = DAY + 1)
         saveSnapshot(listOf(TimelineDay(DAY + 1, 1)), listOf(replacement), setOf(DAY + 1))
 
@@ -256,7 +255,7 @@ class VanishedSourceAliasesTest {
     @Test
     fun loadedFlagWithoutAllCountedItemsDoesNotConfirmDisappearance() = runBlocking {
         saveLinkedRemote()
-        val other = remote.copy(sourceKey = "43")
+        val other = remote.copy(fileId = 43)
         val replacement = item(other, resolve(other, emptySet()))
 
         saveSnapshot(listOf(TimelineDay(DAY, 2)), listOf(replacement), setOf(DAY))
@@ -344,7 +343,7 @@ class VanishedSourceAliasesTest {
 
     private suspend fun storedAliases(source: MediaSourceIdentity): Set<MediaAlias> {
         val entity = checkNotNull(database.mediaIdentityDao().find(source))
-        return entity.record().aliases(source.source)
+        return entity.record().aliasesFor(source)
     }
 
     private suspend fun assertRemoteAliasesPresent() {
@@ -407,10 +406,9 @@ class VanishedSourceAliasesTest {
         videoDurationSeconds = null,
         isFavorite = false,
         isHidden = false,
-        assetRef = if (source.source == MediaSourceKind.Local) {
-            MediaAssetRef.LocalContent(source.sourceKey, null, 1)
-        } else {
-            MediaAssetRef.MemoriesFile(source.sourceKey.toLong())
+        assetRef = when (source) {
+            is MediaSourceIdentity.Local -> MediaAssetRef.LocalContent(source.uri, null, 1)
+            is MediaSourceIdentity.Remote -> MediaAssetRef.MemoriesFile(source.fileId)
         },
     )
 

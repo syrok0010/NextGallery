@@ -6,7 +6,6 @@ import com.syrok0010.nextgallery.core.media.MediaId
 import com.syrok0010.nextgallery.core.media.MediaIdentityCandidate
 import com.syrok0010.nextgallery.core.media.MediaItem
 import com.syrok0010.nextgallery.core.media.MediaSourceIdentity
-import com.syrok0010.nextgallery.core.media.MediaSourceKind
 import com.syrok0010.nextgallery.core.network.NextcloudFixture
 import com.syrok0010.nextgallery.core.network.Recorded
 import com.syrok0010.nextgallery.core.session.AccountCredentials
@@ -312,9 +311,9 @@ class MediaDeletionTest {
         return phone
     }
 
-    private fun phone(id: Long) = MediaSourceIdentity(MediaSourceKind.Local, "content://media/external/file/$id")
+    private fun phone(id: Long) = MediaSourceIdentity.Local("content://media/external/file/$id")
 
-    private fun memories(fileId: Long) = MediaSourceIdentity(MediaSourceKind.Memories, fileId.toString())
+    private fun memories(fileId: Long) = MediaSourceIdentity.Remote(fileId)
 
     /** Phone copies are indexed by their `file` URI and trashed by the typed one. */
     private fun targets(

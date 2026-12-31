@@ -5,7 +5,6 @@ import com.syrok0010.nextgallery.core.media.MediaId
 import com.syrok0010.nextgallery.core.media.MediaIdentityRegistry
 import com.syrok0010.nextgallery.core.media.MediaItem
 import com.syrok0010.nextgallery.core.media.MediaSourceIdentity
-import com.syrok0010.nextgallery.core.media.MediaSourceKind
 import com.syrok0010.nextgallery.core.media.mediaIdentityCandidate
 import com.syrok0010.nextgallery.core.network.memories.MemoriesPhotoDto
 import kotlinx.serialization.json.JsonElement
@@ -21,7 +20,7 @@ internal suspend fun ingestRemotePhotos(
     if (photos.isEmpty()) return emptyList()
     val candidates = photos.distinctBy { it.fileid }.map { photo ->
         mediaIdentityCandidate(
-            source = MediaSourceIdentity(MediaSourceKind.Memories, photo.fileid.toString()),
+            source = MediaSourceIdentity.Remote(photo.fileid),
             auid = photo.auid,
             buid = photo.buid,
         )
@@ -29,9 +28,7 @@ internal suspend fun ingestRemotePhotos(
     val resolution = identities.resolve(candidates)
     return photos.map { photo ->
         photo.toMemoriesMediaItem(
-            resolution.mediaIds.getValue(
-                MediaSourceIdentity(MediaSourceKind.Memories, photo.fileid.toString()),
-            ),
+            resolution.mediaIds.getValue(MediaSourceIdentity.Remote(photo.fileid)),
         )
     }
 }

@@ -7,7 +7,6 @@ import com.syrok0010.nextgallery.core.media.MediaIdentityRecord
 import com.syrok0010.nextgallery.core.media.MediaIdentityRegistry
 import com.syrok0010.nextgallery.core.media.MediaIdentityResolution
 import com.syrok0010.nextgallery.core.media.MediaSourceIdentity
-import com.syrok0010.nextgallery.core.media.MediaSourceKind
 import com.syrok0010.nextgallery.core.media.reconcileMediaIdentities
 import kotlinx.coroutines.flow.MutableStateFlow
 
@@ -40,7 +39,7 @@ class InMemoryMediaIdentityRegistry(
     }
 
     private fun find(source: MediaSourceIdentity) =
-        records.values.firstOrNull { it.identity.source(source.source) == source }
+        records.values.firstOrNull { source in it.identity }
 
     override suspend fun forget(sources: Collection<MediaSourceIdentity>) {
         for (source in sources) {
@@ -48,13 +47,13 @@ class InMemoryMediaIdentityRegistry(
             if (row.identity.sources().size == 1) {
                 records.remove(row.mediaId)
             } else {
-                records[row.mediaId] = when (source.source) {
-                    MediaSourceKind.Local -> row.copy(
+                records[row.mediaId] = when (source) {
+                    is MediaSourceIdentity.Local -> row.copy(
                         identity = row.identity.copy(localUri = null),
                         localAliases = emptySet(),
                     )
 
-                    MediaSourceKind.Memories -> row.copy(
+                    is MediaSourceIdentity.Remote -> row.copy(
                         identity = row.identity.copy(fileId = null),
                         remoteAliases = emptySet(),
                     )

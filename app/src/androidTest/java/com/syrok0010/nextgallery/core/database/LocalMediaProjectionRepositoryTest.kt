@@ -9,7 +9,6 @@ import com.syrok0010.nextgallery.core.media.MediaId
 import com.syrok0010.nextgallery.core.media.MediaIdentityCandidate
 import com.syrok0010.nextgallery.core.media.MediaItem
 import com.syrok0010.nextgallery.core.media.MediaSourceIdentity
-import com.syrok0010.nextgallery.core.media.MediaSourceKind
 import com.syrok0010.nextgallery.feature.library.local.LocalMediaProjectionRepository
 import com.syrok0010.nextgallery.feature.timeline.persistence.TimelineCacheRepository
 import kotlinx.coroutines.runBlocking
@@ -94,7 +93,7 @@ class LocalMediaProjectionRepositoryTest {
             ).mediaIds
             .getValue(contentUri.localSourceIdentity())
 
-    private fun String.localSourceIdentity() = MediaSourceIdentity(MediaSourceKind.Local, this)
+    private fun String.localSourceIdentity() = MediaSourceIdentity.Local(this)
 
     private fun localItem(
         contentUri: String,
