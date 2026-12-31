@@ -25,7 +25,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.syrok0010.nextgallery.R
-import com.syrok0010.nextgallery.core.media.MediaId
 import com.syrok0010.nextgallery.core.media.MediaItem
 import com.syrok0010.nextgallery.core.media.localCopy
 import com.syrok0010.nextgallery.core.ui.rememberDateFormatter
@@ -45,7 +44,8 @@ import com.syrok0010.nextgallery.feature.deletion.FreeSpaceSelection
 import com.syrok0010.nextgallery.feature.deletion.FreeSpaceSort
 import com.syrok0010.nextgallery.feature.deletion.MediaDeletionRepository
 import com.syrok0010.nextgallery.feature.deletion.PhoneDeletionMode
-import com.syrok0010.nextgallery.feature.deletion.freeSpaceDeleteChunks
+import com.syrok0010.nextgallery.feature.deletion.freeSpaceDeletionTargets
+import com.syrok0010.nextgallery.feature.deletion.mediaIds
 import com.syrok0010.nextgallery.feature.deletion.rememberPhoneDeletionAction
 import com.syrok0010.nextgallery.feature.deletion.sortFreeSpaceCandidates
 import com.syrok0010.nextgallery.feature.library.MediaLibraryIndex
@@ -69,14 +69,10 @@ internal fun FreeSpaceScreen(
         candidates.filter { it.mediaId in selection.selectedIds }
     }
     val selected = remember(selectedItems) { FreeSpaceSelection(selectedItems) }
-    val delete = rememberPhoneDeletionAction(
-        mode = PhoneDeletionMode.Permanent,
-        onConfirmed = { targets ->
-            deletion.deleteLocalCopies(targets)
-            selection.remove(targets.mediaIds.map(::MediaId).toSet())
-        },
-        onStarted = {},
-    )
+    val delete = rememberPhoneDeletionAction(PhoneDeletionMode.Permanent) { targets ->
+        deletion.deleteLocalCopies(targets)
+        selection.remove(targets.mediaIds.toSet())
+    }
     val dateFormatter = rememberDateFormatter(R.string.free_space_date_pattern)
     val presentation = remember(dateFormatter, sort) {
         val grouping = if (sort == FreeSpaceSort.SizeDescending) {
@@ -146,7 +142,7 @@ internal fun FreeSpaceScreen(
                 FreeSpaceSelectionBar(
                     selected = selected,
                     onCancel = selection::clear,
-                    onConfirm = { delete(freeSpaceDeleteChunks(it)) },
+                    onConfirm = { delete(freeSpaceDeletionTargets(it)) },
                 )
             }
         }

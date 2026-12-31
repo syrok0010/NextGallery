@@ -64,18 +64,15 @@ class FreeSpaceTest {
         )
     }
 
-    @Test fun `delete requests are split into MediaStore sized chunks`() {
-        val items = (0 until MAX_MEDIASTORE_REQUEST + 1).map { index ->
-            item("media-$index", local("content-$index", index.toLong() + 1))
-        }
+    @Test fun `cleanup keeps each local target once in selection order`() {
+        val first = item("first", local("uri-1", 10))
+        val second = item("second", local("uri-2", 20))
+        val remote = item("remote", MediaAssetRef.MemoriesFile(2))
+        val targets = freeSpaceDeletionTargets(listOf(first, remote, second, first))
 
-        val chunks = freeSpaceDeleteChunks(items)
-
-        assertEquals(2, chunks.size)
-        assertEquals(MAX_MEDIASTORE_REQUEST, chunks.first().contentUris.size)
-        assertEquals(1, chunks.last().contentUris.size)
-        assertTrue(chunks.all { it.fileIds.isEmpty() })
-        assertEquals(items.first().mediaId.value, chunks.first().mediaIds.first())
+        assertEquals(listOf(first.mediaId, second.mediaId), targets.mediaIds)
+        assertEquals(listOf("uri-1", "uri-2"), targets.requestUris)
+        assertTrue(targets.cloudDeleteIds.isEmpty())
     }
 
     private fun item(id: String, asset: MediaAssetRef, takenAt: Long = 1) =

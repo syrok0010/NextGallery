@@ -21,6 +21,3 @@ internal class AndroidPhoneTrash(private val resolver: ContentResolver) : PhoneT
             }
         }
 }
-
-/** Android 16 rejects larger MediaStore mutation requests outright. */
-internal const val MAX_MEDIASTORE_REQUEST = 2000

@@ -1,7 +1,9 @@
 package com.syrok0010.nextgallery.core.media
 
 import java.util.UUID
+import kotlinx.serialization.Serializable
 
+@Serializable
 @JvmInline
 value class MediaId(val value: String) {
     init {

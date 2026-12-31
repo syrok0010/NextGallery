@@ -23,8 +23,10 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.syrok0010.nextgallery.R
 import com.syrok0010.nextgallery.string
 import com.syrok0010.nextgallery.app.ui.OperationStatus
+import com.syrok0010.nextgallery.app.ui.rememberDeleteAction
 import com.syrok0010.nextgallery.app.ui.rememberOperationStatus
 import com.syrok0010.nextgallery.core.media.MediaId
+import com.syrok0010.nextgallery.core.media.MediaIdentity
 import com.syrok0010.nextgallery.feature.collection.MediaSelection
 import com.syrok0010.nextgallery.feature.collection.rememberMediaSelection
 import org.junit.After
@@ -94,13 +96,13 @@ class DeleteActionRestorationTest {
             }
             val restoration = StateRestorationTester(rule)
             lateinit var selection: MediaSelection
-            lateinit var delete: (DeletionTargets) -> Unit
+            lateinit var delete: (List<DeletionTarget>) -> Unit
             lateinit var status: OperationStatus
-            val confirmed = mutableListOf<DeletionTargets>()
+            val confirmed = mutableListOf<List<DeletionTarget>>()
             restoration.setContent {
                 CompositionLocalProvider(LocalActivityResultRegistryOwner provides owner) {
                     val currentSelection = rememberMediaSelection()
-                    val action = rememberDeleteAction(confirmed::add, currentSelection::clear)
+                    val action = rememberDeleteAction(currentSelection, confirmed::add)
                     val operations = rememberOperationStatus(sources = emptyList())
                     SideEffect {
                         selection = currentSelection
@@ -109,7 +111,7 @@ class DeleteActionRestorationTest {
                     }
                 }
             }
-            val targets = DeletionTargets(listOf(uri.toString()), listOf(135L))
+            val targets = singleTarget("disposable", uri.toString(), 135L, DeletionScope.Everywhere)
             lateinit var original: MediaSelection
             rule.runOnIdle {
                 original = selection
@@ -170,42 +172,30 @@ class DeleteActionRestorationTest {
             },
         ))
         try {
-            var starts = 0
-            val confirmed = mutableListOf<DeletionTargets>()
+            val confirmed = mutableListOf<List<DeletionTarget>>()
             val registry = TrashRegistry()
             val owner = object : ActivityResultRegistryOwner {
                 override val activityResultRegistry = registry
             }
             val restoration = StateRestorationTester(rule)
-            lateinit var delete: (DeletionTargets) -> Unit
+            lateinit var delete: (List<DeletionTarget>) -> Unit
             lateinit var selection: MediaSelection
             restoration.setContent {
                 CompositionLocalProvider(LocalActivityResultRegistryOwner provides owner) {
                     val currentSelection = rememberMediaSelection()
-                    val action = rememberDeleteAction(
-                        onConfirmed = confirmed::add,
-                        onStarted = {
-                            starts++
-                            currentSelection.clear()
-                        },
-                    )
+                    val action = rememberDeleteAction(currentSelection, confirmed::add)
                     SideEffect {
                         delete = action
                         selection = currentSelection
                     }
                 }
             }
-            val targets = DeletionTargets(
-                contentUris = listOf(uri.toString()),
-                fileIds = listOf(42L),
-                phoneSources = mapOf(uri.toString() to "original-source"),
-                mediaIds = listOf("original-selection"),
-            )
+            val targets = singleTarget("original-selection", uri.toString(), 42L, DeletionScope.Everywhere)
             rule.runOnIdle {
                 selection.select(MediaId("original-selection"))
                 delete(targets)
                 // A second click cannot replace the original confirmed scope or targets.
-                delete(DeletionTargets(emptyList(), listOf(99L)))
+                delete(singleTarget("other", null, 99L, DeletionScope.CloudOnly))
             }
             rule.onNodeWithText(string(R.string.delete_media_access_message)).assertExists()
             rule.runOnIdle {
@@ -224,7 +214,6 @@ class DeleteActionRestorationTest {
                     assertEquals("package:${context.packageName}", intent.dataString)
                     assertTrue(preferences.getBoolean(MEDIA_MANAGEMENT_OFFERED, false))
                     assertTrue(confirmed.isEmpty())
-                    assertEquals(0, starts)
                 }
                 restoration.emulateSavedInstanceStateRestore()
                 setMediaAccess(granted)
@@ -253,7 +242,6 @@ class DeleteActionRestorationTest {
             rule.runOnIdle {
                 val expected = if (trashResult == Activity.RESULT_OK) listOf(targets) else emptyList()
                 assertEquals(expected, confirmed)
-                assertEquals(if (trashResult == Activity.RESULT_OK) 1 else 0, starts)
                 assertEquals(trashResult != Activity.RESULT_OK, selection.active)
             }
             restoration.emulateSavedInstanceStateRestore()
@@ -277,23 +265,103 @@ class DeleteActionRestorationTest {
         val owner = object : ActivityResultRegistryOwner {
             override val activityResultRegistry = registry
         }
-        val confirmed = mutableListOf<DeletionTargets>()
-        var starts = 0
-        lateinit var delete: (DeletionTargets) -> Unit
+        val confirmed = mutableListOf<List<DeletionTarget>>()
+        val selection = MediaSelection().apply { select(MediaId("cloud")) }
+        lateinit var delete: (List<DeletionTarget>) -> Unit
         rule.setContent {
             CompositionLocalProvider(LocalActivityResultRegistryOwner provides owner) {
-                val action = rememberDeleteAction(confirmed::add, { starts++ })
+                val action = rememberDeleteAction(selection, confirmed::add)
                 SideEffect { delete = action }
             }
         }
-        val targets = DeletionTargets(emptyList(), listOf(42L))
+        val targets = singleTarget("cloud", null, 42L, DeletionScope.CloudOnly)
         rule.runOnIdle { delete(targets) }
         rule.runOnIdle {
             assertEquals(listOf(targets), confirmed)
-            assertEquals(1, starts)
+            assertFalse(selection.active)
             assertTrue(registry.requests.isEmpty())
         }
     }
+
+    @Test fun cancellingSecondTrashRequestKeepsOnlyTheUnconfirmedSelectionAfterRestore() {
+        setMediaAccess(true)
+        val registry = TrashRegistry()
+        val owner = object : ActivityResultRegistryOwner {
+            override val activityResultRegistry = registry
+        }
+        val confirmed = mutableListOf<List<DeletionTarget>>()
+        lateinit var delete: (List<DeletionTarget>) -> Unit
+        lateinit var selection: MediaSelection
+        val restoration = StateRestorationTester(rule)
+        restoration.setContent {
+            CompositionLocalProvider(LocalActivityResultRegistryOwner provides owner) {
+                val current = rememberMediaSelection()
+                val action = rememberDeleteAction(current, confirmed::add)
+                SideEffect {
+                    selection = current
+                    delete = action
+                }
+            }
+        }
+        val photos = phoneTargets(MAX_MEDIASTORE_REQUEST + 1)
+        val first = photos.dropLast(1) + singleTarget("cloud", null, 77, DeletionScope.CloudOnly)
+        val targets = first + photos.last()
+        rule.runOnIdle {
+            selection.replace(targets.mediaIds.toSet())
+            delete(targets)
+        }
+        rule.runOnIdle {
+            registry.dispatchResult(registry.requests.single(), Activity.RESULT_OK, null)
+        }
+        restoration.emulateSavedInstanceStateRestore()
+        rule.runOnIdle {
+            assertEquals(2, registry.requests.size)
+            registry.dispatchResult(registry.requests.last(), Activity.RESULT_CANCELED, null)
+        }
+        rule.runOnIdle {
+            assertEquals(first, confirmed.single())
+            assertEquals(2, registry.requests.size)
+            assertTrue(selection.active)
+            assertEquals(setOf(photos.last().identity.mediaId), selection.selectedIds)
+        }
+    }
+
+    @Test fun permanentCleanupRestoresTheRemainderAfterSystemConfirmation() {
+        setMediaAccess(true)
+        val registry = TrashRegistry()
+        val owner = object : ActivityResultRegistryOwner {
+            override val activityResultRegistry = registry
+        }
+        val confirmed = mutableListOf<List<DeletionTarget>>()
+        lateinit var delete: (List<DeletionTarget>) -> Unit
+        val restoration = StateRestorationTester(rule)
+        restoration.setContent {
+            CompositionLocalProvider(LocalActivityResultRegistryOwner provides owner) {
+                val action = rememberPhoneDeletionAction(PhoneDeletionMode.Permanent, confirmed::add)
+                SideEffect { delete = action }
+            }
+        }
+        val photos = phoneTargets(MAX_MEDIASTORE_REQUEST + 1)
+        rule.runOnIdle { delete(photos) }
+        restoration.emulateSavedInstanceStateRestore()
+        rule.runOnIdle {
+            registry.dispatchResult(registry.requests.single(), Activity.RESULT_OK, null)
+        }
+        rule.runOnIdle {
+            assertEquals(listOf(photos.take(MAX_MEDIASTORE_REQUEST)), confirmed)
+            assertEquals(2, registry.requests.size)
+            registry.dispatchResult(registry.requests.last(), Activity.RESULT_OK, null)
+            assertEquals(photos, confirmed.flatten())
+        }
+    }
+
+    private fun phoneTargets(count: Int) = List(count) { index ->
+        val identity = MediaIdentity(MediaId("local-$index"), "content://media/external/file/${index + 1}")
+        DeletionTarget(identity, DeletionScope.PhoneOnly, isVideo = index % 2 == 0)
+    }
+
+    private fun singleTarget(id: String, uri: String?, fileId: Long, scope: DeletionScope) =
+        listOf(DeletionTarget(MediaIdentity(MediaId(id), uri, fileId), scope, isVideo = false))
 
     private class TrashRegistry : ActivityResultRegistry() {
         val requests = mutableListOf<Int>()

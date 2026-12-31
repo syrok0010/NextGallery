@@ -42,6 +42,12 @@ internal class MediaSelection(active: Boolean = false, selectedIds: Set<MediaId>
         selectedIds -= ids
     }
 
+    /** After a confirmed action, keep any skipped items selected for the next action. */
+    fun removeAndExitIfEmpty(ids: Set<MediaId>) {
+        remove(ids)
+        if (selectedIds.isEmpty()) clear()
+    }
+
     fun clear() {
         active = false
         selectedIds = emptySet()

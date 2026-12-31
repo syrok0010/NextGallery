@@ -20,6 +20,7 @@ import com.syrok0010.nextgallery.feature.deletion.CloudTrash
 import com.syrok0010.nextgallery.feature.deletion.DeletionPreparation
 import com.syrok0010.nextgallery.feature.deletion.DeletionScope
 import com.syrok0010.nextgallery.feature.deletion.MediaDeletionRepository
+import com.syrok0010.nextgallery.feature.deletion.cloudDeleteIds
 import com.syrok0010.nextgallery.feature.library.local.LocalMediaBatch
 import com.syrok0010.nextgallery.feature.library.local.LocalMediaChangeObserver
 import com.syrok0010.nextgallery.feature.library.local.LocalMediaIndexProgress
@@ -549,7 +550,7 @@ class MediaLibraryCoordinatorTest {
         val selected = requireNotNull(index[id])
         val target = requireNotNull(DeletionPreparation.of(listOf(selected)))
             .confirm(DeletionScope.Everywhere, true)
-        assertEquals(listOf(7L), target.fileIds)
+        assertEquals(listOf(7L), target.cloudDeleteIds)
         assertEquals(setOf(7L, 8L), index.current.byFileId.keys)
         assertEquals(other, index.findByRemoteFileId(8L))
     }

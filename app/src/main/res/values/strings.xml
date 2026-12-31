@@ -214,7 +214,6 @@
     <string name="delete_done_with_errors">Not everything was deleted</string>
     <string name="delete_done_phone">In the phone trash: %1$d</string>
     <string name="delete_done_phone_failed">Couldn\'t move to the phone trash: %1$d</string>
-    <string name="delete_phone_limit">You can delete at most %1$d items from the phone at once</string>
     <string name="delete_done_cloud">Deleted from the cloud: %1$d</string>
     <string name="delete_done_failed">Couldn\'t delete from the cloud: %1$d</string>
     <string name="free_space_confirm_title">Free up %1$s?</string>
