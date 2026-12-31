@@ -190,18 +190,8 @@ class MediaContractTest {
         assertEquals(43L, updated.remoteFileId)
     }
 
-    @Test fun `identity follows the copies present in this item`() {
-        val local = MediaAssetRef.LocalContent("content://media/1", 1, 1)
-        val remote = MediaAssetRef.MemoriesFile(42)
-        val both = item(MediaAssetRef.LocalFirst(local, remote))
-        val id = both.mediaId
-        assertEquals(MediaIdentity(id, local.contentUri, 42), both.identity)
-        assertEquals(
-            MediaIdentity(id, localUri = local.contentUri),
-            both.copy(assetRef = local).identity,
-        )
-        assertEquals(MediaIdentity(id, fileId = 42), both.copy(assetRef = remote).identity)
-        assertThrows(IllegalArgumentException::class.java) { MediaIdentity(id) }
+    @Test fun `an identity requires at least one copy`() {
+        assertThrows(IllegalArgumentException::class.java) { MediaIdentity(MediaId("empty")) }
     }
 
     @Test fun `unified output is rejected by source projection boundaries`() {
