@@ -12,17 +12,34 @@ internal const val MAX_MEDIASTORE_REQUEST = 2000
 internal data class PendingDeletion(
     val current: List<DeletionTarget>,
     val remaining: List<DeletionTarget> = emptyList(),
-    val step: DeletionStep = DeletionStep.RequestDeletion,
+    val skipped: SkippedCopies = SkippedCopies(),
+    val step: DeletionStep = current.firstStep(),
 )
 
-internal enum class DeletionStep { OfferAccess, WaitingForSettings, RequestDeletion, WaitingForDeletion }
+internal enum class DeletionStep { OfferAccess, WaitingForSettings, Verify, RequestDeletion, WaitingForDeletion }
+
+private fun List<DeletionTarget>.firstStep() =
+    if (any { it.requiresVerification }) DeletionStep.Verify else DeletionStep.RequestDeletion
+
+internal sealed interface DeletionNotice {
+    data object VerificationUnavailable : DeletionNotice
+    data class Skipped(val copies: SkippedCopies) : DeletionNotice
+}
 
 /** One operation at a time. Only confirmed batches reach the caller. */
 internal class PhoneDeletion(
     restored: PendingDeletion? = null,
+    private val onNotice: (DeletionNotice) -> Unit,
     private val onConfirmed: (List<DeletionTarget>) -> Unit,
 ) {
-    private val pending = MutableStateFlow(restored)
+    // A check can go stale while the process is gone. Repeat it only before launch.
+    private val pending = MutableStateFlow(
+        if (restored?.step == DeletionStep.RequestDeletion) {
+            restored.copy(step = restored.current.firstStep())
+        } else {
+            restored
+        },
+    )
     val state = pending.asStateFlow()
 
     fun start(targets: List<DeletionTarget>, offerAccess: () -> Boolean) {
@@ -33,16 +50,16 @@ internal class PhoneDeletion(
     }
 
     /** Split before the next phone copy. Cloud-only targets keep their place without using a slot. */
-    private fun prepareBatch(targets: List<DeletionTarget>): PendingDeletion {
+    private fun prepareBatch(targets: List<DeletionTarget>, skipped: SkippedCopies = SkippedCopies()): PendingDeletion {
         var phones = 0
         for ((index, target) in targets.withIndex()) {
             if (target.phoneSource == null) continue
             if (phones == MAX_MEDIASTORE_REQUEST) {
-                return PendingDeletion(targets.subList(0, index), targets.subList(index, targets.size))
+                return PendingDeletion(targets.subList(0, index), targets.subList(index, targets.size), skipped)
             }
             phones++
         }
-        return PendingDeletion(targets)
+        return PendingDeletion(targets, skipped = skipped)
     }
 
     fun openSettings() {
@@ -56,7 +73,26 @@ internal class PhoneDeletion(
     fun continueAfterAccess() {
         val batch = pending.value ?: return
         if (batch.step == DeletionStep.OfferAccess || batch.step == DeletionStep.WaitingForSettings) {
-            pending.value = batch.copy(step = DeletionStep.RequestDeletion)
+            pending.value = batch.copy(step = batch.current.firstStep())
+        }
+    }
+
+    fun onVerificationResult(batch: PendingDeletion, result: VerificationResult) {
+        if (pending.value !== batch || batch.step != DeletionStep.Verify) return
+        when (result) {
+            VerificationResult.Unavailable -> {
+                cancel()
+                onNotice(DeletionNotice.VerificationUnavailable)
+            }
+
+            is VerificationResult.Completed -> {
+                val checked = batch.copy(
+                    current = result.targets,
+                    skipped = batch.skipped + result.skipped,
+                    step = DeletionStep.RequestDeletion,
+                )
+                if (checked.current.phoneCount == 0) finishBatch(checked) else pending.value = checked
+            }
         }
     }
 
@@ -70,8 +106,17 @@ internal class PhoneDeletion(
         val batch = pending.value ?: return
         if (batch.step != DeletionStep.WaitingForDeletion) return
         if (!confirmed) return cancel()
-        onConfirmed(batch.current)
-        pending.value = if (batch.remaining.isEmpty()) null else prepareBatch(batch.remaining)
+        finishBatch(batch)
+    }
+
+    private fun finishBatch(batch: PendingDeletion) {
+        if (batch.current.isNotEmpty()) onConfirmed(batch.current)
+        if (batch.remaining.isNotEmpty()) {
+            pending.value = prepareBatch(batch.remaining, batch.skipped)
+            return
+        }
+        pending.value = null
+        if (batch.skipped.total > 0) onNotice(DeletionNotice.Skipped(batch.skipped))
     }
 
     fun cancel() {

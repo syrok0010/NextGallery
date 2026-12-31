@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import android.os.ParcelFileDescriptor
 import android.provider.MediaStore
 import android.provider.Settings
@@ -19,6 +20,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.core.app.ActivityOptionsCompat
+import androidx.exifinterface.media.ExifInterface
 import androidx.test.platform.app.InstrumentationRegistry
 import com.syrok0010.nextgallery.R
 import com.syrok0010.nextgallery.string
@@ -29,6 +31,10 @@ import com.syrok0010.nextgallery.core.media.MediaId
 import com.syrok0010.nextgallery.core.media.MediaIdentity
 import com.syrok0010.nextgallery.feature.collection.MediaSelection
 import com.syrok0010.nextgallery.feature.collection.rememberMediaSelection
+import kotlinx.coroutines.CompletableDeferred
+import org.koin.compose.KoinIsolatedContext
+import org.koin.dsl.koinApplication
+import org.koin.dsl.module
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -358,6 +364,155 @@ class DeleteActionRestorationTest {
     private fun phoneTargets(count: Int) = List(count) { index ->
         val identity = MediaIdentity(MediaId("local-$index"), "content://media/external/file/${index + 1}")
         DeletionTarget(identity, DeletionScope.PhoneOnly, isVideo = index % 2 == 0)
+    }
+
+    @Test fun verificationReadsThePublishedPhotoAndItsGeneration() {
+        val resolver = context.contentResolver
+        val uri = requireNotNull(resolver.insert(
+            MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+            ContentValues().apply {
+                put(MediaStore.Images.Media.DISPLAY_NAME, "verify-photo.jpg")
+                put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+                put(MediaStore.Images.Media.IS_PENDING, 1)
+            },
+        ))
+        try {
+            requireNotNull(resolver.openOutputStream(uri)).use { stream ->
+                val bitmap = Bitmap.createBitmap(4, 4, Bitmap.Config.ARGB_8888)
+                assertTrue(bitmap.compress(Bitmap.CompressFormat.JPEG, 95, stream))
+                bitmap.recycle()
+            }
+            requireNotNull(resolver.openFileDescriptor(uri, "rw")).use {
+                val exif = ExifInterface(it.fileDescriptor)
+                exif.setLatLong(1.0, 2.0)
+                exif.saveAttributes()
+            }
+            resolver.update(uri, ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }, null, null)
+            val files = MediaStoreFiles(resolver)
+            val version = checkNotNull(files.version(uri.toString()))
+            assertTrue(version.size > 0)
+            val original = files.openOriginal(uri.toString()).use { it.readBytes() }
+            val redacted = files.openRedacted(uri.toString()).use { it.readBytes() }
+            assertEquals(version.size, original.size.toLong())
+            assertTrue(ExifInterface(original.inputStream()).latLong != null)
+            assertFalse(original.contentEquals(redacted))
+            assertTrue(files.openOriginal(uri.toString()).use { it.readBytes() }.contentEquals(original))
+            assertEquals(version, files.version(uri.toString()))
+        } finally {
+            resolver.delete(uri, null, null)
+        }
+    }
+
+    @Test fun skippedCopiesExplainRedactionWithoutAttributingItToEveryMismatch() {
+        assertEquals(
+            context.getString(R.string.delete_verification_redacted, 1),
+            context.skippedCopiesMessage(SkippedCopies(1, redacted = 1)),
+        )
+        assertEquals(
+            context.getString(R.string.delete_verification_mixed, 3, 1),
+            context.skippedCopiesMessage(SkippedCopies(3, redacted = 1, different = 2)),
+        )
+        assertEquals(
+            context.getString(R.string.delete_verification_different, 1),
+            context.skippedCopiesMessage(SkippedCopies(1, different = 1)),
+        )
+        assertEquals(
+            context.getString(R.string.delete_verification_original_unavailable, 1),
+            context.skippedCopiesMessage(SkippedCopies(1, unreadable = 1)),
+        )
+    }
+
+    @Test fun noMatchesSkipTheSystemRequest() = checkVerification(matches = false)
+
+    @Test fun serverFailureSkipsTheSystemRequest() = checkVerification(matches = null)
+
+    @Test fun cancellingVerificationNeverLaunchesTheSystemRequest() = checkVerification(matches = true, cancel = true)
+
+    @Test fun onlyVerifiedTargetsSurviveSystemConfirmationAndRecreation() = checkVerification(matches = true)
+
+    @Test fun recreationDuringVerificationRestartsItWithoutLaunchingTwice() =
+        checkVerification(matches = true, recreateDuringCheck = true)
+
+    private fun checkVerification(matches: Boolean?, cancel: Boolean = false, recreateDuringCheck: Boolean = false) {
+        setMediaAccess(true)
+        val resolver = context.contentResolver
+        val uri = requireNotNull(resolver.insert(
+            MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+            ContentValues().apply {
+                put(MediaStore.Images.Media.DISPLAY_NAME, "verify-delete.jpg")
+                put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+            },
+        ))
+        val registry = TrashRegistry()
+        val owner = object : ActivityResultRegistryOwner {
+            override val activityResultRegistry = registry
+        }
+        val gate = CompletableDeferred<Unit>()
+        val selected = uri.toString().replace("/images/media/", "/file/")
+        val other = "content://media/external/images/media/999999999"
+        val accepted = singleTarget("ok", selected, 42, DeletionScope.PhoneOnly)
+        val skipped = singleTarget("skip", other, 43, DeletionScope.PhoneOnly)
+        val targets = accepted + skipped
+        var checks = 0
+        val check = PhoneCopyVerification { batch, progress ->
+            checks++
+            assertEquals(targets, batch)
+            progress(2)
+            gate.await()
+            when (matches) {
+                true -> VerificationResult.Completed(accepted, SkippedCopies(1))
+                false -> VerificationResult.Completed(emptyList(), SkippedCopies(2))
+                null -> VerificationResult.Unavailable
+            }
+        }
+        val app = koinApplication { modules(module { single<PhoneCopyVerification> { check } }) }
+        try {
+            val confirmed = mutableListOf<List<DeletionTarget>>()
+            lateinit var selection: MediaSelection
+            lateinit var delete: (List<DeletionTarget>) -> Unit
+            val restoration = StateRestorationTester(rule)
+            restoration.setContent {
+                KoinIsolatedContext(app) {
+                    CompositionLocalProvider(LocalActivityResultRegistryOwner provides owner) {
+                        val currentSelection = rememberMediaSelection()
+                        val action = rememberDeleteAction(currentSelection, confirmed::add)
+                        SideEffect {
+                            selection = currentSelection
+                            delete = action
+                        }
+                    }
+                }
+            }
+            val selectedIds = setOf(MediaId("ok"), MediaId("skip"))
+            rule.runOnIdle {
+                selection.replace(selectedIds)
+                delete(targets)
+            }
+            rule.onNodeWithText(string(R.string.delete_verifying)).assertExists()
+            if (recreateDuringCheck) restoration.emulateSavedInstanceStateRestore()
+            rule.onNodeWithText(context.getString(R.string.delete_verifying_count, 2, 2)).assertExists()
+            assertTrue(registry.requests.isEmpty())
+            if (cancel) rule.onNodeWithText(context.getString(android.R.string.cancel)).performClick()
+            gate.complete(Unit)
+            rule.waitForIdle()
+            restoration.emulateSavedInstanceStateRestore()
+            rule.runOnIdle {
+                assertEquals(if (recreateDuringCheck) 2 else 1, checks)
+                assertTrue(confirmed.isEmpty())
+                assertEquals(selectedIds, selection.selectedIds)
+                if (cancel || matches != true) {
+                    assertTrue(registry.requests.isEmpty())
+                } else {
+                    registry.dispatchResult(registry.requests.single(), Activity.RESULT_OK, null)
+                    assertEquals(listOf(accepted), confirmed)
+                    assertTrue(selection.active)
+                    assertEquals(setOf(MediaId("skip")), selection.selectedIds)
+                }
+            }
+        } finally {
+            app.close()
+            resolver.delete(uri, null, null)
+        }
     }
 
     private fun singleTarget(id: String, uri: String?, fileId: Long, scope: DeletionScope) =

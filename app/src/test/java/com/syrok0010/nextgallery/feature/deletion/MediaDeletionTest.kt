@@ -89,11 +89,13 @@ class MediaDeletionTest {
             everywhere.requestUris,
         )
         assertEquals(listOf(10L, 20L), everywhere.cloudDeleteIds)
+        assertTrue(everywhere.none { it.requiresVerification })
 
         val keepCloud = both.copy(scope = DeletionScope.PhoneOnly)
         val phoneOnly = preparation.confirm(DeletionScope.PhoneOnly, cloudAllowed = true)
         assertEquals(listOf(photo, cloud, keepCloud, video), phoneOnly)
         assertEquals(listOf(10L), phoneOnly.cloudDeleteIds)
+        assertEquals(listOf(keepCloud), phoneOnly.filter { it.requiresVerification })
 
         val cloudOnly = preparation.confirm(DeletionScope.CloudOnly, cloudAllowed = true)
         assertEquals(listOf(photo, cloud, both.copy(scope = DeletionScope.CloudOnly), video), cloudOnly)
@@ -103,6 +105,7 @@ class MediaDeletionTest {
         val offline = preparation.confirm(DeletionScope.Everywhere, cloudAllowed = false)
         assertEquals(listOf(photo, keepCloud, video), offline)
         assertTrue(offline.cloudDeleteIds.isEmpty())
+        assertEquals(listOf(keepCloud), offline.filter { it.requiresVerification })
         assertEquals(listOf(photo, video), preparation.confirm(DeletionScope.CloudOnly, cloudAllowed = false))
     }
 

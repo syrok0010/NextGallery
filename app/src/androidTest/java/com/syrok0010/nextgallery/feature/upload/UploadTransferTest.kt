@@ -6,6 +6,7 @@ import android.content.ContentValues
 import android.database.Cursor
 import android.net.Uri
 import android.os.ParcelFileDescriptor
+import android.provider.MediaStore
 import androidx.test.platform.app.InstrumentationRegistry
 import com.syrok0010.nextgallery.app.library.MediaLibraryStore
 import com.syrok0010.nextgallery.core.media.MediaAssetRef
@@ -188,6 +189,7 @@ class UploadTransferTest {
             for (refusal in listOf(
                 FileNotFoundException("deleted"),
                 SecurityException("permission revoked"),
+                UnsupportedOperationException("original unavailable"),
             )) {
                 phoneRefuses = refusal
 
@@ -427,6 +429,7 @@ class UploadTransferTest {
         override fun onCreate() = true
 
         override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
+            assertTrue(MediaStore.getRequireOriginal(uri))
             phoneRefuses?.let { throw it }
             return ParcelFileDescriptor.open(photo, ParcelFileDescriptor.MODE_READ_ONLY)
         }

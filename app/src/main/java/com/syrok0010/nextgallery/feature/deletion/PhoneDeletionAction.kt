@@ -12,19 +12,25 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import com.syrok0010.nextgallery.R
+import kotlinx.coroutines.ensureActive
 import kotlinx.serialization.json.Json
+import org.koin.compose.koinInject
 
 internal enum class PhoneDeletionMode { Trash, Permanent }
 
@@ -63,6 +69,8 @@ internal fun rememberPhoneDeletionAction(
                 onContinue = deletion::continueAfterAccess,
             )
 
+            DeletionStep.Verify -> VerifyPhoneCopiesEffect(batch, deletion)
+
             DeletionStep.RequestDeletion -> LaunchedEffect(batch) {
                 deletion.requestDeletion(batch) { targets ->
                     val request = context.mediaStoreRequest(mode, targets)
@@ -82,14 +90,57 @@ private fun rememberPhoneDeletion(
     mode: PhoneDeletionMode,
     onConfirmed: (List<DeletionTarget>) -> Unit,
 ): PhoneDeletion {
+    val context = LocalContext.current
     val confirm by rememberUpdatedState(onConfirmed)
-    fun create(restored: PendingDeletion? = null) = PhoneDeletion(restored) { confirm(it) }
+    fun create(restored: PendingDeletion? = null) =
+        PhoneDeletion(
+            restored,
+            onNotice = context::showDeletionNotice,
+            onConfirmed = { confirm(it) },
+        )
 
     val saver = Saver<PhoneDeletion, String>(
         save = { deletion -> deletion.state.value?.let { Json.encodeToString(it) } },
         restore = { create(Json.decodeFromString<PendingDeletion>(it)) },
     )
     return rememberSaveable(mode, saver = saver) { create() }
+}
+
+@Composable
+private fun VerifyPhoneCopiesEffect(
+    batch: PendingDeletion,
+    deletion: PhoneDeletion,
+    verification: PhoneCopyVerification = koinInject(),
+) {
+    val total = remember(batch) { batch.current.count { it.requiresVerification } }
+    var progress by remember(batch) { mutableIntStateOf(1) }
+    LaunchedEffect(batch) {
+        val result = verification.verify(batch.current) { progress = it }
+        ensureActive()
+        deletion.onVerificationResult(batch, result)
+    }
+    PhoneVerificationDialog(progress, total, onCancel = deletion::cancel)
+}
+
+private fun Context.showDeletionNotice(notice: DeletionNotice) {
+    val text = when (notice) {
+        DeletionNotice.VerificationUnavailable -> getString(
+            R.string.delete_verification_unavailable,
+        )
+
+        is DeletionNotice.Skipped -> skippedCopiesMessage(notice.copies)
+    }
+    Toast.makeText(this, text, Toast.LENGTH_LONG).show()
+}
+
+internal fun Context.skippedCopiesMessage(copies: SkippedCopies): String = with(copies) {
+    when {
+        redacted == total -> getString(R.string.delete_verification_redacted, total)
+        redacted > 0 -> getString(R.string.delete_verification_mixed, total, redacted)
+        different == total -> getString(R.string.delete_verification_different, total)
+        unreadable == total -> getString(R.string.delete_verification_original_unavailable, total)
+        else -> getString(R.string.delete_verification_skipped, total)
+    }
 }
 
 private fun Context.offerMediaAccessOnce(): Boolean {
@@ -125,6 +176,19 @@ private fun Context.mediaStoreRequest(
         return null
     }
     return IntentSenderRequest.Builder(intent.intentSender).build()
+}
+
+@Composable
+private fun PhoneVerificationDialog(current: Int, total: Int, onCancel: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onCancel,
+        icon = { CircularProgressIndicator() },
+        title = { Text(stringResource(R.string.delete_verifying)) },
+        text = { Text(stringResource(R.string.delete_verifying_count, current, total)) },
+        confirmButton = {
+            TextButton(onClick = onCancel) { Text(stringResource(android.R.string.cancel)) }
+        },
+    )
 }
 
 @Composable
