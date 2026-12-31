@@ -23,9 +23,12 @@ import com.syrok0010.nextgallery.feature.collection.forViewer
 import com.syrok0010.nextgallery.feature.deletion.CloudTrashStatus
 import com.syrok0010.nextgallery.feature.deletion.DeleteSelectionDialog
 import com.syrok0010.nextgallery.feature.deletion.DeletionPreparation
+import com.syrok0010.nextgallery.feature.deletion.DeletionTarget
 import com.syrok0010.nextgallery.feature.deletion.MediaDeletionRepository
 import com.syrok0010.nextgallery.feature.deletion.NextcloudTrashBin
-import com.syrok0010.nextgallery.feature.deletion.rememberDeleteAction
+import com.syrok0010.nextgallery.feature.deletion.PhoneDeletionMode
+import com.syrok0010.nextgallery.feature.deletion.mediaIds
+import com.syrok0010.nextgallery.feature.deletion.rememberPhoneDeletionAction
 import com.syrok0010.nextgallery.feature.upload.rememberUploadNotificationRequest
 import kotlinx.coroutines.launch
 import org.koin.compose.koinInject
@@ -72,7 +75,7 @@ internal fun rememberMediaActions(
         value = CloudTrashStatus.Checking
         if (deleteRequest?.plan?.hasCloudCopies == true) value = trashBin.status()
     }
-    val delete = rememberDeleteAction(deletions::delete, onStarted = selection::clear)
+    val delete = rememberDeleteAction(selection, deletions::delete)
     val actions = buildMediaActions(
         context = context,
         transfers = rememberTransferActions(context, askForNotifications),
@@ -176,6 +179,16 @@ internal fun rememberMediaActions(
 
     return actions
 }
+
+@Composable
+internal fun rememberDeleteAction(
+    selection: MediaSelection,
+    onConfirmed: (List<DeletionTarget>) -> Unit,
+): (List<DeletionTarget>) -> Unit =
+    rememberPhoneDeletionAction(PhoneDeletionMode.Trash) { targets ->
+        onConfirmed(targets)
+        selection.removeAndExitIfEmpty(targets.mediaIds.toSet())
+    }
 
 internal fun buildMediaActions(
     context: MediaActionContext,

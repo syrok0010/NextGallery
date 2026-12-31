@@ -228,7 +228,6 @@
     <string name="delete_done_with_errors">Удалено не всё</string>
     <string name="delete_done_phone">В корзине телефона: %1$d</string>
     <string name="delete_done_phone_failed">Не удалось переместить в корзину телефона: %1$d</string>
-    <string name="delete_phone_limit">За один раз можно удалить с телефона не больше %1$d объектов</string>
     <string name="delete_done_cloud">Удалено из облака: %1$d</string>
     <string name="delete_done_failed">Не удалось удалить из облака: %1$d</string>
     <string name="free_space_confirm_title">Освободить %1$s?</string>

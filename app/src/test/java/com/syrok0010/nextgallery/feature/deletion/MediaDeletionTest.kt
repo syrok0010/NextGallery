@@ -3,6 +3,7 @@ package com.syrok0010.nextgallery.feature.deletion
 import com.syrok0010.nextgallery.app.library.MediaLibraryStore
 import com.syrok0010.nextgallery.core.media.MediaAssetRef
 import com.syrok0010.nextgallery.core.media.MediaId
+import com.syrok0010.nextgallery.core.media.MediaIdentity
 import com.syrok0010.nextgallery.core.media.MediaIdentityCandidate
 import com.syrok0010.nextgallery.core.media.MediaItem
 import com.syrok0010.nextgallery.core.media.MediaSourceIdentity
@@ -51,11 +52,7 @@ class MediaDeletionTest {
                 val preparation = requireNotNull(repository.prepare(listOf(duplicate.mediaId)))
                 assertEquals(DeletionPlan(phoneOnly = 1, cloudOnly = 0, merged = 0), preparation.plan)
                 assertEquals(
-                    targets(
-                        listOf("content://media/external/images/media/${position + 1}"),
-                        emptyList(),
-                        listOf(duplicate.mediaId.value),
-                    ),
+                    listOf(localTarget(position + 1, duplicate.mediaId.value)),
                     preparation.confirm(DeletionScope.Everywhere, cloudAllowed = true),
                 )
             }
@@ -77,54 +74,36 @@ class MediaDeletionTest {
             ),
         )
         assertEquals(DeletionPlan(phoneOnly = 2, cloudOnly = 1, merged = 1), preparation.plan)
+        val photo = localTarget(1, "phone")
+        val cloud = cloudTarget(10, "cloud")
+        val both = DeletionTarget(MediaIdentity(MediaId("both"), phone(2).uri, 20), DeletionScope.Everywhere, isVideo = false)
+        val video = localTarget(3, "video").copy(isVideo = true)
+        val everywhere = preparation.confirm(DeletionScope.Everywhere, cloudAllowed = true)
+        assertEquals(listOf(photo, cloud, both, video), everywhere)
         assertEquals(
-            targets(
-                contentUris = listOf(
-                    "content://media/external/images/media/1",
-                    "content://media/external/video/media/3",
-                    "content://media/external/images/media/2",
-                ),
-                fileIds = listOf(10, 20),
-                mediaIds = listOf("phone", "video", "both", "cloud"),
+            listOf(
+                "content://media/external/images/media/1",
+                "content://media/external/images/media/2",
+                "content://media/external/video/media/3",
             ),
-            preparation.confirm(DeletionScope.Everywhere, cloudAllowed = true),
+            everywhere.requestUris,
         )
-        assertEquals(
-            targets(
-                contentUris = listOf(
-                    "content://media/external/images/media/1",
-                    "content://media/external/video/media/3",
-                    "content://media/external/images/media/2",
-                ),
-                fileIds = listOf(10),
-                mediaIds = listOf("phone", "video", "both", "cloud"),
-            ),
-            preparation.confirm(DeletionScope.PhoneOnly, cloudAllowed = true),
-        )
-        assertEquals(
-            targets(
-                contentUris = listOf(
-                    "content://media/external/images/media/1",
-                    "content://media/external/video/media/3",
-                ),
-                fileIds = listOf(10, 20),
-                mediaIds = listOf("phone", "video", "cloud", "both"),
-            ),
-            preparation.confirm(DeletionScope.CloudOnly, cloudAllowed = true),
-        )
-        // Without an answer about the server trash the cloud stays untouched.
-        assertEquals(
-            targets(
-                contentUris = listOf(
-                    "content://media/external/images/media/1",
-                    "content://media/external/video/media/3",
-                    "content://media/external/images/media/2",
-                ),
-                fileIds = emptyList(),
-                mediaIds = listOf("phone", "video", "both"),
-            ),
-            preparation.confirm(DeletionScope.Everywhere, cloudAllowed = false),
-        )
+        assertEquals(listOf(10L, 20L), everywhere.cloudDeleteIds)
+
+        val keepCloud = both.copy(scope = DeletionScope.PhoneOnly)
+        val phoneOnly = preparation.confirm(DeletionScope.PhoneOnly, cloudAllowed = true)
+        assertEquals(listOf(photo, cloud, keepCloud, video), phoneOnly)
+        assertEquals(listOf(10L), phoneOnly.cloudDeleteIds)
+
+        val cloudOnly = preparation.confirm(DeletionScope.CloudOnly, cloudAllowed = true)
+        assertEquals(listOf(photo, cloud, both.copy(scope = DeletionScope.CloudOnly), video), cloudOnly)
+        assertEquals(listOf("content://media/external/images/media/1", "content://media/external/video/media/3"), cloudOnly.requestUris)
+        assertEquals(listOf(10L, 20L), cloudOnly.cloudDeleteIds)
+
+        val offline = preparation.confirm(DeletionScope.Everywhere, cloudAllowed = false)
+        assertEquals(listOf(photo, keepCloud, video), offline)
+        assertTrue(offline.cloudDeleteIds.isEmpty())
+        assertEquals(listOf(photo, video), preparation.confirm(DeletionScope.CloudOnly, cloudAllowed = false))
     }
 
     @Test fun `files URIs are rewritten to typed collections, other URIs are kept`() {
@@ -163,11 +142,7 @@ class MediaDeletionTest {
                 index.clear()
 
                 assertEquals(
-                    targets(
-                        contentUris = listOf("content://media/external/images/media/2"),
-                        fileIds = listOf(20),
-                        mediaIds = listOf("both"),
-                    ),
+                    listOf(DeletionTarget(MediaIdentity(MediaId("both"), phone(2).uri, 20), DeletionScope.Everywhere, isVideo = false)),
                     preparation?.confirm(DeletionScope.Everywhere, cloudAllowed = true),
                 )
                 assertEquals(null, repository.prepare(listOf(MediaId("both"))))
@@ -228,14 +203,9 @@ class MediaDeletionTest {
                     scope,
                     RecordingUpdates(),
                 )
-                val phone = listOf("content://media/external/images/media/8", "content://media/external/images/media/9")
-                repository.delete(
-                    DeletionTargets(phone, listOf(1, 3)),
-                )
+                repository.delete(listOf(localTarget(8), localTarget(9), cloudTarget(1), cloudTarget(3)))
                 // Queued behind the first; its result adds to the one not shown yet.
-                repository.delete(
-                    DeletionTargets(emptyList(), listOf(2)),
-                )
+                repository.delete(listOf(cloudTarget(2)))
                 withTimeout(5_000) { repository.state.first { it.running == null } }
                 assertEquals(
                     DeletionResult(
@@ -248,9 +218,7 @@ class MediaDeletionTest {
                 assertEquals("progress ends with the queue", null, repository.state.value.running)
                 repository.consume()
                 assertEquals(null, repository.state.value.unseen)
-                repository.delete(
-                    DeletionTargets(emptyList(), listOf(1)),
-                )
+                repository.delete(listOf(cloudTarget(1)))
                 assertEquals(
                     DeletionResult(phoneTrashed = 0, cloud = CloudDeleteResult(deleted = 1, failed = 0)),
                     withTimeout(5_000) { repository.state.map { it.unseen }.filterNotNull().first() },
@@ -281,13 +249,8 @@ class MediaDeletionTest {
                 scope,
                 RecordingUpdates(),
             )
-            repository.delete(DeletionTargets(emptyList(), listOf(1, 3)))
-            repository.delete(
-                targets(
-                    contentUris = listOf("content://media/external/images/media/5", "content://media/external/images/media/7"),
-                    fileIds = emptyList(),
-                ),
-            )
+            repository.delete(listOf(cloudTarget(1), cloudTarget(3)))
+            repository.delete(listOf(localTarget(5), localTarget(7)))
             withTimeout(5_000) { repository.state.first { it.running == null } }
 
             // The phone file uploaded again links to the new copy; a copy still on the server stays.
@@ -315,18 +278,11 @@ class MediaDeletionTest {
 
     private fun memories(fileId: Long) = MediaSourceIdentity.Remote(fileId)
 
-    /** Phone copies are indexed by their `file` URI and trashed by the typed one. */
-    private fun targets(
-        contentUris: List<String>,
-        fileIds: List<Long>,
-        mediaIds: List<String> = emptyList(),
-    ) =
-        DeletionTargets(
-            contentUris = contentUris,
-            fileIds = fileIds,
-            phoneSources = contentUris.associateWith { "content://media/external/file/${it.substringAfterLast('/')}" },
-            mediaIds = mediaIds,
-        )
+    private fun localTarget(id: Int, name: String = "phone-$id") =
+        DeletionTarget(MediaIdentity(MediaId(name), phone(id.toLong()).uri), DeletionScope.PhoneOnly, isVideo = false)
+
+    private fun cloudTarget(id: Long, name: String = "m$id") =
+        DeletionTarget(MediaIdentity(MediaId(name), fileId = id), DeletionScope.CloudOnly, isVideo = false)
 
     @Test fun `progress marks queued media ids until the queue is done`() = runBlocking {
         val release = CountDownLatch(1)
@@ -348,13 +304,9 @@ class MediaDeletionTest {
                     scope,
                     RecordingUpdates(),
                 )
-                repository.delete(DeletionTargets(emptyList(), listOf(1, 3), mediaIds = listOf("m1", "m3")))
+                repository.delete(listOf(cloudTarget(1), cloudTarget(3)))
                 repository.delete(
-                    DeletionTargets(
-                        listOf("content://media/external/images/media/8"),
-                        listOf(2),
-                        mediaIds = listOf("m2"),
-                    ),
+                    listOf(DeletionTarget(MediaIdentity(MediaId("m2"), phone(8).uri, 2), DeletionScope.Everywhere, isVideo = false)),
                 )
                 assertEquals(
                     DeletionProgress(
@@ -396,8 +348,8 @@ class MediaDeletionTest {
                 RecordingUpdates(),
             )
 
-            repository.delete(DeletionTargets(emptyList(), listOf(1), mediaIds = listOf("m1")))
-            repository.delete(DeletionTargets(emptyList(), listOf(1), mediaIds = listOf("m1")))
+            repository.delete(listOf(cloudTarget(1)))
+            repository.delete(listOf(cloudTarget(1)))
             gates[0].countDown()
             withTimeout(5_000) { repository.state.first { it.running?.requests == 1 } }
 
@@ -429,7 +381,7 @@ class MediaDeletionTest {
             )
 
             repository.delete(
-                targets(listOf("content://media/external/images/media/5"), emptyList(), listOf("phone-5")),
+                listOf(localTarget(5)),
             )
 
             // A running operation keeps logout, which ends the process, disabled.
@@ -460,20 +412,12 @@ class MediaDeletionTest {
                 updates,
             )
 
-            repository.deleteLocalCopies(
-                DeletionTargets(
-                    contentUris = listOf("content://media/external/images/media/5"),
-                    fileIds = emptyList(),
-                    phoneSources = mapOf("content://media/external/images/media/5" to "source-5"),
-                    mediaIds = listOf("phone-5"),
-                ),
-            )
-
+            repository.deleteLocalCopies(listOf(localTarget(5)))
             val result = withTimeout(5_000) {
                 repository.state.map { it.unseen }.filterNotNull().first()
             }
             assertEquals(1, result.phoneTrashed)
-            assertEquals(setOf("source-5"), updates.local)
+            assertEquals(setOf(phone(5).uri), updates.local)
             withTimeout(5_000) { repository.state.first { it.running == null } }
             assertEquals(null, repository.state.value.running)
         } finally {
@@ -496,7 +440,7 @@ class MediaDeletionTest {
             )
 
             repository.delete(
-                targets(listOf("content://media/external/images/media/5", "content://media/external/images/media/7"), listOf(1)),
+                listOf(localTarget(5), localTarget(7), cloudTarget(1)),
             )
 
             // The user confirmed the system dialog, so the phone half is not reported as failed.
@@ -525,7 +469,7 @@ class MediaDeletionTest {
                 updates,
             )
 
-            repository.delete(targets(emptyList(), listOf(1L, 2L)))
+            repository.delete(listOf(cloudTarget(1), cloudTarget(2)))
 
             withTimeout(5_000) { repository.state.first { it.running == null } }
             assertEquals(setOf(1L), updates.remote)

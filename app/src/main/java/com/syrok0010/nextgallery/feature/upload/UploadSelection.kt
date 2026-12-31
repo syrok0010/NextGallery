@@ -36,7 +36,7 @@ internal data class UploadSelection(
             .firstOrNull { it > MIN_OC_MTIME_SECONDS }
 }
 
-/** Keeps the phone copy in the journal while core/media stays free of serialization. */
+/** Only the URI, modification time and size are persisted in the upload journal. */
 private object LocalContentSerializer : KSerializer<MediaAssetRef.LocalContent> {
     @Serializable
     @SerialName("LocalContent")

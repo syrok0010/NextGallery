@@ -36,6 +36,27 @@ class MediaSelectionTest {
         assertEquals(setOf(second), selection.selectedIds)
     }
 
+    @Test fun `confirmed action leaves skipped items selected until the last one is handled`() {
+        val selection = MediaSelection()
+        selection.replace(setOf(first, second))
+
+        selection.removeAndExitIfEmpty(setOf(first))
+        assertTrue(selection.active)
+        assertEquals(setOf(second), selection.selectedIds)
+
+        selection.removeAndExitIfEmpty(setOf(second))
+        assertFalse(selection.active)
+        assertTrue(selection.selectedIds.isEmpty())
+    }
+
+    @Test fun `removing the last departed member keeps selection mode active`() {
+        val selection = MediaSelection()
+        selection.select(first)
+        selection.remove(setOf(first))
+        assertTrue(selection.active)
+        assertTrue(selection.selectedIds.isEmpty())
+    }
+
     @Test fun `clear leaves the mode`() {
         val selection = MediaSelection()
         selection.select(first)
