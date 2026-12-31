@@ -148,4 +148,50 @@ class MediaIdentityRecordTest {
             assertEquals(setOf(remoteId, other.mediaId), result.resolution.conflicts.getValue(phone).conflictingMediaIds)
         }
     }
+
+    @Test fun `a rejected known copy cannot block another update and change the next discovery`() {
+        fun aliases(a: String, b: String) = mediaAliases(a, b)
+        val first = MediaSourceIdentity(MediaSourceKind.Memories, "41")
+        val third = MediaSourceIdentity(MediaSourceKind.Memories, "43")
+        val secondId = MediaId("local-2")
+        val firstId = MediaId("remote-41")
+        val stored = listOf(
+            local.copy(localAliases = aliases("C", "Y")),
+            MediaIdentityRecord(MediaIdentity(secondId, localUri = "content://media/2"), localAliases = aliases("Z", "D")),
+            MediaIdentityRecord(MediaIdentity(firstId, fileId = 41), remoteAliases = aliases("A", "F")),
+            remote.copy(remoteAliases = aliases("X", "B")),
+        )
+        val a = MediaIdentityCandidate(first, aliases("A", "B"))
+        val b = MediaIdentityCandidate(cloud, aliases("C", "B"))
+        val c = MediaIdentityCandidate(third, aliases("A", "D"))
+        val newId = MediaId("new")
+        fun resolve(page: List<MediaIdentityCandidate>, rows: Collection<MediaIdentityRecord>) =
+            reconcileMediaIdentities(page, rows) { newId }
+
+        for (page in listOf(listOf(a, b), listOf(b, a))) {
+            val updates = resolve(page, stored)
+            assertEquals(a.aliases, updates.records.getValue(firstId).remoteAliases)
+            assertTrue(updates.records.getValue(remoteId).remoteAliases.isEmpty())
+            assertEquals(updates, resolve(page.reversed(), updates.records.values))
+            for (position in 0..2) {
+                val batch = page.toMutableList().apply { add(position, c) }
+                val result = resolve(batch, stored)
+                assertEquals(newId, result.resolution.mediaIds[third])
+                assertEquals(setOf(firstId, secondId), result.resolution.conflicts.getValue(third).conflictingMediaIds)
+                assertEquals(result.records, resolve(batch.reversed(), result.records.values).records)
+            }
+        }
+    }
+
+    @Test fun `two known objects claiming a new alias cannot win by page order`() {
+        val shared = mediaAliases("shared", null)
+        val first = MediaIdentityCandidate(phone, shared)
+        val second = MediaIdentityCandidate(cloud, shared)
+        for (page in listOf(listOf(first, second), listOf(second, first))) {
+            val result = reconcileMediaIdentities(page, listOf(local, remote)) { error("Known copies") }
+            assertEquals(setOf(phone, cloud), result.resolution.conflicts.keys)
+            assertTrue(result.records.getValue(localId).localAliases.isEmpty())
+            assertTrue(result.records.getValue(remoteId).remoteAliases.isEmpty())
+        }
+    }
 }
