@@ -2,6 +2,7 @@ package com.syrok0010.nextgallery.feature.upload
 
 import android.content.ContentResolver
 import android.net.Uri
+import android.provider.MediaStore
 import com.syrok0010.nextgallery.core.network.NextcloudTransport
 import com.syrok0010.nextgallery.core.network.capabilities.NextcloudCapabilitiesClient
 import com.syrok0010.nextgallery.core.network.dav.CreateFileResult
@@ -83,7 +84,7 @@ internal class UploadTransfer(
         selection: UploadSelection,
         onProgress: (Long, Long) -> Unit,
     ): UploadedFile? {
-        val uri = Uri.parse(selection.contentUri)
+        val uri = MediaStore.setRequireOriginal(Uri.parse(selection.contentUri))
         val length = readSource {
             resolver.openAssetFileDescriptor(uri, "r")?.use { it.length }
         } ?: -1L
@@ -139,6 +140,8 @@ internal class UploadTransfer(
         try {
             open()
         } catch (error: FileNotFoundException) {
+            throw SourceUnavailable(error)
+        } catch (error: UnsupportedOperationException) {
             throw SourceUnavailable(error)
         } catch (error: SecurityException) {
             throw SourceUnavailable(error)

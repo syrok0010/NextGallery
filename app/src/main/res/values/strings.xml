@@ -207,6 +207,14 @@
     <string name="delete_media_access_message">Allow NextGallery to move photos and videos to the Android trash without extra system confirmations. This requires enabling media management in Android settings. This access is optional: without it, Android will keep asking you to confirm each deletion.</string>
     <string name="delete_media_access_settings">Open settings</string>
     <string name="delete_media_access_continue">Continue without access</string>
+    <string name="delete_verifying">Checking cloud copies</string>
+    <string name="delete_verifying_count">Comparing file %1$d of %2$d using SHA-256.</string>
+    <string name="delete_verification_redacted">Cloud copies omit metadata such as location. Kept on phone: %1$d.</string>
+    <string name="delete_verification_mixed">Kept on phone: %1$d. Cloud copies with hidden metadata: %2$d.</string>
+    <string name="delete_verification_different">The copies differ. Kept on phone: %1$d.</string>
+    <string name="delete_verification_original_unavailable">Cannot read the originals. Check permissions. Kept on phone: %1$d.</string>
+    <string name="delete_verification_skipped">Kept %1$d on the phone. Cloud copies differed, changed or could not be verified.</string>
+    <string name="delete_verification_unavailable">Cloud verification failed. This batch was kept on the phone.</string>
     <string name="delete_phone_failed">Couldn\'t move the phone files to the trash</string>
     <string name="delete_progress">Deleting from the cloud: %1$d of %2$d</string>
     <string name="delete_progress_phone">Moving to the phone trash</string>

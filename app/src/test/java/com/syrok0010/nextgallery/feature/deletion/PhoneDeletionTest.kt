@@ -9,6 +9,7 @@ import org.junit.Test
 
 class PhoneDeletionTest {
     private val confirmed = mutableListOf<List<DeletionTarget>>()
+    private val notices = mutableListOf<DeletionNotice>()
     private val cloud =
         DeletionTarget(
             MediaIdentity(MediaId("cloud"), fileId = 42),
@@ -24,7 +25,7 @@ class PhoneDeletionTest {
         )
 
     private fun deletion(restored: PendingDeletion? = null) =
-        PhoneDeletion(restored, onConfirmed = confirmed::add)
+        PhoneDeletion(restored, onNotice = notices::add, onConfirmed = confirmed::add)
 
     @Test fun cloudOnlyBypassesAccessAndMediaStore() {
         val deletion = deletion()
@@ -96,5 +97,127 @@ class PhoneDeletionTest {
         deletion.onDeletionResult(false)
         assertEquals(targets.take(MAX_MEDIASTORE_REQUEST), confirmed.single())
         assertNull(deletion.state.value)
+    }
+
+    private fun paired(id: Int) =
+        phone(id).let {
+            it.copy(identity = it.identity.copy(fileId = id.toLong()))
+        }
+
+    @Test fun verificationAfterSettingsOnlyLaunchesTheAcceptedCopies() {
+        val deletion = deletion()
+        val accepted = listOf(paired(1), cloud)
+        deletion.start(accepted + paired(2)) { true }
+        deletion.openSettings()
+        deletion.continueAfterAccess()
+        val batch = checkNotNull(deletion.state.value)
+        assertEquals(DeletionStep.Verify, batch.step)
+        deletion.onVerificationResult(
+            batch,
+            VerificationResult.Completed(accepted, SkippedCopies(1, redacted = 1)),
+        )
+        val checked = checkNotNull(deletion.state.value)
+        assertEquals(DeletionStep.RequestDeletion, checked.step)
+        deletion.requestDeletion(checked) { assertEquals(accepted, it) }
+        assertEquals(0, confirmed.size)
+        deletion.onDeletionResult(true)
+        assertEquals(accepted, confirmed.single())
+        assertEquals(listOf(DeletionNotice.Skipped(SkippedCopies(1, redacted = 1))), notices)
+        assertNull(deletion.state.value)
+    }
+
+    @Test fun restoredVerificationIsRepeatedOnlyIfAndroidHasNotBeenAskedYet() {
+        val targets = listOf(paired(1))
+        val deletion = deletion()
+        deletion.start(targets) { false }
+        val checked = VerificationResult.Completed(targets)
+        deletion.onVerificationResult(checkNotNull(deletion.state.value), checked)
+        val ready = checkNotNull(deletion.state.value)
+        val beforeLaunch = deletion(restored = ready)
+        assertEquals(DeletionStep.Verify, beforeLaunch.state.value?.step)
+        deletion.requestDeletion(ready) {}
+        val afterLaunch = deletion(restored = checkNotNull(deletion.state.value))
+        assertEquals(DeletionStep.WaitingForDeletion, afterLaunch.state.value?.step)
+        afterLaunch.onDeletionResult(true)
+        assertEquals(targets, confirmed.single())
+    }
+
+    @Test fun skippedPhoneCopiesStillAllowCloudOnlyTargetsWithoutAndroid() {
+        val deletion = deletion()
+        deletion.start(listOf(paired(1), cloud)) { false }
+        val batch = checkNotNull(deletion.state.value)
+        deletion.onVerificationResult(
+            batch,
+            VerificationResult.Completed(listOf(cloud), SkippedCopies(1)),
+        )
+        assertEquals(listOf(cloud), confirmed.single())
+        assertEquals(listOf(DeletionNotice.Skipped(SkippedCopies(1))), notices)
+        assertNull(deletion.state.value)
+    }
+
+    @Test fun aLateResultOfACancelledCheckCannotAuthorizeTheSameSelectionAgain() {
+        val deletion = deletion()
+        val targets = listOf(paired(1))
+        deletion.start(targets) { false }
+        val cancelled = checkNotNull(deletion.state.value)
+        deletion.cancel()
+        deletion.start(targets) { false }
+        deletion.onVerificationResult(cancelled, VerificationResult.Completed(targets))
+        assertEquals(DeletionStep.Verify, deletion.state.value?.step)
+        assertEquals(0, confirmed.size)
+        deletion.onVerificationResult(
+            checkNotNull(deletion.state.value),
+            VerificationResult.Unavailable,
+        )
+        assertEquals(listOf(DeletionNotice.VerificationUnavailable), notices)
+        assertNull(deletion.state.value)
+    }
+
+    @Test fun reportsAllSkippedCopiesOnceEvenAfterRestoringTheSystemRequest() {
+        val targets = List(MAX_MEDIASTORE_REQUEST + 1) { paired(it + 1) }
+        val deletion = deletion()
+        deletion.start(targets) { false }
+        val first = checkNotNull(deletion.state.value)
+        val accepted = first.current.drop(1)
+        deletion.onVerificationResult(
+            first,
+            VerificationResult.Completed(accepted, SkippedCopies(1, redacted = 1)),
+        )
+        deletion.requestDeletion(checkNotNull(deletion.state.value)) {}
+        val saved = Json.encodeToString(checkNotNull(deletion.state.value))
+        val restored =
+            deletion(Json.decodeFromString<PendingDeletion>(saved))
+        restored.onDeletionResult(true)
+        assertEquals(0, notices.size)
+        val last = checkNotNull(restored.state.value)
+        assertEquals(targets.takeLast(1), last.current)
+        restored.onVerificationResult(
+            last,
+            VerificationResult.Completed(emptyList(), SkippedCopies(1)),
+        )
+        assertEquals(accepted, confirmed.single())
+        assertEquals(listOf(DeletionNotice.Skipped(SkippedCopies(2, redacted = 1))), notices)
+        assertNull(restored.state.value)
+    }
+
+    @Test fun skippedPhoneBatchConfirmsOnlyTheCloudTargetsBeforeVerifyingTheNextBatch() {
+        val deletion = deletion()
+        val first = List(MAX_MEDIASTORE_REQUEST) { paired(it + 1) } + cloud
+        val last = paired(MAX_MEDIASTORE_REQUEST + 1)
+        deletion.start(first + last) { false }
+        val batch = checkNotNull(deletion.state.value)
+        assertEquals(first, batch.current)
+        deletion.onVerificationResult(
+            batch,
+            VerificationResult.Completed(listOf(cloud), SkippedCopies(MAX_MEDIASTORE_REQUEST)),
+        )
+        assertEquals(listOf(cloud), confirmed.single())
+        val next = checkNotNull(deletion.state.value)
+        assertEquals(DeletionStep.Verify, next.step)
+        assertEquals(listOf(last), next.current)
+        deletion.onVerificationResult(next, VerificationResult.Unavailable)
+        assertNull(deletion.state.value)
+        assertEquals(listOf(cloud), confirmed.single())
+        assertEquals(listOf(DeletionNotice.VerificationUnavailable), notices)
     }
 }

@@ -2,11 +2,10 @@ package com.syrok0010.nextgallery.feature.upload
 
 import com.syrok0010.nextgallery.core.network.dav.ContentMatch
 import com.syrok0010.nextgallery.core.network.dav.CreateFileResult
+import com.syrok0010.nextgallery.core.network.dav.DavFile
 import com.syrok0010.nextgallery.core.network.dav.DavFilePath
-import com.syrok0010.nextgallery.core.network.dav.DavFileProperties
 import com.syrok0010.nextgallery.core.network.dav.DavHttpException
 import com.syrok0010.nextgallery.core.network.dav.FilesDavClient
-import com.syrok0010.nextgallery.core.network.dav.LocalReadFailure
 import com.syrok0010.nextgallery.core.network.dav.ReadFileResult
 import com.syrok0010.nextgallery.core.network.dav.compareSha256
 import java.io.InputStream
@@ -54,7 +53,7 @@ internal suspend fun placeUpload(
                 CreateFileResult.AlreadyExists -> Existing.Changed
             }
         } else {
-            compare(dav, candidate, existing, length, openLocal)
+            compare(dav, DavFile(candidate, existing), length, openLocal)
         }
         when (outcome) {
             is Existing.Same ->
@@ -85,11 +84,11 @@ private sealed interface Existing {
 
 private suspend fun compare(
     dav: FilesDavClient,
-    path: DavFilePath,
-    remote: DavFileProperties,
+    file: DavFile,
     length: Long,
     openLocal: () -> InputStream,
 ): Existing {
+    val (path, remote) = file
     if (length >= 0L && remote.size != null && remote.size != length) {
         return Existing.Different
     }
@@ -97,9 +96,7 @@ private suspend fun compare(
     val id = remote.fileId ?: throw UploadException(UploadProblem.Unexpected)
     val etag = remote.etag ?: throw UploadException(UploadProblem.Unexpected)
     val match = try {
-        dav.compareSha256(path, remote, length, openLocal)
-    } catch (_: LocalReadFailure) {
-        throw UploadException(UploadProblem.Source)
+        dav.compareSha256(file, length, openLocal)
     } catch (_: SocketTimeoutException) {
         currentCoroutineContext().ensureActive()
         ContentMatch.Unavailable
@@ -108,9 +105,11 @@ private suspend fun compare(
         ContentMatch.Unavailable
     }
     val same = when (match) {
+        ContentMatch.LocalReadFailed -> throw UploadException(UploadProblem.Source)
+
         ContentMatch.Same -> true
 
-        ContentMatch.Different -> false
+        ContentMatch.DifferentSize, is ContentMatch.DifferentDigest -> false
 
         ContentMatch.Changed -> return Existing.Changed
 

@@ -25,7 +25,8 @@ internal class UploadSource(private val resolver: ContentResolver) {
             fun field(index: Int) = if (cursor.isNull(index)) null else cursor.getLong(index)
             SourceStamp(field(0) ?: -1L, field(1), field(2))
         } ?: throw FileNotFoundException()
-        resolver.openInputStream(uri)?.use { } ?: throw FileNotFoundException()
+        val original = MediaStore.setRequireOriginal(uri)
+        resolver.openInputStream(original)?.use { } ?: throw FileNotFoundException()
         return stamp
     }
 }
