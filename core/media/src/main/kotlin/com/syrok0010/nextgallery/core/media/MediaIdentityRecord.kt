@@ -8,18 +8,18 @@ data class MediaIdentityRecord(
 ) {
     val mediaId get() = identity.mediaId
 
-    fun aliases(kind: MediaSourceKind): Set<MediaAlias> =
-        when (kind) {
-            MediaSourceKind.Local -> localAliases
-            MediaSourceKind.Memories -> remoteAliases
+    fun aliasesFor(source: MediaSourceIdentity): Set<MediaAlias> =
+        when (source) {
+            is MediaSourceIdentity.Local -> localAliases
+            is MediaSourceIdentity.Remote -> remoteAliases
         }
 
     /** Keep this object's ID. Only a standalone copy may leave its previous object. */
     fun link(linked: MediaSourceIdentity, previous: MediaIdentityRecord?): MediaIdentityRecord? {
-        val occupied = identity.source(linked.source)
-        if (occupied != null) return takeIf { occupied == linked }
+        if (linked in identity) return this
+        if (!identity.canAttach(linked)) return null
         if (previous != null && previous.identity.sources().singleOrNull() != linked) return null
-        return recordCopy(mediaId, linked, previous?.aliases(linked.source).orEmpty(), this)
+        return recordCopy(mediaId, linked, previous?.aliasesFor(linked).orEmpty(), this)
     }
 }
 
@@ -30,17 +30,19 @@ internal fun recordCopy(
     aliases: Set<MediaAlias>,
     current: MediaIdentityRecord?,
 ): MediaIdentityRecord {
-    val existing = current?.identity?.source(source.source)
-    check(existing == null || existing == source) { "Multiple copies from one source" }
-    return when (source.source) {
-        MediaSourceKind.Local -> MediaIdentityRecord(
-            MediaIdentity(id, source.sourceKey, current?.identity?.fileId),
+    val identity = current?.identity
+    check(identity == null || source in identity || identity.canAttach(source)) {
+        "Multiple copies from one source"
+    }
+    return when (source) {
+        is MediaSourceIdentity.Local -> MediaIdentityRecord(
+            MediaIdentity(id, source.uri, identity?.fileId),
             localAliases = aliases,
             remoteAliases = current?.remoteAliases.orEmpty(),
         )
 
-        MediaSourceKind.Memories -> MediaIdentityRecord(
-            MediaIdentity(id, current?.identity?.localUri, source.sourceKey.toLong()),
+        is MediaSourceIdentity.Remote -> MediaIdentityRecord(
+            MediaIdentity(id, identity?.localUri, source.fileId),
             localAliases = current?.localAliases.orEmpty(),
             remoteAliases = aliases,
         )

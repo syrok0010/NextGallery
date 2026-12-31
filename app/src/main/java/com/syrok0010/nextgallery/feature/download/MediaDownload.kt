@@ -5,7 +5,6 @@ import com.syrok0010.nextgallery.core.media.TransferProgress
 import com.syrok0010.nextgallery.core.media.MediaIdentityRegistry
 import com.syrok0010.nextgallery.core.media.MediaItem
 import com.syrok0010.nextgallery.core.media.MediaSourceIdentity
-import com.syrok0010.nextgallery.core.media.MediaSourceKind
 import com.syrok0010.nextgallery.core.media.hasLocalCopy
 import com.syrok0010.nextgallery.core.network.memories.MediaStreamBody
 import com.syrok0010.nextgallery.core.network.memories.MemoriesStreamHttpException
@@ -276,8 +275,8 @@ internal class MediaDownloadRepository(
                             check(hasAccess())
                             linking = true
                             check(identities.link(
-                                existing = MediaSourceIdentity(MediaSourceKind.Memories, job.fileId.toString()),
-                                linked = MediaSourceIdentity(MediaSourceKind.Local, uri),
+                                existing = MediaSourceIdentity.Remote(job.fileId),
+                                linked = MediaSourceIdentity.Local(uri),
                             )) { "Cannot link downloaded copy" }
                             store.update(job.copy(state = DownloadJobState.Done))
                             saved = true

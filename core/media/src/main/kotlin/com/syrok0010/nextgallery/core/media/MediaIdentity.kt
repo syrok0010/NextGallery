@@ -10,12 +10,21 @@ data class MediaIdentity(
         require(localUri != null || fileId != null) { "A media object must have a copy" }
     }
 
-    fun source(kind: MediaSourceKind): MediaSourceIdentity? =
-        when (kind) {
-            MediaSourceKind.Local -> localUri?.let { MediaSourceIdentity(kind, it) }
-            MediaSourceKind.Memories -> fileId?.let { MediaSourceIdentity(kind, it.toString()) }
+    internal fun canAttach(source: MediaSourceIdentity): Boolean =
+        when (source) {
+            is MediaSourceIdentity.Local -> localUri == null
+            is MediaSourceIdentity.Remote -> fileId == null
+        }
+
+    operator fun contains(source: MediaSourceIdentity): Boolean =
+        when (source) {
+            is MediaSourceIdentity.Local -> localUri == source.uri
+            is MediaSourceIdentity.Remote -> fileId == source.fileId
         }
 
     fun sources(): List<MediaSourceIdentity> =
-        listOfNotNull(source(MediaSourceKind.Local), source(MediaSourceKind.Memories))
+        listOfNotNull(
+            localUri?.let(MediaSourceIdentity::Local),
+            fileId?.let(MediaSourceIdentity::Remote),
+        )
 }

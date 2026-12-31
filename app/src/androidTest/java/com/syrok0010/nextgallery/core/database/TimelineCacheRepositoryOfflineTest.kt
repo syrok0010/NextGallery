@@ -9,7 +9,6 @@ import com.syrok0010.nextgallery.core.media.MediaId
 import com.syrok0010.nextgallery.core.media.MediaIdentityCandidate
 import com.syrok0010.nextgallery.core.media.MediaItem
 import com.syrok0010.nextgallery.core.media.MediaSourceIdentity
-import com.syrok0010.nextgallery.core.media.MediaSourceKind
 import com.syrok0010.nextgallery.core.session.AccountCredentials
 import com.syrok0010.nextgallery.feature.timeline.MemoriesConfig
 import com.syrok0010.nextgallery.feature.timeline.TimelineDay
@@ -192,16 +191,8 @@ class TimelineCacheRepositoryOfflineTest {
 
     private fun MediaItem.sourceIdentity(): MediaSourceIdentity =
         when (val asset = assetRef) {
-            is MediaAssetRef.MemoriesFile -> MediaSourceIdentity(
-                MediaSourceKind.Memories,
-                asset.photoFileId.toString(),
-            )
-
-            is MediaAssetRef.LocalContent -> MediaSourceIdentity(
-                MediaSourceKind.Local,
-                asset.contentUri,
-            )
-
+            is MediaAssetRef.MemoriesFile -> MediaSourceIdentity.Remote(asset.photoFileId)
+            is MediaAssetRef.LocalContent -> MediaSourceIdentity.Local(asset.contentUri)
             is MediaAssetRef.LocalFirst -> error("Cache integration test expects source copies")
         }
 

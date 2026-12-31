@@ -5,8 +5,8 @@ import org.junit.Test
 
 class MediaContractTest {
     @Test fun `different local URIs with one alias keep distinct identities`() {
-        val first = MediaSourceIdentity(MediaSourceKind.Local, "content://media/1")
-        val second = MediaSourceIdentity(MediaSourceKind.Local, "content://media/2")
+        val first = MediaSourceIdentity.Local("content://media/1")
+        val second = MediaSourceIdentity.Local("content://media/2")
         val alias = MediaAlias(MediaAliasKind.Auid, "same")
         val result = reconcileMediaIdentities(
             candidates = listOf(
@@ -22,15 +22,15 @@ class MediaContractTest {
     }
 
     @Test fun `local URI does not join another local file stored in a previous batch`() {
-        val first = MediaSourceIdentity(MediaSourceKind.Local, "content://media/1")
-        val second = MediaSourceIdentity(MediaSourceKind.Local, "content://media/2")
+        val first = MediaSourceIdentity.Local("content://media/1")
+        val second = MediaSourceIdentity.Local("content://media/2")
         val shared = MediaId("shared")
         val alias = MediaAlias(MediaAliasKind.Auid, "same")
         val result = reconcileMediaIdentities(
             candidates = listOf(MediaIdentityCandidate(second, setOf(alias))),
             initialRecords = listOf(
                 MediaIdentityRecord(
-                    MediaIdentity(shared, localUri = first.sourceKey),
+                    MediaIdentity(shared, localUri = first.uri),
                     localAliases = setOf(alias),
                 ),
             ),
@@ -45,8 +45,8 @@ class MediaContractTest {
     }
 
     @Test fun `joining a second copy keeps the first id without allocating another`() {
-        val remote = MediaSourceIdentity(MediaSourceKind.Memories, "42")
-        val local = MediaSourceIdentity(MediaSourceKind.Local, "content://media/1")
+        val remote = MediaSourceIdentity.Remote(42)
+        val local = MediaSourceIdentity.Local("content://media/1")
         val alias = MediaAlias(MediaAliasKind.Auid, "same")
         val id = MediaId("original")
         for ((first, next) in listOf(remote to local, local to remote)) {
@@ -64,7 +64,7 @@ class MediaContractTest {
                 }
             assertEquals(id, result.resolution.mediaIds.getValue(next))
             assertEquals(
-                MediaIdentity(id, local.sourceKey, 42),
+                MediaIdentity(id, local.uri, 42),
                 result.records.values.single().identity,
             )
         }
@@ -74,8 +74,8 @@ class MediaContractTest {
         val auid = MediaAlias(MediaAliasKind.Auid, "time")
         val buid = MediaAlias(MediaAliasKind.Buid, "name")
         val old = MediaId("remote")
-        val first = MediaSourceIdentity(MediaSourceKind.Local, "content://media/1")
-        val second = MediaSourceIdentity(MediaSourceKind.Local, "content://media/2")
+        val first = MediaSourceIdentity.Local("content://media/1")
+        val second = MediaSourceIdentity.Local("content://media/2")
         val result = reconcileMediaIdentities(
             candidates = listOf(
                 MediaIdentityCandidate(first, setOf(auid)),
@@ -89,15 +89,15 @@ class MediaContractTest {
             ),
             mediaIdFactory = { MediaId("second") },
         )
-        assertEquals(MediaIdentity(old, first.sourceKey, 42), result.records.getValue(old).identity)
+        assertEquals(MediaIdentity(old, first.uri, 42), result.records.getValue(old).identity)
         assertEquals(setOf(auid, buid), result.records.getValue(old).remoteAliases)
         assertEquals(second, result.resolution.conflicts.keys.single())
         assertEquals(MediaId("second"), result.resolution.mediaIds[second])
     }
 
     @Test fun `different local URIs remain separate without aliases or with only equal BUID`() {
-        val first = MediaSourceIdentity(MediaSourceKind.Local, "content://media/1")
-        val second = MediaSourceIdentity(MediaSourceKind.Local, "content://media/2")
+        val first = MediaSourceIdentity.Local("content://media/1")
+        val second = MediaSourceIdentity.Local("content://media/2")
         for (aliases in listOf(emptySet(), setOf(MediaAlias(MediaAliasKind.Buid, "same")))) {
             val result = reconcileMediaIdentities(
                 candidates = listOf(
@@ -113,8 +113,8 @@ class MediaContractTest {
     }
 
     @Test fun `two server files with one alias stay separate objects`() {
-        val first = MediaSourceIdentity(MediaSourceKind.Memories, "42")
-        val second = MediaSourceIdentity(MediaSourceKind.Memories, "43")
+        val first = MediaSourceIdentity.Remote(42)
+        val second = MediaSourceIdentity.Remote(43)
         val alias = MediaAlias(MediaAliasKind.Auid, "same")
         val result = reconcileMediaIdentities(
             candidates = listOf(
@@ -132,16 +132,16 @@ class MediaContractTest {
     }
 
     @Test fun `alias does not join an object whose server copy is known only by id`() {
-        val local = MediaSourceIdentity(MediaSourceKind.Local, "content://media/1")
-        val linked = MediaSourceIdentity(MediaSourceKind.Memories, "42")
-        val other = MediaSourceIdentity(MediaSourceKind.Memories, "43")
+        val local = MediaSourceIdentity.Local("content://media/1")
+        val linked = MediaSourceIdentity.Remote(42)
+        val other = MediaSourceIdentity.Remote(43)
         val alias = MediaAlias(MediaAliasKind.Auid, "same")
         val shared = MediaId("shared")
         val result = reconcileMediaIdentities(
             candidates = listOf(MediaIdentityCandidate(other, setOf(alias))),
             initialRecords = listOf(
                 MediaIdentityRecord(
-                    MediaIdentity(shared, local.sourceKey, linked.sourceKey.toLong()),
+                    MediaIdentity(shared, local.uri, linked.fileId),
                     localAliases = setOf(alias),
                 ),
             ),
@@ -152,7 +152,7 @@ class MediaContractTest {
     }
 
     @Test fun `persisted source identity outranks a stale alias`() {
-        val source = MediaSourceIdentity(MediaSourceKind.Memories, "42")
+        val source = MediaSourceIdentity.Remote(42)
         val alias = MediaAlias(MediaAliasKind.Auid, "same")
         val exact = MediaId("exact")
         val stale = MediaId("stale")
@@ -177,7 +177,7 @@ class MediaContractTest {
         assertEquals(exact, result.resolution.mediaIds[source])
         assertEquals(
             source,
-            result.records.getValue(exact).identity.source(MediaSourceKind.Memories),
+            result.records.getValue(exact).identity.sources().single(),
         )
         assertEquals(setOf(alias), result.records.getValue(stale).localAliases)
         assertTrue(result.records.getValue(exact).remoteAliases.isEmpty())

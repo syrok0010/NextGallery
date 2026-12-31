@@ -12,16 +12,8 @@ class MediaIdentityBindings private constructor(
     fun current(copy: MediaItem): MediaItem? {
         if (changes.isEmpty()) return copy
         val source = when (val asset = copy.assetRef) {
-            is MediaAssetRef.LocalContent -> MediaSourceIdentity(
-                MediaSourceKind.Local,
-                asset.contentUri,
-            )
-
-            is MediaAssetRef.MemoriesFile -> MediaSourceIdentity(
-                MediaSourceKind.Memories,
-                asset.photoFileId.toString(),
-            )
-
+            is MediaAssetRef.LocalContent -> MediaSourceIdentity.Local(asset.contentUri)
+            is MediaAssetRef.MemoriesFile -> MediaSourceIdentity.Remote(asset.photoFileId)
             is MediaAssetRef.LocalFirst -> error("Expected a source copy")
         }
         if (source !in changes) return copy

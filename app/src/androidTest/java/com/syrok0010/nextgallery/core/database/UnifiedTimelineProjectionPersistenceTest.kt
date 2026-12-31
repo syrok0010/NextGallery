@@ -12,7 +12,6 @@ import com.syrok0010.nextgallery.core.media.MediaId
 import com.syrok0010.nextgallery.core.media.MediaIdentityCandidate
 import com.syrok0010.nextgallery.core.media.MediaItem
 import com.syrok0010.nextgallery.core.media.MediaSourceIdentity
-import com.syrok0010.nextgallery.core.media.MediaSourceKind
 import com.syrok0010.nextgallery.feature.library.projectMediaLibrary
 import com.syrok0010.nextgallery.feature.timeline.CloudCatalogState
 import com.syrok0010.nextgallery.feature.timeline.MemoriesConfig
@@ -165,16 +164,8 @@ class UnifiedTimelineProjectionPersistenceTest {
 
     private fun MediaItem.sourceIdentity(): MediaSourceIdentity =
         when (val asset = assetRef) {
-            is MediaAssetRef.LocalContent -> MediaSourceIdentity(
-                MediaSourceKind.Local,
-                asset.contentUri,
-            )
-
-            is MediaAssetRef.MemoriesFile -> MediaSourceIdentity(
-                MediaSourceKind.Memories,
-                asset.photoFileId.toString(),
-            )
-
+            is MediaAssetRef.LocalContent -> MediaSourceIdentity.Local(asset.contentUri)
+            is MediaAssetRef.MemoriesFile -> MediaSourceIdentity.Remote(asset.photoFileId)
             is MediaAssetRef.LocalFirst -> error("Persistence test expects source copies")
         }
 

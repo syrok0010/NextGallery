@@ -5,7 +5,6 @@ import com.syrok0010.nextgallery.core.media.MediaId
 import com.syrok0010.nextgallery.core.media.MediaIdentityRegistry
 import com.syrok0010.nextgallery.core.media.MediaItem
 import com.syrok0010.nextgallery.core.media.MediaSourceIdentity
-import com.syrok0010.nextgallery.core.media.MediaSourceKind
 import com.syrok0010.nextgallery.core.media.localCopy
 import com.syrok0010.nextgallery.core.operation.OperationKind
 import com.syrok0010.nextgallery.core.operation.OperationMediaActivity
@@ -84,13 +83,13 @@ internal class DeletionPreparation private constructor(
         }
         return DeletionTargets(
             contentUris = phone.map { it.trashUri },
-            phoneSources = phone.associate { it.trashUri to it.sourceKey },
+            phoneSources = phone.associate { it.trashUri to it.contentUri },
             fileIds = cloud.map { it.fileId }.distinct(),
             mediaIds = (phone.map { it.mediaId.value } + cloud.map { it.mediaId.value }).distinct(),
         )
     }
 
-    private class PhoneCopy(val mediaId: MediaId, val trashUri: String, val sourceKey: String)
+    private class PhoneCopy(val mediaId: MediaId, val trashUri: String, val contentUri: String)
 
     private class CloudCopy(val mediaId: MediaId, val fileId: Long)
 
@@ -279,7 +278,7 @@ internal class MediaDeletionRepository(
                 val result = try {
                     updates.removeLocalCopies(sources)
                     identities.forget(
-                        sources.map { MediaSourceIdentity(MediaSourceKind.Local, it) },
+                        sources.map(MediaSourceIdentity::Local),
                     )
                     DeletionResult(phoneTrashed = sources.size, cloud = CloudDeleteResult(0, 0))
                 } catch (cancelled: CancellationException) {
@@ -338,7 +337,7 @@ internal class MediaDeletionRepository(
         val sources = trashed.mapTo(mutableSetOf()) { targets.phoneSources[it] ?: it }
         try {
             updates.removeLocalCopies(sources)
-            identities.forget(sources.map { MediaSourceIdentity(MediaSourceKind.Local, it) })
+            identities.forget(sources.map(MediaSourceIdentity::Local))
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
@@ -370,7 +369,7 @@ internal class MediaDeletionRepository(
                                 // The copy is gone: its link goes with it, so uploading the phone
                                 // file again links the new copy.
                                 identities.forget(
-                                    listOf(MediaSourceIdentity(MediaSourceKind.Memories, fileId.toString())),
+                                    listOf(MediaSourceIdentity.Remote(fileId)),
                                 )
                             }
                             mutableState.update { state ->

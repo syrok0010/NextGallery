@@ -5,7 +5,6 @@ import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
 import com.syrok0010.nextgallery.core.media.MediaIdentity
-import com.syrok0010.nextgallery.core.media.MediaSourceKind
 
 @Entity(tableName = "memories_cache_metadata")
 data class MemoriesCacheMetadataEntity(
@@ -71,6 +70,9 @@ data class MediaIdentityEntity(
     val remoteAuid: String? = null,
     val remoteBuid: String? = null,
 )
+
+// Discriminator stored in media_identity_conflicts.
+enum class MediaSourceKind { Memories, Local }
 
 @Entity(
     tableName = "media_identity_conflicts",

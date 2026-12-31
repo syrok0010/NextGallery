@@ -2,7 +2,6 @@ package com.syrok0010.nextgallery.feature.upload
 
 import com.syrok0010.nextgallery.core.media.MediaIdentityRegistry
 import com.syrok0010.nextgallery.core.media.MediaSourceIdentity
-import com.syrok0010.nextgallery.core.media.MediaSourceKind
 import com.syrok0010.nextgallery.core.session.AccountCredentials
 
 /**
@@ -24,11 +23,8 @@ internal class UploadedCopiesFollowUp(
     internal suspend fun link(contentUri: String, fileId: Long): Boolean {
         val uri = uploadedLocalIdentityUri(contentUri)
         val linked = identities.link(
-            existing = MediaSourceIdentity(
-                MediaSourceKind.Local,
-                uri,
-            ),
-            linked = MediaSourceIdentity(MediaSourceKind.Memories, fileId.toString()),
+            existing = MediaSourceIdentity.Local(uri),
+            linked = MediaSourceIdentity.Remote(fileId),
         )
         if (linked) recordUpload(uri, fileId)
         return linked

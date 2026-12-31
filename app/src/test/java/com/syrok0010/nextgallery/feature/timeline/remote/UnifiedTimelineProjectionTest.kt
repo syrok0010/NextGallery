@@ -5,7 +5,6 @@ import com.syrok0010.nextgallery.core.media.MediaAssetRef
 import com.syrok0010.nextgallery.core.media.MediaId
 import com.syrok0010.nextgallery.core.media.MediaItem
 import com.syrok0010.nextgallery.core.media.MediaSourceIdentity
-import com.syrok0010.nextgallery.core.media.MediaSourceKind
 import com.syrok0010.nextgallery.core.media.hasRemoteCopy
 import com.syrok0010.nextgallery.core.media.mediaIdentityCandidate
 import com.syrok0010.nextgallery.feature.library.projectMediaLibrary
@@ -243,10 +242,10 @@ class UnifiedTimelineProjectionTest {
         val registry = InMemoryMediaIdentityRegistry(ids::next)
         registry.resolve(locals.map { item ->
             val uri = (item.assetRef as MediaAssetRef.LocalContent).contentUri
-            val key = MediaSourceIdentity(MediaSourceKind.Local, uri)
+            val key = MediaSourceIdentity.Local(uri)
             mediaIdentityCandidate(key, item.auid, item.buid)
         })
-        val key = MediaSourceIdentity(MediaSourceKind.Memories, remoteFileId.toString())
+        val key = MediaSourceIdentity.Remote(requireNotNull(remoteFileId))
         val result = registry.resolve(listOf(mediaIdentityCandidate(key, auid, buid)))
         return copy(mediaId = result.mediaIds.getValue(key))
     }

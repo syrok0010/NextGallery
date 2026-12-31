@@ -6,7 +6,6 @@ import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Update
 import com.syrok0010.nextgallery.core.media.MediaSourceIdentity
-import com.syrok0010.nextgallery.core.media.MediaSourceKind
 
 @Dao
 interface MediaIdentityDao {
@@ -26,9 +25,9 @@ interface MediaIdentityDao {
     suspend fun byBuid(values: Collection<String>): List<MediaIdentityEntity>
 
     suspend fun find(source: MediaSourceIdentity): MediaIdentityEntity? =
-        when (source.source) {
-            MediaSourceKind.Local -> byLocalUris(listOf(source.sourceKey)).singleOrNull()
-            MediaSourceKind.Memories -> byFileIds(listOf(source.sourceKey.toLong())).singleOrNull()
+        when (source) {
+            is MediaSourceIdentity.Local -> byLocalUris(listOf(source.uri)).singleOrNull()
+            is MediaSourceIdentity.Remote -> byFileIds(listOf(source.fileId)).singleOrNull()
         }
 
     @Query(

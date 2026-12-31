@@ -11,7 +11,6 @@ import com.syrok0010.nextgallery.core.media.MediaId
 import com.syrok0010.nextgallery.core.media.MediaIdentity
 import com.syrok0010.nextgallery.core.media.MediaIdentityCandidate
 import com.syrok0010.nextgallery.core.media.MediaSourceIdentity
-import com.syrok0010.nextgallery.core.media.MediaSourceKind
 import com.syrok0010.nextgallery.feature.upload.UploadedCopiesFollowUp
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -146,12 +145,12 @@ class MediaIdentityTableTest {
                 assertEquals(fileId, saved.fileId)
                 published += saved
             }
-            assertTrue(followUp.link(locals[0].sourceKey, 41))
-            assertTrue(followUp.link(locals[1].sourceKey, 42))
+            assertTrue(followUp.link(locals[0].uri, 41))
+            assertTrue(followUp.link(locals[1].uri, 42))
             assertEquals(
                 listOf(
-                    MediaIdentity(ids[0], locals[0].sourceKey, 41),
-                    MediaIdentity(ids[1], locals[1].sourceKey, 42),
+                    MediaIdentity(ids[0], locals[0].uri, 41),
+                    MediaIdentity(ids[1], locals[1].uri, 42),
                 ),
                 published,
             )
@@ -244,8 +243,8 @@ class MediaIdentityTableTest {
         }
     }
 
-    private fun phone(uri: String) = MediaSourceIdentity(MediaSourceKind.Local, uri)
-    private fun cloud(id: Long) = MediaSourceIdentity(MediaSourceKind.Memories, id.toString())
+    private fun phone(uri: String) = MediaSourceIdentity.Local(uri)
+    private fun cloud(id: Long) = MediaSourceIdentity.Remote(id)
     private companion object {
         const val DATABASE_NAME = "media-identity-table-test.db"
     }

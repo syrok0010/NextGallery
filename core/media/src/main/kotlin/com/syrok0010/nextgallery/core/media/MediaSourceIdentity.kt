@@ -1,8 +1,7 @@
 package com.syrok0010.nextgallery.core.media
 
-enum class MediaSourceKind {
-    Memories,
-    Local,
+/** The exact key of one copy, before or after it has a MediaId. */
+sealed interface MediaSourceIdentity {
+    data class Local(val uri: String) : MediaSourceIdentity
+    data class Remote(val fileId: Long) : MediaSourceIdentity
 }
-
-data class MediaSourceIdentity(val source: MediaSourceKind, val sourceKey: String)

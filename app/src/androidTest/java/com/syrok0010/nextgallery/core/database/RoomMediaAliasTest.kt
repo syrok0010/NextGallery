@@ -9,7 +9,6 @@ import com.syrok0010.nextgallery.core.media.MediaAliasKind
 import com.syrok0010.nextgallery.core.media.MediaId
 import com.syrok0010.nextgallery.core.media.MediaIdentityCandidate
 import com.syrok0010.nextgallery.core.media.MediaSourceIdentity
-import com.syrok0010.nextgallery.core.media.MediaSourceKind
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -24,8 +23,8 @@ class RoomMediaAliasTest {
     private val context = ApplicationProvider.getApplicationContext<Context>()
     private lateinit var database: NextGalleryDatabase
     private lateinit var registry: RoomMediaIdentityRegistry
-    private val remote = MediaSourceIdentity(MediaSourceKind.Memories, "42")
-    private val local = MediaSourceIdentity(MediaSourceKind.Local, "content://media/1")
+    private val remote = MediaSourceIdentity.Remote(42)
+    private val local = MediaSourceIdentity.Local("content://media/1")
     private val oldAuid = MediaAlias(MediaAliasKind.Auid, "old-auid")
     private val newAuid = MediaAlias(MediaAliasKind.Auid, "new-auid")
     private val oldBuid = MediaAlias(MediaAliasKind.Buid, "old-buid")
@@ -44,6 +43,27 @@ class RoomMediaAliasTest {
     }
 
     @Test
+    fun conflictKeysKeepLocalAndRemoteCopiesDistinctAcrossReopenAndCleanup() = runBlocking {
+        val phone = MediaSourceIdentity.Local(Long.MAX_VALUE.toString())
+        val cloud = MediaSourceIdentity.Remote(Long.MAX_VALUE)
+        resolve(local, oldAuid)
+        resolve(remote, oldBuid)
+        val phoneId = resolve(phone, oldAuid)
+        val cloudId = resolve(cloud, oldBuid)
+        assertNotEquals(phoneId, cloudId)
+
+        database.close()
+        openDatabase()
+        assertEquals(setOf(phone, cloud), registry.conflicts().map { it.source }.toSet())
+        assertEquals(cloudId, database.mediaIdentityDao().find(cloud)?.identity?.mediaId)
+        assertEquals(phoneId, resolve(phone))
+        assertEquals(cloud, registry.conflicts().single().source)
+        registry.forget(listOf(cloud))
+        assertTrue(registry.conflicts().isEmpty())
+        assertEquals(phoneId, database.mediaIdentityDao().find(phone)?.identity?.mediaId)
+    }
+
+    @Test
     fun remoteAuidChangesKeepExactIdentityAndReplaceMatchingAlias() =
         runBlocking {
             val remoteId = resolve(remote, oldAuid)
@@ -51,7 +71,7 @@ class RoomMediaAliasTest {
             assertNotEquals(remoteId, resolve(local, oldAuid))
             assertEquals(remoteId, resolve(remote, newAuid))
 
-            val freshLocal = local.copy(sourceKey = "content://media/2")
+            val freshLocal = local.copy(uri = "content://media/2")
             val matchedId = resolve(freshLocal, newAuid)
             assertEquals(matchedId, resolve(remote, newAuid))
             assertTrue(registry.conflicts().isEmpty())
@@ -63,7 +83,7 @@ class RoomMediaAliasTest {
             val localId = resolve(local, oldBuid)
             assertEquals(localId, resolve(local, newBuid))
             assertNotEquals(localId, resolve(remote, oldBuid))
-            assertEquals(localId, resolve(remote.copy(sourceKey = "43"), newBuid))
+            assertEquals(localId, resolve(remote.copy(fileId = 43), newBuid))
         }
 
     @Test
@@ -83,8 +103,8 @@ class RoomMediaAliasTest {
     @Test
     fun rejectedAliasDoesNotBlockAnotherMatchInTheSamePageOrAfterReopen() =
         runBlocking {
-            val second = local.copy(sourceKey = "content://media/2")
-            val next = remote.copy(sourceKey = "43")
+            val second = local.copy(uri = "content://media/2")
+            val next = remote.copy(fileId = 43)
             val firstId = resolve(local, oldBuid)
             val secondId = resolve(second, newBuid)
             val existingId = resolve(remote, oldAuid)
@@ -109,9 +129,9 @@ class RoomMediaAliasTest {
 
     @Test
     fun conflictingKnownCopiesDoNotChangeTheNextMatchAfterReopen() = runBlocking {
-        val first = remote.copy(sourceKey = "41")
-        val third = remote.copy(sourceKey = "43")
-        val other = local.copy(sourceKey = "content://media/2")
+        val first = remote.copy(fileId = 41)
+        val third = remote.copy(fileId = 43)
+        val other = local.copy(uri = "content://media/2")
         fun auid(value: String) = MediaAlias(MediaAliasKind.Auid, value)
         fun buid(value: String) = MediaAlias(MediaAliasKind.Buid, value)
         resolve(local, auid("C"), buid("Y"))
@@ -142,7 +162,7 @@ class RoomMediaAliasTest {
             assertEquals(localId, resolve(remote, newAuid, newBuid))
             assertEquals(
                 listOf(
-                    local.sourceKey,
+                    local.uri,
                 ),
                 database.mediaIdentityDao().byAuid(listOf(oldAuid.value)).map {
                     it.identity.localUri
@@ -150,7 +170,7 @@ class RoomMediaAliasTest {
             )
             assertEquals(
                 listOf(
-                    local.sourceKey,
+                    local.uri,
                 ),
                 database.mediaIdentityDao().byBuid(listOf(oldBuid.value)).map {
                     it.identity.localUri
@@ -166,7 +186,7 @@ class RoomMediaAliasTest {
 
             assertNotEquals(
                 localId,
-                resolve(local.copy(sourceKey = "content://media/3"), oldAuid, oldBuid),
+                resolve(local.copy(uri = "content://media/3"), oldAuid, oldBuid),
             )
             assertEquals(localId, resolve(remote, newAuid, newBuid))
         }
@@ -180,7 +200,7 @@ class RoomMediaAliasTest {
             assertEquals(localId, resolve(remote))
             assertNotEquals(
                 localId,
-                resolve(local.copy(sourceKey = "content://media/2"), oldAuid, oldBuid),
+                resolve(local.copy(uri = "content://media/2"), oldAuid, oldBuid),
             )
             assertEquals(localId, resolve(local))
         }
@@ -191,12 +211,12 @@ class RoomMediaAliasTest {
             val localId = resolve(local)
             assertTrue(registry.link(local, remote))
             resolve(remote, oldAuid)
-            val otherLocal = local.copy(sourceKey = "content://media/2")
+            val otherLocal = local.copy(uri = "content://media/2")
             val otherId = resolve(otherLocal, newAuid)
 
             assertEquals(localId, resolve(remote, newAuid))
             assertEquals(setOf(localId, otherId), registry.conflicts().single().conflictingMediaIds)
-            assertNotEquals(localId, resolve(local.copy(sourceKey = "content://media/3"), oldAuid))
+            assertNotEquals(localId, resolve(local.copy(uri = "content://media/3"), oldAuid))
             assertEquals(localId, resolve(local))
             assertEquals(localId, resolve(remote, newAuid))
         }
@@ -218,22 +238,22 @@ class RoomMediaAliasTest {
             openDatabase()
             assertNotEquals(
                 localId,
-                resolve(local.copy(sourceKey = "content://media/2"), oldAuid, oldBuid),
+                resolve(local.copy(uri = "content://media/2"), oldAuid, oldBuid),
             )
             assertEquals(
                 listOf(
-                    remote.sourceKey,
+                    remote.fileId,
                 ),
                 database.mediaIdentityDao().byAuid(listOf(newAuid.value)).map {
-                    it.identity.fileId.toString()
+                    it.identity.fileId
                 },
             )
             assertEquals(
                 listOf(
-                    remote.sourceKey,
+                    remote.fileId,
                 ),
                 database.mediaIdentityDao().byBuid(listOf(newBuid.value)).map {
-                    it.identity.fileId.toString()
+                    it.identity.fileId
                 },
             )
             assertEquals(localId, resolve(local))
@@ -275,7 +295,7 @@ class RoomMediaAliasTest {
             )
             assertNotEquals(
                 localId,
-                resolve(local.copy(sourceKey = "content://media/3"), oldAuid, oldBuid),
+                resolve(local.copy(uri = "content://media/3"), oldAuid, oldBuid),
             )
             assertEquals(localId, resolve(remote, newAuid, newBuid))
         }

@@ -111,7 +111,7 @@ internal class AndroidPhoneMediaSaver(private val contentResolver: ContentResolv
                     null,
                 )
                 check(published == 1) { "Could not publish MediaStore entry" }
-                // Normalize to EXTERNAL_CONTENT_URI so the sourceKey matches AndroidMediaStoreReader.
+                // Normalize to EXTERNAL_CONTENT_URI so the URI matches AndroidMediaStoreReader.
                 val id = ContentUris.parseId(insertedUri)
                 val canonicalUri = ContentUris.withAppendedId(canonicalCollection, id).toString()
                 withContext(NonCancellable) { onSaved(canonicalUri) }
