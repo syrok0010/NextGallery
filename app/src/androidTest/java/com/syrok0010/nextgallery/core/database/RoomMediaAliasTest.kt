@@ -108,6 +108,31 @@ class RoomMediaAliasTest {
         }
 
     @Test
+    fun conflictingKnownCopiesDoNotChangeTheNextMatchAfterReopen() = runBlocking {
+        val first = remote.copy(sourceKey = "41")
+        val third = remote.copy(sourceKey = "43")
+        val other = local.copy(sourceKey = "content://media/2")
+        fun auid(value: String) = MediaAlias(MediaAliasKind.Auid, value)
+        fun buid(value: String) = MediaAlias(MediaAliasKind.Buid, value)
+        resolve(local, auid("C"), buid("Y"))
+        val otherId = resolve(other, auid("Z"), buid("D"))
+        val firstId = resolve(first, auid("A"), buid("F"))
+        resolve(remote, auid("X"), buid("B"))
+        val page = listOf(
+            candidate(first, auid("A"), buid("B")),
+            candidate(remote, auid("C"), buid("B")),
+            candidate(third, auid("A"), buid("D")),
+        )
+        val result = registry.resolve(page)
+        assertEquals(setOf(firstId, otherId), result.conflicts.getValue(third).conflictingMediaIds)
+        assertNotEquals(otherId, result.mediaIds[third])
+        database.close()
+        openDatabase()
+        assertEquals(result.mediaIds, registry.resolve(page.reversed()).mediaIds)
+        assertEquals(firstId, database.mediaIdentityDao().byAuid(listOf("A")).single().identity.mediaId)
+    }
+
+    @Test
     fun linkedCopiesRetainSharedAliasUntilBothCopiesStopObservingIt() =
         runBlocking {
             val localId = resolve(local, oldAuid, oldBuid)

@@ -88,29 +88,59 @@ private class IdentityBatch(
         for (record in records.values) {
             for (source in record.identity.sources()) {
                 ids[source] = record.mediaId
+                val stored = record.aliases(source.source)
                 val current = observations[source]
-                for (alias in record.aliases(source.source)) {
-                    if (current == null || alias in current) index(source, alias)
+                if (current == null || current == stored) {
+                    for (alias in stored) index(source, alias)
                 }
             }
         }
 
-        // Refresh exact copies before a discovery can claim one of their aliases.
         val (known, discovered) = candidates.partition { it.source in ids }
-        known.forEach(::reconcile)
+        refreshKnown(known)
         discovered.forEach(::reconcile)
         val resolved = observations.keys.associateWith(ids::getValue)
         return MediaIdentityReconciliation(MediaIdentityResolution(resolved, conflicts), records)
     }
 
-    private fun reconcile(candidate: MediaIdentityCandidate) {
-        val source = candidate.source
-        val known = ids[source]
-        val matches = buildSet {
+    private fun refreshKnown(known: List<MediaIdentityCandidate>) {
+        // Changes that clash with stable observations cannot veto another update.
+        val eligible = known.filter { candidate ->
+            val id = ids.getValue(candidate.source)
+            matches(candidate).all { it == id }
+        }
+        for (candidate in eligible) {
+            for (alias in candidate.aliases) index(candidate.source, alias)
+        }
+
+        // Decide all conflicts against the same snapshot before withdrawing any claims.
+        for (candidate in known) {
+            val id = ids.getValue(candidate.source)
+            val matches = matches(candidate)
+            if (matches.any { it != id }) {
+                conflicts[candidate.source] = MediaIdentityConflict(
+                    candidate.source,
+                    candidate.aliases,
+                    matches + id,
+                )
+            }
+        }
+        for (candidate in known) {
+            assign(candidate, ids.getValue(candidate.source))
+        }
+    }
+
+    private fun matches(candidate: MediaIdentityCandidate): Set<MediaId> =
+        buildSet {
             for (alias in candidate.aliases) {
                 for (owner in owners[alias].orEmpty()) add(ids.getValue(owner))
             }
         }
+
+    private fun reconcile(candidate: MediaIdentityCandidate) {
+        val source = candidate.source
+        val known = ids[source]
+        val matches = matches(candidate)
         val matched = matches.singleOrNull()
         when {
             known != null -> {
@@ -136,6 +166,9 @@ private class IdentityBatch(
         }
         val aliases = if (source in conflicts) emptySet() else candidate.aliases
         val previous = records[id]
+        if (source in conflicts) {
+            for (alias in candidate.aliases) owners[alias]?.remove(source)
+        }
         for (alias in previous?.aliases(source.source).orEmpty()) {
             if (alias !in aliases) owners[alias]?.remove(source)
         }
