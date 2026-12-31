@@ -81,6 +81,33 @@ class RoomMediaAliasTest {
         }
 
     @Test
+    fun rejectedAliasDoesNotBlockAnotherMatchInTheSamePageOrAfterReopen() =
+        runBlocking {
+            val second = local.copy(sourceKey = "content://media/2")
+            val next = remote.copy(sourceKey = "43")
+            val firstId = resolve(local, oldBuid)
+            val secondId = resolve(second, newBuid)
+            val existingId = resolve(remote, oldAuid)
+            val page =
+                listOf(candidate(next, oldAuid, newBuid), candidate(remote, oldAuid, oldBuid))
+            val resolved = registry.resolve(page)
+            assertEquals(existingId, resolved.mediaIds[remote])
+            assertEquals(secondId, resolved.mediaIds[next])
+            assertEquals(
+                setOf(firstId, existingId),
+                registry.conflicts().single().conflictingMediaIds,
+            )
+
+            database.close()
+            openDatabase()
+            assertEquals(
+                secondId,
+                database.mediaIdentityDao().byAuid(listOf(oldAuid.value)).single().identity.mediaId,
+            )
+            assertEquals(resolved.mediaIds, registry.resolve(page.reversed()).mediaIds)
+        }
+
+    @Test
     fun linkedCopiesRetainSharedAliasUntilBothCopiesStopObservingIt() =
         runBlocking {
             val localId = resolve(local, oldAuid, oldBuid)

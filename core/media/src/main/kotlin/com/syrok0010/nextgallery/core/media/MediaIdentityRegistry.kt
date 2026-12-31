@@ -70,26 +70,62 @@ fun reconcileMediaIdentities(
     candidates: List<MediaIdentityCandidate>,
     initialRecords: Collection<MediaIdentityRecord>,
     mediaIdFactory: () -> MediaId,
-): MediaIdentityReconciliation {
-    val records = initialRecords.associateByTo(mutableMapOf()) { it.mediaId }
-    val sourceMediaIds = mutableMapOf<MediaSourceIdentity, MediaId>()
-    val aliasMediaIds = mutableMapOf<MediaAlias, MediaId>()
-    val observations = candidates.associate { it.source to it.aliases }
-    for (record in initialRecords) {
-        for (source in record.identity.sources()) {
-            sourceMediaIds[source] = record.mediaId
-            // Retire outdated hints before matching any candidate in the batch.
-            val current = observations[source]
-            for (alias in record.aliases(source.source)) {
-                if (current == null || alias in current) aliasMediaIds[alias] = record.mediaId
+): MediaIdentityReconciliation = IdentityBatch(initialRecords, mediaIdFactory).resolve(candidates)
+
+private class IdentityBatch(
+    initial: Collection<MediaIdentityRecord>,
+    private val mediaIdFactory: () -> MediaId,
+) {
+    private val records = initial.associateByTo(mutableMapOf()) { it.mediaId }
+    private val ids = mutableMapOf<MediaSourceIdentity, MediaId>()
+    private val conflicts = mutableMapOf<MediaSourceIdentity, MediaIdentityConflict>()
+
+    // Both sides can report the same alias. Retiring one must leave the other indexed.
+    private val owners = mutableMapOf<MediaAlias, MutableSet<MediaSourceIdentity>>()
+
+    fun resolve(candidates: List<MediaIdentityCandidate>): MediaIdentityReconciliation {
+        val observations = candidates.associate { it.source to it.aliases }
+        for (record in records.values) {
+            for (source in record.identity.sources()) {
+                ids[source] = record.mediaId
+                val current = observations[source]
+                for (alias in record.aliases(source.source)) {
+                    if (current == null || alias in current) index(source, alias)
+                }
             }
+        }
+
+        // Refresh exact copies before a discovery can claim one of their aliases.
+        val (known, discovered) = candidates.partition { it.source in ids }
+        known.forEach(::reconcile)
+        discovered.forEach(::reconcile)
+        val resolved = observations.keys.associateWith(ids::getValue)
+        return MediaIdentityReconciliation(MediaIdentityResolution(resolved, conflicts), records)
+    }
+
+    private fun reconcile(candidate: MediaIdentityCandidate) {
+        val source = candidate.source
+        val known = ids[source]
+        val matches = buildSet {
+            for (alias in candidate.aliases) {
+                for (owner in owners[alias].orEmpty()) add(ids.getValue(owner))
+            }
+        }
+        val matched = matches.singleOrNull()
+        when {
+            known != null -> {
+                val conflict = if (matches.any { it != known }) matches + known else emptySet()
+                assign(candidate, known, conflict)
+            }
+
+            matched != null && records.getValue(matched).identity.source(source.source) == null ->
+                assign(candidate, matched)
+
+            else -> assign(candidate, mediaIdFactory(), matches)
         }
     }
 
-    val conflicts = mutableMapOf<MediaSourceIdentity, MediaIdentityConflict>()
-    val resolved = mutableMapOf<MediaSourceIdentity, MediaId>()
-
-    fun assign(
+    private fun assign(
         candidate: MediaIdentityCandidate,
         id: MediaId,
         conflict: Set<MediaId> = emptySet(),
@@ -99,55 +135,16 @@ fun reconcileMediaIdentities(
             conflicts[source] = MediaIdentityConflict(source, candidate.aliases, conflict)
         }
         val aliases = if (source in conflicts) emptySet() else candidate.aliases
-        records[id] = recordCopy(id, source, aliases, records[id])
-        resolved[source] = id
-        sourceMediaIds[source] = id
-        for (alias in aliases) aliasMediaIds[alias] = id
-    }
-
-    fun reconcile(candidate: MediaIdentityCandidate) {
-        val knownSourceMediaId = sourceMediaIds[candidate.source]
-        val matchedMediaIds = candidate.aliases.mapNotNull(aliasMediaIds::get).toSet()
-
-        // A persisted source identity is an exact link. A stale or colliding alias
-        // must never move that source to another MediaId.
-        if (knownSourceMediaId != null) {
-            val conflict = if (matchedMediaIds.any { it != knownSourceMediaId }) {
-                matchedMediaIds + knownSourceMediaId
-            } else {
-                emptySet()
-            }
-            assign(candidate, knownSourceMediaId, conflict)
-            return
+        val previous = records[id]
+        for (alias in previous?.aliases(source.source).orEmpty()) {
+            if (alias !in aliases) owners[alias]?.remove(source)
         }
-
-        val matched = matchedMediaIds.singleOrNull()
-        if (matched != null &&
-            records
-                .getValue(
-                    matched,
-                ).identity
-                .source(candidate.source.source) == null
-        ) {
-            assign(candidate, matched)
-        } else {
-            assign(candidate, mediaIdFactory(), matchedMediaIds)
-        }
+        records[id] = recordCopy(id, source, aliases, previous)
+        ids[source] = id
+        for (alias in aliases) index(source, alias)
     }
 
-    // Copies already joined to an object keep it before other copies may claim it by alias.
-    val (localCandidates, otherCandidates) = candidates.partition {
-        it.source.source == MediaSourceKind.Local
+    private fun index(source: MediaSourceIdentity, alias: MediaAlias) {
+        owners.getOrPut(alias) { HashSet(2) }.add(source)
     }
-    localCandidates.forEach(::reconcile)
-    val (joined, unjoined) = otherCandidates.partition { candidate ->
-        sourceMediaIds[candidate.source] in
-            candidate.aliases.mapNotNull(aliasMediaIds::get)
-    }
-    (joined + unjoined).forEach(::reconcile)
-
-    return MediaIdentityReconciliation(
-        resolution = MediaIdentityResolution(resolved, conflicts),
-        records = records,
-    )
 }
