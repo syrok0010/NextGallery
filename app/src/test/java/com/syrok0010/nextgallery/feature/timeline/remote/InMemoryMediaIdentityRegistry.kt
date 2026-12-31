@@ -23,7 +23,7 @@ class InMemoryMediaIdentityRegistry(
         val result = reconcileMediaIdentities(candidates, records.values, mediaIdFactory)
         records.clear()
         records.putAll(result.records)
-        bindings.value = bindings.value.resolved(result)
+        bindings.value = bindings.value.resolved(result.resolution)
         return result.resolution
     }
 

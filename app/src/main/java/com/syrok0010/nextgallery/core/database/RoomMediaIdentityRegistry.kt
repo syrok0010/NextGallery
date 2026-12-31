@@ -56,7 +56,7 @@ class RoomMediaIdentityRegistry(
             val conflicts = resolution.conflicts
             forEachChunk(resolution.mediaIds.keys - conflicts.keys, dao::deleteConflicts)
             if (conflicts.isNotEmpty()) dao.upsertConflicts(conflicts.values.map { it.toEntity() })
-            resolution to current.resolved(reconciliation)
+            resolution to current.resolved(resolution)
         }
     }
 

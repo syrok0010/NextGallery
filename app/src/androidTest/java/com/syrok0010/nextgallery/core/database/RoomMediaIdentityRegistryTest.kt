@@ -209,35 +209,27 @@ class RoomMediaIdentityRegistryTest {
     }
 
     @Test
-    fun sourceProjectionsReadReassignedMediaIdFromIdentityStorage() = runBlocking {
+    fun bothProjectionsKeepCloudIdAfterPhoneScanAndReopen() = runBlocking {
         val sharedAlias = MediaAlias(MediaAliasKind.Auid, "shared-auid")
         val remoteSource = MediaSourceIdentity(MediaSourceKind.Memories, FILE_ID.toString())
         val remoteId = registry.resolve(
             listOf(
                 MediaIdentityCandidate(
                     source = remoteSource,
-                    publishedMediaId = MediaId("remote-id"),
                     aliases = setOf(sharedAlias),
                 ),
             ),
         ).mediaIds.getValue(remoteSource)
         cacheRepository.saveTimelineSnapshot(credentials, snapshot(mediaItem(remoteId)))
         database.close()
-        openDatabase()
+        openDatabase { error("The phone scan must keep the stored cloud ID") }
         val cached = requireNotNull(cacheRepository.loadTimelineSnapshot(credentials)).items.single()
         assertEquals(remoteId, cached.mediaId)
 
-        val local = localMediaItem(MediaId("local-id"))
         val localSource = MediaSourceIdentity(MediaSourceKind.Local, LOCAL_CONTENT_URI)
-        registry.resolve(
-            listOf(
-                MediaIdentityCandidate(
-                    source = localSource,
-                    publishedMediaId = local.mediaId,
-                    aliases = setOf(sharedAlias),
-                ),
-            ),
-        )
+        val resolved = registry.resolve(listOf(MediaIdentityCandidate(localSource, setOf(sharedAlias))))
+        val local = localMediaItem(resolved.mediaIds.getValue(localSource))
+        assertEquals(remoteId, local.mediaId)
         val localRepository = LocalMediaProjectionRepository(database)
         localRepository.saveLocalMediaBatch(listOf(local))
         val projected = MediaLibraryProjection.project(
@@ -252,18 +244,18 @@ class RoomMediaIdentityRegistryTest {
             database.mediaIdentityDao().find(localSource)?.identity,
         )
         assertTrue(projected.findByRemoteFileId(FILE_ID)?.assetRef is MediaAssetRef.LocalFirst)
-        assertNull(projected.byId[remoteId])
+        assertEquals(joined, projected.byId[remoteId])
 
         assertEquals(
-            MediaId("local-id"),
+            remoteId,
             cacheRepository.loadTimelineSnapshot(credentials)?.items?.single()?.mediaId,
         )
-        assertEquals(MediaId("local-id"), localRepository.loadLocalMediaProjection().single().mediaId)
+        assertEquals(remoteId, localRepository.loadLocalMediaProjection().single().mediaId)
     }
 
     @Test
     fun serverDuplicatesWithOneAliasJoinPhoneFileOnlyOnce() = runBlocking {
-        val generatedIds = listOf("local-id", "first-id", "second-id").map(::MediaId).iterator()
+        val generatedIds = listOf("local-id", "second-id").map(::MediaId).iterator()
         val alias = MediaAlias(MediaAliasKind.Auid, "shared-auid")
         val local = MediaSourceIdentity(MediaSourceKind.Local, LOCAL_CONTENT_URI)
         val first = MediaSourceIdentity(MediaSourceKind.Memories, FILE_ID.toString())

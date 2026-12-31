@@ -515,7 +515,7 @@ class MediaLibraryCoordinatorTest {
 
     private suspend fun ingest(file: MediaItem): MediaItem {
         val key = MediaSourceIdentity(MediaSourceKind.Memories, file.remoteFileId.toString())
-        val result = identities.resolve(listOf(mediaIdentityCandidate(key, null, file.auid, file.buid)))
+        val result = identities.resolve(listOf(mediaIdentityCandidate(key, file.auid, file.buid)))
         return file.copy(mediaId = result.mediaIds.getValue(key))
     }
 
@@ -585,17 +585,14 @@ class MediaLibraryCoordinatorTest {
                             val original = awaitItem()
                             assertEquals(MediaId("cloud:8"), original.mediaId)
                             gate.complete(Unit)
-                            // The registry commits before the scanner publishes the phone batch.
-                            val reassigned = awaitItem()
-                            assertEquals(MediaId(PHONE_FILE), reassigned.mediaId)
-                            val joined = if (reassigned.assetRef is MediaAssetRef.LocalFirst) reassigned else awaitItem()
-                            assertEquals(MediaId(PHONE_FILE), joined.mediaId)
+                            val joined = awaitItem()
+                            assertEquals(original.mediaId, joined.mediaId)
                             assertTrue(joined.assetRef is MediaAssetRef.LocalFirst)
                             assertEquals(joined, index.findByRemoteFileId(8L))
-                            assertEquals(null, index[original.mediaId])
+                            assertEquals(joined, index[original.mediaId])
                             permissions.value = LocalMediaPermissionMode.Denied
                             val cloudOnly = awaitItem()
-                            assertEquals(original.copy(mediaId = joined.mediaId), cloudOnly)
+                            assertEquals(original, cloudOnly)
                             assertEquals(1, server.requests.size)
                         }
                 } finally {

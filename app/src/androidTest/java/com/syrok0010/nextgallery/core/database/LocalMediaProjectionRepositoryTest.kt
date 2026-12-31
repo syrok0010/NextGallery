@@ -73,23 +73,13 @@ class LocalMediaProjectionRepositoryTest {
                 NextGalleryDatabase::class.java,
                 DATABASE_NAME,
             ).build()
-        identityRegistry = RoomMediaIdentityRegistry(
-            database = database,
-            mediaIdFactory = { MediaId("unexpected-new-id") },
-        )
+        val ids = listOf(MediaId("persistent-42"), MediaId("persistent-7")).iterator()
+        identityRegistry = RoomMediaIdentityRegistry(database, ids::next)
         repository = LocalMediaProjectionRepository(database)
     }
 
     private suspend fun registerLocalIdentity(item: MediaItem) {
-        identityRegistry.resolve(
-            listOf(
-                MediaIdentityCandidate(
-                    source = item.localContentUri().localSourceIdentity(),
-                    publishedMediaId = item.mediaId,
-                    aliases = emptySet(),
-                ),
-            ),
-        )
+        assertEquals(item.mediaId, resolveLocalMediaId(item.localContentUri()))
     }
 
     private suspend fun resolveLocalMediaId(contentUri: String): MediaId =

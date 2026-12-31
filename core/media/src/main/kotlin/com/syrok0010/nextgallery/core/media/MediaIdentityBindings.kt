@@ -29,15 +29,11 @@ class MediaIdentityBindings private constructor(
         return if (id == copy.mediaId) copy else copy.copy(mediaId = id)
     }
 
-    fun resolved(result: MediaIdentityReconciliation): MediaIdentityBindings {
-        val updated = buildMap {
-            for ((_, id, sources) in result.reassignments) {
-                for (source in sources) put(source, id)
-            }
-            // A previously forgotten source can reappear with a new assignment.
-            for ((source, id) in result.resolution.mediaIds) {
-                if (source in changes && changes[source] != id) put(source, id)
-            }
+    fun resolved(resolution: MediaIdentityResolution): MediaIdentityBindings {
+        if (changes.isEmpty()) return this
+        // A previously forgotten source can reappear with a new assignment.
+        val updated = resolution.mediaIds.filter { (source, id) ->
+            source in changes && changes[source] != id
         }
         return if (updated.isEmpty()) this else MediaIdentityBindings(changes + updated)
     }
