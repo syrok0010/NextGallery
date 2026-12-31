@@ -81,4 +81,71 @@ class MediaIdentityRecordTest {
         assertEquals(setOf(buid), result.resolution.conflicts.getValue(phone).aliases)
         assertTrue(result.records.getValue(localId).localAliases.isEmpty())
     }
+
+    @Test fun `a rejected alias cannot make matching depend on page boundaries`() {
+        val b = MediaAlias(MediaAliasKind.Buid, "B")
+        val c = MediaAlias(MediaAliasKind.Buid, "C")
+        val secondId = MediaId("second")
+        val stored = listOf(
+            local.copy(localAliases = setOf(b)),
+            MediaIdentityRecord(MediaIdentity(secondId, localUri = "content://media/2"), localAliases = setOf(c)),
+            remote.copy(remoteAliases = setOf(auid)),
+        )
+        val update = MediaIdentityCandidate(cloud, aliases = setOf(auid, b))
+        val next = MediaIdentityCandidate(cloud.copy(sourceKey = "43"), aliases = setOf(auid, c))
+        fun resolve(batch: List<MediaIdentityCandidate>, rows: Collection<MediaIdentityRecord>) =
+            reconcileMediaIdentities(batch, rows) { MediaId("unexpected") }
+
+        val firstPage = resolve(listOf(update), stored)
+        assertTrue(firstPage.records.getValue(remoteId).remoteAliases.isEmpty())
+        val separate = resolve(listOf(next), firstPage.records.values)
+        assertEquals(secondId, separate.resolution.mediaIds[next.source])
+        for (page in listOf(listOf(update, next), listOf(next, update))) {
+            val together = resolve(page, stored)
+            assertEquals(secondId, together.resolution.mediaIds[next.source])
+            assertEquals(separate.records, together.records)
+            assertEquals(firstPage.resolution.conflicts, together.resolution.conflicts)
+        }
+    }
+
+    @Test fun `rejecting one side preserves aliases still reported by the other copy`() {
+        val paired = requireNotNull(local.link(cloud, remote.copy(remoteAliases = setOf(auid))))
+        val other = MediaIdentityRecord(MediaIdentity(remoteId, fileId = 43), remoteAliases = setOf(buid))
+        val update = MediaIdentityCandidate(cloud, aliases = setOf(auid, buid))
+        val next = MediaIdentityCandidate(phone.copy(sourceKey = "content://media/2"), aliases = setOf(auid))
+        val result = reconcileMediaIdentities(listOf(update, next), listOf(paired, other)) { MediaId("new") }
+        assertEquals(paired.copy(remoteAliases = emptySet()), result.records[localId])
+        assertEquals(setOf(localId), result.resolution.conflicts.getValue(next.source).conflictingMediaIds)
+    }
+
+    @Test fun `an existing copy publishes its new alias before a discovery regardless of source order`() {
+        val update = MediaIdentityCandidate(cloud, setOf(auid))
+        val discovery = MediaIdentityCandidate(phone, setOf(auid))
+        for (page in listOf(listOf(discovery, update), listOf(update, discovery))) {
+            val result = reconcileMediaIdentities(page, listOf(remote)) { error("Expected an existing ID") }
+            assertEquals(remoteId, result.resolution.mediaIds.getValue(phone))
+            assertEquals(setOf(auid), result.records.getValue(remoteId).remoteAliases)
+        }
+    }
+
+    @Test fun `two known copies exchanging aliases keep their exact IDs in either order`() {
+        val first = MediaIdentityCandidate(phone, setOf(buid))
+        val second = MediaIdentityCandidate(cloud, setOf(auid))
+        for (page in listOf(listOf(first, second), listOf(second, first))) {
+            val result = reconcileMediaIdentities(page, listOf(local, remote)) { error("Known copies") }
+            assertTrue(result.resolution.conflicts.isEmpty())
+            assertEquals(local.copy(localAliases = setOf(buid)), result.records[localId])
+            assertEquals(remote.copy(remoteAliases = setOf(auid)), result.records[remoteId])
+        }
+    }
+
+    @Test fun `two owners of an alias are ambiguous in either order`() {
+        val other = remote.copy(identity = MediaIdentity(MediaId("other"), fileId = 43))
+        val discovery = MediaIdentityCandidate(phone, setOf(buid))
+        for (rows in listOf(listOf(remote, other), listOf(other, remote))) {
+            val result = reconcileMediaIdentities(listOf(discovery), rows) { localId }
+            assertEquals(localId, result.resolution.mediaIds.getValue(phone))
+            assertEquals(setOf(remoteId, other.mediaId), result.resolution.conflicts.getValue(phone).conflictingMediaIds)
+        }
+    }
 }
