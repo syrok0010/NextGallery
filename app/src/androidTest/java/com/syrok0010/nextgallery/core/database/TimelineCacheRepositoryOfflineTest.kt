@@ -41,7 +41,8 @@ class TimelineCacheRepositoryOfflineTest {
                 NextGalleryDatabase::class.java,
                 DATABASE_NAME,
             ).build()
-        identityRegistry = RoomMediaIdentityRegistry(database) { MediaId("remote-42") }
+        val ids = listOf(MediaId("remote-42"), MediaId("remote-43")).iterator()
+        identityRegistry = RoomMediaIdentityRegistry(database, ids::next)
         repository = TimelineCacheRepository(
             database = database,
             identityRegistry = identityRegistry,
@@ -62,7 +63,6 @@ class TimelineCacheRepositoryOfflineTest {
                 listOf(
                     MediaIdentityCandidate(
                         source = materialized.sourceIdentity(),
-                        publishedMediaId = materialized.mediaId,
                         aliases = emptySet(),
                     ),
                 ),
@@ -104,7 +104,6 @@ class TimelineCacheRepositoryOfflineTest {
                 listOf(
                     MediaIdentityCandidate(
                         source = withoutAliases.sourceIdentity(),
-                        publishedMediaId = withoutAliases.mediaId,
                         aliases = emptySet(),
                     ),
                 ),
@@ -141,7 +140,6 @@ class TimelineCacheRepositoryOfflineTest {
                 listOf(changed, unchanged).map {
                     MediaIdentityCandidate(
                         source = it.sourceIdentity(),
-                        publishedMediaId = it.mediaId,
                         aliases = emptySet(),
                     )
                 },

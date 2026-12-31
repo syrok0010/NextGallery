@@ -239,14 +239,15 @@ class UnifiedTimelineProjectionTest {
     }
 
     private suspend fun MediaItem.indexedAfter(vararg locals: MediaItem): MediaItem {
-        val registry = InMemoryMediaIdentityRegistry()
+        val ids = (locals.map { it.mediaId } + mediaId).iterator()
+        val registry = InMemoryMediaIdentityRegistry(ids::next)
         registry.resolve(locals.map { item ->
             val uri = (item.assetRef as MediaAssetRef.LocalContent).contentUri
             val key = MediaSourceIdentity(MediaSourceKind.Local, uri)
-            mediaIdentityCandidate(key, item.mediaId, item.auid, item.buid)
+            mediaIdentityCandidate(key, item.auid, item.buid)
         })
         val key = MediaSourceIdentity(MediaSourceKind.Memories, remoteFileId.toString())
-        val result = registry.resolve(listOf(mediaIdentityCandidate(key, mediaId, auid, buid)))
+        val result = registry.resolve(listOf(mediaIdentityCandidate(key, auid, buid)))
         return copy(mediaId = result.mediaIds.getValue(key))
     }
 

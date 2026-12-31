@@ -50,7 +50,9 @@ class UnifiedTimelineProjectionPersistenceTest {
                 mediaId = MediaId("published-local"),
                 assetRef = MediaAssetRef.LocalContent("content://images/42", 1_700_000_000, 1),
             )
-            RoomMediaIdentityRegistry(database).resolve(listOf(local.identityCandidate()))
+            RoomMediaIdentityRegistry(
+                database,
+            ) { local.mediaId }.resolve(listOf(local.identityCandidate()))
 
             database.close()
             openDatabase()
@@ -96,7 +98,8 @@ class UnifiedTimelineProjectionPersistenceTest {
                 auid = "first-auid",
                 buid = "second-buid",
             )
-            val registry = RoomMediaIdentityRegistry(database)
+            val ids = listOf(first.mediaId, second.mediaId, remote.mediaId).iterator()
+            val registry = RoomMediaIdentityRegistry(database, ids::next)
             registry.resolve(listOf(first.identityCandidate(), second.identityCandidate()))
             registry.resolve(listOf(remote.identityCandidate()))
 
@@ -154,7 +157,6 @@ class UnifiedTimelineProjectionPersistenceTest {
     private fun MediaItem.identityCandidate() =
         MediaIdentityCandidate(
             source = sourceIdentity(),
-            publishedMediaId = mediaId,
             aliases = buildSet {
                 auid?.let { add(MediaAlias(MediaAliasKind.Auid, it)) }
                 buid?.let { add(MediaAlias(MediaAliasKind.Buid, it)) }

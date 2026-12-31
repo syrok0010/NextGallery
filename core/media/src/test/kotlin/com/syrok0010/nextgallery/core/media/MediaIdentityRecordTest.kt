@@ -46,11 +46,11 @@ class MediaIdentityRecordTest {
     @Test fun `retired aliases cannot match even an earlier candidate in the batch`() {
         val result = reconcileMediaIdentities(
             listOf(
-                MediaIdentityCandidate(phone, localId, setOf(buid)),
+                MediaIdentityCandidate(phone, aliases = setOf(buid)),
                 MediaIdentityCandidate(cloud, aliases = setOf(auid)),
             ),
             listOf(remote),
-        ) { error("IDs are already known") }
+        ) { localId }
         assertEquals(setOf(localId, remoteId), result.records.keys)
         assertEquals(setOf(auid), result.records.getValue(remoteId).remoteAliases)
     }
