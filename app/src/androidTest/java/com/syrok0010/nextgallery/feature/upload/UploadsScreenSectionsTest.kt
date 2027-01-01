@@ -2,6 +2,7 @@ package com.syrok0010.nextgallery.feature.upload
 
 import android.text.format.Formatter
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasScrollToNodeAction
@@ -17,16 +18,20 @@ import androidx.compose.ui.test.performScrollToNode
 import androidx.test.platform.app.InstrumentationRegistry
 import com.syrok0010.nextgallery.R
 import com.syrok0010.nextgallery.app.library.MediaLibraryStore
-import com.syrok0010.nextgallery.app.ui.TransfersScreen
+import com.syrok0010.nextgallery.app.ui.OperationStatus
+import com.syrok0010.nextgallery.app.ui.OperationsScreen
 import com.syrok0010.nextgallery.core.media.MediaAssetRef
 import com.syrok0010.nextgallery.core.media.MediaId
 import com.syrok0010.nextgallery.core.media.MediaItem
 import com.syrok0010.nextgallery.core.media.TransferProgress
 import com.syrok0010.nextgallery.core.network.dav.DavFilePath
+import com.syrok0010.nextgallery.core.operation.OperationKind
+import com.syrok0010.nextgallery.core.operation.OperationStatusSnapshot
 import com.syrok0010.nextgallery.core.phone.PhoneVersion
 import com.syrok0010.nextgallery.core.session.AccountCredentials
 import com.syrok0010.nextgallery.core.session.CredentialsStore
 import com.syrok0010.nextgallery.core.session.SessionStore
+import com.syrok0010.nextgallery.core.ui.uiText
 import com.syrok0010.nextgallery.di.FakeMediaDownloadSource
 import com.syrok0010.nextgallery.di.MediaTestContext
 import com.syrok0010.nextgallery.feature.download.DownloadJobEntity
@@ -97,6 +102,18 @@ class UploadsScreenSectionsTest {
             Unit
         }
 
+    @Test fun libraryWorkShowsWithoutTransfersAndDoesNotDuplicateTransferSummaries() {
+        val deletion = OperationStatusSnapshot(OperationKind.Delete, uiText(R.string.delete_progress_phone), running = true)
+        val upload = deletion.copy(kind = OperationKind.Upload, title = uiText(R.string.transfer_to_cloud))
+        val status = OperationStatus(emptyList(), mutableStateOf(listOf(deletion, upload)))
+        rule.setContent {
+            MediaTestContext { MaterialTheme { OperationsScreen(queue, AppNavigator(), status = status) } }
+        }
+        rule.onNodeWithText(string(R.string.delete_progress_phone)).assertIsDisplayed()
+        rule.onNodeWithText(string(R.string.operations_empty)).assertDoesNotExist()
+        rule.onNodeWithText(string(R.string.transfer_to_cloud)).assertDoesNotExist()
+    }
+
     @Test fun simultaneousTransfersShowBothDirectionsAndDispatchDownloadActions() = runBlocking {
         queue.submit(files.map(::MediaId))
         val downloads = FakeMediaDownloadSource(
@@ -110,7 +127,7 @@ class UploadsScreenSectionsTest {
         )
         rule.setContent {
             MaterialTheme {
-                MediaTestContext(downloads) { TransfersScreen(queue, AppNavigator()) }
+                MediaTestContext(downloads) { OperationsScreen(queue, AppNavigator()) }
             }
         }
         queue.drain { _, job, report ->
@@ -135,7 +152,7 @@ class UploadsScreenSectionsTest {
         runBlocking {
             queue.submit(listOf(MediaId(UPLOADED)))
             rule.setContent {
-                MediaTestContext { MaterialTheme { TransfersScreen(queue, AppNavigator()) } }
+                MediaTestContext { MaterialTheme { OperationsScreen(queue, AppNavigator()) } }
             }
             queue.drain { account, job, report ->
                 val total = 4_294_967_296L
@@ -165,7 +182,7 @@ class UploadsScreenSectionsTest {
         runBlocking {
             queue.submit(files.map(::MediaId))
             rule.setContent {
-                MediaTestContext { MaterialTheme { TransfersScreen(queue, AppNavigator()) } }
+                MediaTestContext { MaterialTheme { OperationsScreen(queue, AppNavigator()) } }
             }
 
             // Queued files simply wait for the worker: nothing to hurry.

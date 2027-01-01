@@ -174,11 +174,11 @@ private fun AuthenticatedApp(navigator: AppNavigator, darkTheme: Boolean, onLogo
     var hubOpen by remember { mutableStateOf(false) }
     var refreshAction by remember { mutableStateOf<() -> Unit>({}) }
     val operations = rememberOperationStatus()
-    val transferStatus = operations.transferSummary()
+    val operationSummary = operations.summary()
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     val showDock = !selectionMode &&
         page !is NextGalleryRoute.Album &&
-        page != NextGalleryRoute.Transfers &&
+        page != NextGalleryRoute.Operations &&
         page != NextGalleryRoute.FreeSpace
     LaunchedEffect(showDock, viewerVisible) {
         if (!showDock || viewerVisible) hubOpen = false
@@ -261,11 +261,11 @@ private fun AuthenticatedApp(navigator: AppNavigator, darkTheme: Boolean, onLogo
                     )
                 },
                 entryProvider = entryProvider {
-                    entry<NextGalleryRoute.Transfers>(
+                    entry<NextGalleryRoute.Operations>(
                         clazzContentKey = { it.navContentKey() },
                         metadata = subscreenTransitions,
                     ) {
-                        TransfersScreen()
+                        OperationsScreen(status = operations)
                     }
                     entry<NextGalleryRoute.FreeSpace>(
                         clazzContentKey = { it.navContentKey() },
@@ -303,9 +303,9 @@ private fun AuthenticatedApp(navigator: AppNavigator, darkTheme: Boolean, onLogo
             LibraryHub(
                 visible = hubOpen && showDock && !viewerVisible,
                 onDismiss = { hubOpen = false },
-                onTransfers = {
+                onOperations = {
                     hubOpen = false
-                    navigator.open(NextGalleryRoute.Transfers)
+                    navigator.open(NextGalleryRoute.Operations)
                 },
                 onFreeSpace = {
                     hubOpen = false
@@ -327,7 +327,7 @@ private fun AuthenticatedApp(navigator: AppNavigator, darkTheme: Boolean, onLogo
                     }
                 },
                 logoutEnabled = !operations.running,
-                transferStatus = transferStatus,
+                operationSummary = operationSummary,
             )
             if (showDock) {
                 // Keep the dock above the hub scrim so the close toggle stays crisp and connected.

@@ -91,8 +91,8 @@ internal data class OperationEntry(
     val blocksLogout: Boolean = true,
 )
 
-/** Summary of upload/download work displayed as a subtle status hint in the hub sheet. */
-internal data class TransferStatusSummary(val active: Boolean = false, val error: Boolean = false)
+/** Summary of operations displayed as a subtle status hint in the hub sheet. */
+internal data class OperationSummary(val active: Boolean = false, val error: Boolean = false)
 
 /**
  * Operations of the whole app, shown in the library status pill, expandable panel, and on the
@@ -130,11 +130,11 @@ internal class OperationStatus(
         }
 
     @Composable
-    fun transferSummary(): TransferStatusSummary {
-        val transfers = entries().filter { it.kind.isTransfer }
-        return TransferStatusSummary(
-            active = transfers.any { it.running },
-            error = transfers.any { it.failed },
+    fun summary(): OperationSummary {
+        val operations = currentSnapshots()
+        return OperationSummary(
+            active = operations.any { it.running },
+            error = operations.any { it.failed },
         )
     }
 
@@ -165,7 +165,7 @@ internal class OperationStatus(
     private fun currentSnapshots() = snapshots.value
 }
 
-private val OperationKind.isTransfer: Boolean
+internal val OperationKind.isTransfer: Boolean
     get() = this == OperationKind.Upload || this == OperationKind.Download
 
 private val OperationKind.priority: Int
@@ -303,7 +303,7 @@ internal fun OperationStatusPill(
                     ) {
                         StatusList(displayEntries) {
                             expanded = false
-                            navigator.open(NextGalleryRoute.Transfers)
+                            navigator.open(NextGalleryRoute.Operations)
                         }
                     }
                 }
@@ -334,7 +334,7 @@ private object StatusListPosition : PopupPositionProvider {
 
 /** As wide as a phone screen allows, but not stretched across a tablet. */
 @Composable
-private fun StatusList(entries: List<OperationEntry>, onOpenTransfers: () -> Unit) {
+private fun StatusList(entries: List<OperationEntry>, onOpenOperations: () -> Unit) {
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -351,15 +351,15 @@ private fun StatusList(entries: List<OperationEntry>, onOpenTransfers: () -> Uni
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             entries.forEach { entry -> OperationRow(entry) }
-            if (entries.any { it.kind.isTransfer }) {
-                FilledTonalButton(onClick = onOpenTransfers, modifier = Modifier.fillMaxWidth()) {
+            if (entries.isNotEmpty()) {
+                FilledTonalButton(onClick = onOpenOperations, modifier = Modifier.fillMaxWidth()) {
                     Icon(
                         painterResource(R.drawable.ic_transfers),
                         contentDescription = null,
                         modifier = Modifier.size(ButtonDefaults.IconSize),
                     )
                     Spacer(Modifier.width(ButtonDefaults.IconSpacing))
-                    Text(stringResource(R.string.transfers_open))
+                    Text(stringResource(R.string.operations_open))
                 }
             }
         }
@@ -483,7 +483,7 @@ private fun pillTitle(entries: List<OperationEntry>, running: List<OperationEntr
     }
 
 @Composable
-private fun OperationRow(entry: OperationEntry) {
+internal fun OperationRow(entry: OperationEntry) {
     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Surface(
             shape = RoundedCornerShape(10.dp),

@@ -24,9 +24,9 @@ class LogoutMenuTest {
                 LibraryHub(
                     visible = hubOpen.value,
                     onDismiss = { hubOpen.value = false },
-                    onTransfers = {
+                    onOperations = {
                         hubOpen.value = false
-                        navigator.open(NextGalleryRoute.Transfers)
+                        navigator.open(NextGalleryRoute.Operations)
                     },
                     onFreeSpace = {},
                     onRefresh = {},
@@ -38,7 +38,7 @@ class LogoutMenuTest {
         rule.onNodeWithTag("library_hub_transfers").performClick()
         rule.onNodeWithTag("library_hub").assertDoesNotExist()
         assertEquals(
-            NavigationCommand.Open(NextGalleryRoute.Transfers),
+            NavigationCommand.Open(NextGalleryRoute.Operations),
             navigator.commands.value.single().command,
         )
     }
@@ -51,7 +51,7 @@ class LogoutMenuTest {
                 LibraryHub(
                     visible = true,
                     onDismiss = {},
-                    onTransfers = {},
+                    onOperations = {},
                     onFreeSpace = {},
                     onRefresh = {},
                     onLogout = { logouts++ },

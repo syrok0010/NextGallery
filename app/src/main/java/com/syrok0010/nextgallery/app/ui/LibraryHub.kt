@@ -49,18 +49,18 @@ import com.syrok0010.nextgallery.R
 internal fun LibraryHub(
     visible: Boolean,
     onDismiss: () -> Unit,
-    onTransfers: () -> Unit,
+    onOperations: () -> Unit,
     onFreeSpace: () -> Unit,
     onRefresh: () -> Unit,
     onLogout: () -> Unit,
     logoutEnabled: Boolean,
-    transferStatus: TransferStatusSummary = TransferStatusSummary(),
+    operationSummary: OperationSummary = OperationSummary(),
 ) {
     if (!visible) return
     BackHandler(enabled = true, onBack = onDismiss)
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
-    val hasTransferError = transferStatus.error
-    val hasTransferActivity = transferStatus.active
+    val hasOperationError = operationSummary.error
+    val hasOperationActivity = operationSummary.active
     Box(
         Modifier
             .fillMaxSize()
@@ -95,7 +95,7 @@ internal fun LibraryHub(
                 ).testTag("library_hub"),
         ) {
             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                HubHeader(hasTransferError, hasTransferActivity, onDismiss)
+                HubHeader(hasOperationError, hasOperationActivity, onDismiss)
                 Row(
                     Modifier.fillMaxWidth().height(IntrinsicSize.Min),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -109,30 +109,30 @@ internal fun LibraryHub(
                             )
                         },
                         badge = when {
-                            hasTransferError -> "!"
-                            hasTransferActivity -> "•"
+                            hasOperationError -> "!"
+                            hasOperationActivity -> "•"
                             else -> null
                         },
-                        badgeError = hasTransferError,
-                        title = stringResource(R.string.transfers_title),
+                        badgeError = hasOperationError,
+                        title = stringResource(R.string.operations_title),
                         subtitle = stringResource(
-                            if (hasTransferError) {
+                            if (hasOperationError) {
                                 R.string.library_hub_needs_attention
                             } else {
                                 R.string.library_hub_queue
                             },
                         ),
-                        color = if (hasTransferError) {
+                        color = if (hasOperationError) {
                             MaterialTheme.colorScheme.errorContainer
                         } else {
                             MaterialTheme.colorScheme.primaryContainer
                         },
-                        contentColor = if (hasTransferError) {
+                        contentColor = if (hasOperationError) {
                             MaterialTheme.colorScheme.onErrorContainer
                         } else {
                             MaterialTheme.colorScheme.onPrimaryContainer
                         },
-                        onClick = onTransfers,
+                        onClick = onOperations,
                         testTag = "library_hub_transfers",
                     )
                     HubTile(
@@ -197,8 +197,8 @@ internal fun LibraryHub(
 
 @Composable
 private fun HubHeader(
-    hasTransferError: Boolean,
-    hasTransferActivity: Boolean,
+    hasOperationError: Boolean,
+    hasOperationActivity: Boolean,
     onDismiss: () -> Unit,
 ) {
     Row(
@@ -216,13 +216,13 @@ private fun HubHeader(
             Text(
                 stringResource(
                     when {
-                        hasTransferError -> R.string.library_hub_transfer_error
-                        hasTransferActivity -> R.string.library_hub_transfer_active
+                        hasOperationError -> R.string.library_hub_transfer_error
+                        hasOperationActivity -> R.string.library_hub_transfer_active
                         else -> R.string.library_hub_ready
                     },
                 ),
                 style = MaterialTheme.typography.bodySmall,
-                color = if (hasTransferError) {
+                color = if (hasOperationError) {
                     MaterialTheme.colorScheme.error
                 } else {
                     MaterialTheme.colorScheme.onSurfaceVariant

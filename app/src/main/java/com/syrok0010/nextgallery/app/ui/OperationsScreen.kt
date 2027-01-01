@@ -82,13 +82,15 @@ import kotlinx.coroutines.launch
 import org.koin.compose.koinInject
 
 @Composable
-internal fun TransfersScreen(
+internal fun OperationsScreen(
     uploads: UploadQueue = koinInject(),
     navigator: AppNavigator = koinInject(),
     downloads: MediaDownloadSource = koinInject(),
     library: MediaLibraryIndex = koinInject(),
     permissions: LocalMediaPermissionCoordinator = koinInject(),
+    status: OperationStatus = rememberOperationStatus(),
 ) {
+    val libraryOperations = status.entries().filterNot { it.kind.isTransfer }
     val jobs by downloads.entries.collectAsStateWithLifecycle()
     val activity by downloads.activity.collectAsStateWithLifecycle()
     val catalog by library.changes.collectAsStateWithLifecycle(library.current)
@@ -111,7 +113,7 @@ internal fun TransfersScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(stringResource(R.string.transfers_title)) },
+                title = { Text(stringResource(R.string.operations_title)) },
                 navigationIcon = {
                     IconButton(onClick = navigator::back) {
                         Icon(
@@ -123,13 +125,13 @@ internal fun TransfersScreen(
             )
         },
     ) { padding ->
-        if (entries.isEmpty()) {
+        if (entries.isEmpty() && libraryOperations.isEmpty()) {
             Box(
                 Modifier.fillMaxSize().padding(padding).padding(24.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
-                    stringResource(R.string.transfers_empty),
+                    stringResource(R.string.operations_empty),
                     style = MaterialTheme.typography.bodyLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -194,6 +196,7 @@ internal fun TransfersScreen(
                         Modifier.weight(1f),
                         contentPadding = PaddingValues(bottom = 16.dp),
                     ) {
+                        libraryActivity(libraryOperations, status::consumeAll)
                         transferSections(
                             sections = allSections.take(2),
                             moves = moves,
@@ -220,6 +223,7 @@ internal fun TransfersScreen(
                     Modifier.fillMaxSize().padding(horizontal = 12.dp),
                     contentPadding = PaddingValues(bottom = 16.dp),
                 ) {
+                    libraryActivity(libraryOperations, status::consumeAll)
                     transferSections(
                         sections = allSections,
                         moves = moves,
@@ -229,6 +233,26 @@ internal fun TransfersScreen(
                     )
                 }
             }
+        }
+    }
+}
+
+private fun LazyListScope.libraryActivity(entries: List<OperationEntry>, dismiss: () -> Unit) {
+    if (entries.isEmpty()) return
+    item("library-activity") {
+        SectionHeader(
+            title = stringResource(R.string.operations_library),
+            action = if (entries.any { !it.running }) stringResource(R.string.uploads_clear) else null,
+            onAction = dismiss,
+        )
+    }
+    items(entries) { entry ->
+        Surface(
+            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+            color = MaterialTheme.colorScheme.surfaceContainer,
+            shape = RoundedCornerShape(20.dp),
+        ) {
+            Box(Modifier.padding(16.dp)) { OperationRow(entry) }
         }
     }
 }
