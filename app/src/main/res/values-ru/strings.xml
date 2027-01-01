@@ -284,9 +284,8 @@
     <string name="uploads_retry_now">Повторить сейчас</string>
     <string name="uploads_cancel_file">Отменить</string>
     <string name="uploads_clear">Очистить</string>
-    <string name="operations_library">Действия с медиатекой</string>
     <string name="operations_empty">Здесь появятся текущие операции и результаты</string>
-    <string name="transfers_active">Передаются</string>
+    <string name="operations_active">В процессе</string>
     <string name="uploads_section_waiting">В очереди</string>
     <string name="uploads_section_done">Готово</string>
     <string name="uploads_section_attention">Требует внимания</string>

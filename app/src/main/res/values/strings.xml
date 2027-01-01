@@ -266,9 +266,8 @@
     <string name="uploads_retry_now">Retry now</string>
     <string name="uploads_cancel_file">Cancel</string>
     <string name="uploads_clear">Clear</string>
-    <string name="operations_library">Library activity</string>
     <string name="operations_empty">Current operations and results will appear here</string>
-    <string name="transfers_active">Transferring</string>
+    <string name="operations_active">In progress</string>
     <string name="uploads_section_waiting">Queued</string>
     <string name="uploads_section_done">Done</string>
     <string name="uploads_section_attention">Needs attention</string>

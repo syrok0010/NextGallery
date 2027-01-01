@@ -20,6 +20,7 @@ import com.syrok0010.nextgallery.R
 import com.syrok0010.nextgallery.app.library.MediaLibraryStore
 import com.syrok0010.nextgallery.app.ui.OperationStatus
 import com.syrok0010.nextgallery.app.ui.OperationsScreen
+import com.syrok0010.nextgallery.app.ui.rememberOperationStatus
 import com.syrok0010.nextgallery.core.media.MediaAssetRef
 import com.syrok0010.nextgallery.core.media.MediaId
 import com.syrok0010.nextgallery.core.media.MediaItem
@@ -27,6 +28,7 @@ import com.syrok0010.nextgallery.core.media.TransferProgress
 import com.syrok0010.nextgallery.core.network.dav.DavFilePath
 import com.syrok0010.nextgallery.core.operation.OperationKind
 import com.syrok0010.nextgallery.core.operation.OperationStatusSnapshot
+import com.syrok0010.nextgallery.core.operation.OperationStatusSource
 import com.syrok0010.nextgallery.core.phone.PhoneVersion
 import com.syrok0010.nextgallery.core.session.AccountCredentials
 import com.syrok0010.nextgallery.core.session.CredentialsStore
@@ -47,6 +49,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -109,9 +112,46 @@ class UploadsScreenSectionsTest {
         rule.setContent {
             MediaTestContext { MaterialTheme { OperationsScreen(queue, AppNavigator(), status = status) } }
         }
+        rule.onNodeWithText(string(R.string.operations_active)).assertIsDisplayed()
         rule.onNodeWithText(string(R.string.delete_progress_phone)).assertIsDisplayed()
         rule.onNodeWithText(string(R.string.operations_empty)).assertDoesNotExist()
         rule.onNodeWithText(string(R.string.transfer_to_cloud)).assertDoesNotExist()
+    }
+
+    @Test fun libraryAndFileResultsShareHeadingsAndOnlySuccessesAreCleared() {
+        val failed = OperationStatusSnapshot(
+            OperationKind.Delete, uiText(R.string.delete_done_with_errors), failed = true,
+        )
+        val done = OperationStatusSnapshot(OperationKind.AddToAlbum, uiText(R.string.album_add_done, "Trip", 1))
+        val source = object : OperationStatusSource {
+            override val operations = MutableStateFlow(listOf(failed, done))
+            override fun consumeSucceeded() { operations.value = operations.value.filter { it.failed } }
+            override fun consumeAll() = error("An error still needs attention")
+        }
+        val downloads = FakeMediaDownloadSource(
+            jobs = listOf(
+                DownloadJobEntity("a", "lake", 1, "Lake.jpg", null, state = DownloadJobState.Done),
+                DownloadJobEntity("b", "hill", 2, "Hill.jpg", null,
+                    state = DownloadJobState.Failed, problem = DownloadProblem.Network),
+            ),
+        )
+        rule.setContent {
+            MediaTestContext(downloads) {
+                val status = rememberOperationStatus(listOf(source))
+                MaterialTheme { OperationsScreen(queue, AppNavigator(), status = status) }
+            }
+        }
+
+        fun heading(title: Int) = context.getString(R.string.transfers_count, string(title), 2)
+        rule.onNodeWithText(heading(R.string.uploads_section_attention)).assertIsDisplayed()
+        rule.onNodeWithText(string(R.string.delete_done_with_errors)).assertIsDisplayed()
+        rule.onNodeWithText("Hill.jpg").assertIsDisplayed()
+        list().performScrollToNode(hasText(heading(R.string.uploads_section_done)))
+        rule.onNodeWithText(string(R.string.uploads_clear)).performClick()
+        rule.waitUntil(5000) { !visible(R.string.uploads_section_done) }
+        assertEquals(listOf(failed), source.operations.value)
+        assertEquals(listOf("b"), downloads.entries.value.map { it.id })
+        rule.onNodeWithText(heading(R.string.uploads_section_attention)).assertIsDisplayed()
     }
 
     @Test fun simultaneousTransfersShowBothDirectionsAndDispatchDownloadActions() = runBlocking {
