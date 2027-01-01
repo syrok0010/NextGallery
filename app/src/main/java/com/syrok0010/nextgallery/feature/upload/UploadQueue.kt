@@ -4,6 +4,7 @@ import com.syrok0010.nextgallery.core.media.MediaId
 import com.syrok0010.nextgallery.core.media.TransferProgress
 import com.syrok0010.nextgallery.core.network.dav.DavFilePath
 import com.syrok0010.nextgallery.core.operation.OperationStatusSource
+import com.syrok0010.nextgallery.core.phone.PhoneVersion
 import com.syrok0010.nextgallery.core.session.AccountCredentials
 import com.syrok0010.nextgallery.core.transfer.EnqueueResult
 import com.syrok0010.nextgallery.core.transfer.TransferActivity
@@ -29,7 +30,7 @@ internal class UploadQueue(
     private val library: MediaLibraryIndex,
     private val scope: CoroutineScope,
     private val journal: UploadJournal,
-    private val snapshot: (UploadSelection) -> SourceStamp,
+    private val snapshot: (UploadSelection) -> PhoneVersion,
     private val followUps: UploadFollowUps,
     private val refreshLibrary: () -> Unit,
     private val processId: String = UUID.randomUUID().toString(),
@@ -322,7 +323,7 @@ internal class UploadQueue(
         }
     }
 
-    private fun stamp(file: UploadSelection): SourceStamp? =
+    private fun stamp(file: UploadSelection): PhoneVersion? =
         try {
             snapshot(file)
         } catch (_: Exception) {

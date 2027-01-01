@@ -1,37 +1,38 @@
 package com.syrok0010.nextgallery.feature.upload
 
-import com.syrok0010.nextgallery.app.library.MediaLibraryStore
-import com.syrok0010.nextgallery.router.AppNavigator
-import com.syrok0010.nextgallery.app.ui.TransfersScreen
-import com.syrok0010.nextgallery.R
-import com.syrok0010.nextgallery.di.MediaTestContext
-import com.syrok0010.nextgallery.string
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
-import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.test.platform.app.InstrumentationRegistry
+import com.syrok0010.nextgallery.R
+import com.syrok0010.nextgallery.app.library.MediaLibraryStore
+import com.syrok0010.nextgallery.app.ui.TransfersScreen
 import com.syrok0010.nextgallery.core.media.MediaAssetRef
 import com.syrok0010.nextgallery.core.media.MediaId
 import com.syrok0010.nextgallery.core.media.MediaItem
 import com.syrok0010.nextgallery.core.network.dav.DavFilePath
+import com.syrok0010.nextgallery.core.phone.PhoneVersion
 import com.syrok0010.nextgallery.core.session.AccountCredentials
 import com.syrok0010.nextgallery.core.session.CredentialsStore
 import com.syrok0010.nextgallery.core.session.SessionStore
+import com.syrok0010.nextgallery.di.MediaTestContext
 import com.syrok0010.nextgallery.feature.library.seed
+import com.syrok0010.nextgallery.router.AppNavigator
+import com.syrok0010.nextgallery.string
 import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
-import kotlinx.coroutines.delay
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Before
@@ -67,7 +68,7 @@ class UploadsRetryUiTest {
         scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         queue = UploadQueue(
             sessions.requireCredentials(), library, scope, UploadJournal(db),
-            { SourceStamp(10, 1, 1) },
+            { PhoneVersion(10, 1, 1) },
             UploadFollowUps(link = { _, _, _, _ -> linked }, album = { _, _, _, _ -> true }),
             {}, UUID.randomUUID().toString(),
         )

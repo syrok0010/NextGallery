@@ -4,6 +4,8 @@ import com.syrok0010.nextgallery.core.media.MediaId
 import com.syrok0010.nextgallery.core.media.MediaIdentity
 import com.syrok0010.nextgallery.core.network.dav.DavFixtureServer
 import com.syrok0010.nextgallery.core.network.dav.DavResponseStub
+import com.syrok0010.nextgallery.core.phone.PhoneFiles
+import com.syrok0010.nextgallery.core.phone.PhoneVersion
 import com.syrok0010.nextgallery.feature.deletion.VerificationResult.Completed
 import com.syrok0010.nextgallery.feature.deletion.VerificationResult.Unavailable
 import java.io.IOException
@@ -27,6 +29,7 @@ class PhoneCopyVerificationTest {
     private val redactedReads = mutableListOf<String>()
     private var redacted: String? = null
     private val phone = object : PhoneFiles {
+        override fun originalLength(uri: String): Long = error("Verification uses the queried size")
         override fun version(uri: String) = PhoneVersion(3, 10, if (modified && uri == "first") 2 else 1)
 
         override fun openOriginal(uri: String) = (if (uri == "second") second else "abc").byteInputStream()
@@ -34,6 +37,17 @@ class PhoneCopyVerificationTest {
         override fun openRedacted(uri: String): InputStream {
             redactedReads += uri
             return redacted?.byteInputStream() ?: throw IOException("No redacted URI")
+        }
+    }
+
+    @Test fun partialVersionCannotAuthorizeDeletion() = runBlocking {
+        val partial = object : PhoneFiles by phone {
+            override fun version(uri: String) = PhoneVersion(3, 10, null)
+        }
+        server().use {
+            val result = VerifyPhoneCopies(it.client, partial).verify(batch) {} as Completed
+            assertEquals(emptyList<DeletionTarget>(), result.targets)
+            assertEquals(listOf("SEARCH"), it.requests.map { request -> request.method })
         }
     }
 

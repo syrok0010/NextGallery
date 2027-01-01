@@ -1,8 +1,5 @@
 package com.syrok0010.nextgallery.feature.upload
 
-import android.content.ContentResolver
-import android.net.Uri
-import android.provider.MediaStore
 import com.syrok0010.nextgallery.core.network.NextcloudTransport
 import com.syrok0010.nextgallery.core.network.capabilities.NextcloudCapabilitiesClient
 import com.syrok0010.nextgallery.core.network.dav.CreateFileResult
@@ -11,8 +8,8 @@ import com.syrok0010.nextgallery.core.network.dav.DavHttpException
 import com.syrok0010.nextgallery.core.network.dav.FilesDavClient
 import com.syrok0010.nextgallery.core.network.dav.UploadsDavClient
 import com.syrok0010.nextgallery.core.network.memories.MemoriesApiClient
+import com.syrok0010.nextgallery.core.phone.PhoneFiles
 import com.syrok0010.nextgallery.core.session.AccountCredentials
-import java.io.FileNotFoundException
 import java.io.IOException
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import retrofit2.HttpException
@@ -34,7 +31,7 @@ internal data class UploadedFile(
  * the folder is read from Memories once per pass.
  */
 internal class UploadTransfer(
-    private val resolver: ContentResolver,
+    private val phone: PhoneFiles,
     private val transport: NextcloudTransport,
     private val memories: MemoriesApiClient,
     private val queue: UploadQueue,
@@ -84,15 +81,9 @@ internal class UploadTransfer(
         selection: UploadSelection,
         onProgress: (Long, Long) -> Unit,
     ): UploadedFile? {
-        val uri = MediaStore.setRequireOriginal(Uri.parse(selection.contentUri))
-        val length = readSource {
-            resolver.openAssetFileDescriptor(uri, "r")?.use { it.length }
-        } ?: -1L
+        val length = readSource { phone.originalLength(selection.contentUri) }
         onProgress(0L, length)
-        val openLocal = {
-            val stream = readSource { resolver.openInputStream(uri) }
-            stream ?: throw SourceUnavailable()
-        }
+        val openLocal = { readSource { phone.openOriginal(selection.contentUri) } }
         // Parts already sent count as sent.
         fun body(offset: Long, size: Long) =
             UploadRequestBody(size, selection.mimeType?.toMediaTypeOrNull(), openLocal, offset) { sent ->
@@ -139,7 +130,7 @@ internal class UploadTransfer(
     private inline fun <T> readSource(open: () -> T): T =
         try {
             open()
-        } catch (error: FileNotFoundException) {
+        } catch (error: IOException) {
             throw SourceUnavailable(error)
         } catch (error: UnsupportedOperationException) {
             throw SourceUnavailable(error)

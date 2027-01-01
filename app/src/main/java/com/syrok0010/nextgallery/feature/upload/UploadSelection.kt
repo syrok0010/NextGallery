@@ -5,6 +5,8 @@ import com.syrok0010.nextgallery.core.media.MediaItem
 import com.syrok0010.nextgallery.core.media.hasRemoteCopy
 import com.syrok0010.nextgallery.core.media.localCopy
 import com.syrok0010.nextgallery.core.network.dav.MIN_OC_MTIME_SECONDS
+import com.syrok0010.nextgallery.core.phone.PhoneFiles
+import com.syrok0010.nextgallery.core.phone.PhoneVersion
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -17,7 +19,7 @@ internal data class UploadSelection(
     @Serializable(with = LocalContentSerializer::class) val local: MediaAssetRef.LocalContent,
     val displayName: String,
     val mimeType: String?,
-    val stamp: SourceStamp? = null,
+    val stamp: PhoneVersion? = null,
     val mediaId: String = local.contentUri,
     val takenAtEpochSeconds: Long? = null,
 ) {
@@ -79,4 +81,11 @@ internal fun uploadedLocalIdentityUri(uri: String): String {
     ).matchEntire(uri) ?: return uri
     if (match.groupValues[1] == "internal") return uri
     return "content://media/external/${match.groupValues[2]}/media/${match.groupValues[3]}"
+}
+
+/** A queued upload requires readable original bytes even when some metadata is absent. */
+internal fun PhoneFiles.snapshot(selection: UploadSelection): PhoneVersion {
+    val version = version(selection.contentUri) ?: throw java.io.FileNotFoundException()
+    openOriginal(selection.contentUri).close()
+    return version
 }

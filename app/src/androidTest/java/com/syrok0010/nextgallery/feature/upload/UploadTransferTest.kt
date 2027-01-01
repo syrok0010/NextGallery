@@ -14,6 +14,8 @@ import com.syrok0010.nextgallery.core.network.NextcloudTransport
 import com.syrok0010.nextgallery.core.network.loopbackServer
 import com.syrok0010.nextgallery.core.network.memories.MemoriesApiClient
 import com.syrok0010.nextgallery.core.network.origin
+import com.syrok0010.nextgallery.core.phone.MediaStoreFiles
+import com.syrok0010.nextgallery.core.phone.PhoneVersion
 import com.syrok0010.nextgallery.core.session.AccountCredentials
 import com.syrok0010.nextgallery.core.session.CredentialsStore
 import com.syrok0010.nextgallery.core.session.SessionStore
@@ -53,7 +55,7 @@ class UploadTransferTest {
     /** What the server answers instead of the happy path; null falls through to it. */
     @Volatile private var override: (RecordedRequest) -> MockResponse? = { null }
 
-    @Volatile private var stamp = SourceStamp(PHOTO_SIZE.toLong(), 1, 1)
+    @Volatile private var stamp = PhoneVersion(PHOTO_SIZE.toLong(), 1, 1)
 
     @Volatile private var timelinePath = "/Photos"
 
@@ -106,7 +108,7 @@ class UploadTransferTest {
     private fun newTransfer(): UploadTransfer {
         val transport = NextcloudTransport(Json { ignoreUnknownKeys = true })
         return UploadTransfer(
-            ContentResolver.wrap(PhoneFiles()),
+            MediaStoreFiles(ContentResolver.wrap(PhoneFiles())),
             transport,
             MemoriesApiClient(transport) { credentials },
             queue,

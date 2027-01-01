@@ -1,6 +1,7 @@
 package com.syrok0010.nextgallery.feature.upload
 
 import com.syrok0010.nextgallery.core.media.*
+import com.syrok0010.nextgallery.core.phone.PhoneVersion
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -31,16 +32,16 @@ class UploadQueueTest {
                 takenAtEpochSeconds = dayX,
             ),
         )!!
-        assertEquals(dayX, selected.copy(stamp = SourceStamp(42, copiedToday, 1)).uploadMtimeSeconds())
+        assertEquals(dayX, selected.copy(stamp = PhoneVersion(42, copiedToday, 1)).uploadMtimeSeconds())
 
         val withoutTaken = UploadSelection(
             local = MediaAssetRef.LocalContent("content://media/external_primary/video/media/8", dayX, 42),
             displayName = "clip.mp4",
             mimeType = "video/mp4",
-            stamp = SourceStamp(42, dayX + 10, 1),
+            stamp = PhoneVersion(42, dayX + 10, 1),
         )
         assertEquals(dayX + 10, withoutTaken.uploadMtimeSeconds())
-        assertEquals(dayX, withoutTaken.copy(stamp = SourceStamp(42, 86_400L, 1)).uploadMtimeSeconds())
+        assertEquals(dayX, withoutTaken.copy(stamp = PhoneVersion(42, 86_400L, 1)).uploadMtimeSeconds())
         assertNull(
             UploadSelection(
                 local = MediaAssetRef.LocalContent("content://media/external_primary/video/media/9", 86_400L, 42),

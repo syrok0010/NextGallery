@@ -1,10 +1,5 @@
 package com.syrok0010.nextgallery.feature.upload
 
-import com.syrok0010.nextgallery.app.library.MediaLibraryStore
-import com.syrok0010.nextgallery.di.FakeMediaDownloadSource
-import com.syrok0010.nextgallery.feature.download.DownloadJobEntity
-import com.syrok0010.nextgallery.feature.download.DownloadJobState
-import com.syrok0010.nextgallery.core.media.TransferProgress
 import android.text.format.Formatter
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.test.assertCountEquals
@@ -14,23 +9,29 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.test.platform.app.InstrumentationRegistry
 import com.syrok0010.nextgallery.R
-import com.syrok0010.nextgallery.di.MediaTestContext
+import com.syrok0010.nextgallery.app.library.MediaLibraryStore
 import com.syrok0010.nextgallery.app.ui.TransfersScreen
-import com.syrok0010.nextgallery.feature.download.DownloadProblem
-import androidx.compose.ui.test.onFirst
 import com.syrok0010.nextgallery.core.media.MediaAssetRef
 import com.syrok0010.nextgallery.core.media.MediaId
 import com.syrok0010.nextgallery.core.media.MediaItem
+import com.syrok0010.nextgallery.core.media.TransferProgress
 import com.syrok0010.nextgallery.core.network.dav.DavFilePath
+import com.syrok0010.nextgallery.core.phone.PhoneVersion
 import com.syrok0010.nextgallery.core.session.AccountCredentials
 import com.syrok0010.nextgallery.core.session.CredentialsStore
 import com.syrok0010.nextgallery.core.session.SessionStore
+import com.syrok0010.nextgallery.di.FakeMediaDownloadSource
+import com.syrok0010.nextgallery.di.MediaTestContext
+import com.syrok0010.nextgallery.feature.download.DownloadJobEntity
+import com.syrok0010.nextgallery.feature.download.DownloadJobState
+import com.syrok0010.nextgallery.feature.download.DownloadProblem
 import com.syrok0010.nextgallery.feature.library.seed
 import com.syrok0010.nextgallery.router.AppNavigator
 import com.syrok0010.nextgallery.string
@@ -77,7 +78,7 @@ class UploadsScreenSectionsTest {
             library = library,
             scope = scope,
             journal = UploadJournal(db),
-            snapshot = { SourceStamp(10, 1, 1) },
+            snapshot = { PhoneVersion(10, 1, 1) },
             followUps = UploadFollowUps(
                 link = { _, _, _, _ -> true },
                 album = { _, _, _, _ -> true },
