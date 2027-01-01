@@ -16,6 +16,28 @@ import org.junit.Test
 class TransferEntryTest {
     private val job = DownloadJobEntity("job", "media", 42, "file.jpg", null)
 
+    @Test fun `a row keeps its key as a job goes from waiting to attention and completion`() {
+        val waiting = job.asTransfer(null, emptyMap(), true)
+        val failed = job.copy(state = DownloadJobState.Failed).asTransfer(null, emptyMap(), true)
+        val done = job.copy(state = DownloadJobState.Done).asTransfer(null, emptyMap(), true)
+        val rows: List<Operation> = listOf(waiting, failed, done)
+        assertEquals(1, rows.map { it.key }.distinct().size)
+        assertEquals(
+            listOf(
+                OperationState.Waiting,
+                OperationState.Attention,
+                OperationState.Done,
+            ),
+            rows.map {
+                it.state
+            },
+        )
+        assertEquals(
+            OperationState.Done,
+            failed.copy(phase = TransferPhase.Error.NameConflict).state,
+        )
+    }
+
     @Test fun `only the active download gets progress and other jobs stay queued`() {
         val media = MediaId(job.mediaId)
         val activity = TransferActivity(

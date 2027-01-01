@@ -106,21 +106,21 @@ class UploadsScreenSectionsTest {
         }
 
     @Test fun libraryWorkShowsWithoutTransfersAndDoesNotDuplicateTransferSummaries() {
-        val deletion = OperationStatusSnapshot(OperationKind.Delete, uiText(R.string.delete_progress_phone), running = true)
-        val upload = deletion.copy(kind = OperationKind.Upload, title = uiText(R.string.transfer_to_cloud))
-        val status = OperationStatus(emptyList(), mutableStateOf(listOf(deletion, upload)))
+        val indexing = OperationStatusSnapshot(OperationKind.LocalIndexing, uiText(R.string.local_indexing_reindexing), running = true)
+        val upload = indexing.copy(kind = OperationKind.Upload, title = uiText(R.string.transfer_to_cloud))
+        val status = OperationStatus(emptyList(), mutableStateOf(listOf(indexing, upload)))
         rule.setContent {
             MediaTestContext { MaterialTheme { OperationsScreen(queue, AppNavigator(), status = status) } }
         }
         rule.onNodeWithText(string(R.string.operations_active)).assertIsDisplayed()
-        rule.onNodeWithText(string(R.string.delete_progress_phone)).assertIsDisplayed()
+        rule.onNodeWithText(string(R.string.local_indexing_reindexing)).assertIsDisplayed()
         rule.onNodeWithText(string(R.string.operations_empty)).assertDoesNotExist()
         rule.onNodeWithText(string(R.string.transfer_to_cloud)).assertDoesNotExist()
     }
 
     @Test fun libraryAndFileResultsShareHeadingsAndOnlySuccessesAreCleared() {
         val failed = OperationStatusSnapshot(
-            OperationKind.Delete, uiText(R.string.delete_done_with_errors), failed = true,
+            OperationKind.RemoveFromAlbum, uiText(R.string.album_contents_error), failed = true,
         )
         val done = OperationStatusSnapshot(OperationKind.AddToAlbum, uiText(R.string.album_add_done, "Trip", 1))
         val source = object : OperationStatusSource {
@@ -144,7 +144,7 @@ class UploadsScreenSectionsTest {
 
         fun heading(title: Int) = context.getString(R.string.transfers_count, string(title), 2)
         rule.onNodeWithText(heading(R.string.uploads_section_attention)).assertIsDisplayed()
-        rule.onNodeWithText(string(R.string.delete_done_with_errors)).assertIsDisplayed()
+        rule.onNodeWithText(string(R.string.album_contents_error)).assertIsDisplayed()
         rule.onNodeWithText("Hill.jpg").assertIsDisplayed()
         list().performScrollToNode(hasText(heading(R.string.uploads_section_done)))
         rule.onNodeWithText(string(R.string.uploads_clear)).performClick()

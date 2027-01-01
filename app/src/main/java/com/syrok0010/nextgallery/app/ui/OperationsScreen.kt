@@ -72,7 +72,6 @@ import com.syrok0010.nextgallery.feature.images.LocalThumbnail
 import com.syrok0010.nextgallery.feature.download.MediaDownloadSource
 import com.syrok0010.nextgallery.feature.library.MediaLibraryIndex
 import com.syrok0010.nextgallery.feature.library.local.LocalMediaPermissionCoordinator
-import com.syrok0010.nextgallery.feature.library.local.LocalMediaPermissionMode
 import com.syrok0010.nextgallery.feature.images.MediaAssetImage
 import com.syrok0010.nextgallery.feature.images.MediaImagePurpose
 import com.syrok0010.nextgallery.feature.upload.UploadQueue
@@ -90,19 +89,10 @@ internal fun OperationsScreen(
     permissions: LocalMediaPermissionCoordinator = koinInject(),
     status: OperationStatus = rememberOperationStatus(),
 ) {
-    val operations = status.entries().filterNot { it.kind.isTransfer }.groupBy { it.section }
-    val jobs by downloads.entries.collectAsStateWithLifecycle()
-    val activity by downloads.activity.collectAsStateWithLifecycle()
-    val catalog by library.changes.collectAsStateWithLifecycle(library.current)
-    val mode by permissions.mode.collectAsStateWithLifecycle()
-    val incoming = remember(jobs, activity, catalog, mode) {
-        jobs.map { it.asTransfer(activity, catalog.byId, mode == LocalMediaPermissionMode.Full) }
-    }
-    val outgoing by uploads.entries.collectAsStateWithLifecycle()
+    val rows = status.rows(uploads, downloads, library, permissions)
+    val moves = rememberRowMoves(rows)
+    val groups = rows.groupBy { if (it.key in moves.finishing && it.state != OperationState.Waiting) OperationState.Active else it.state }
     val paused by uploads.paused.collectAsStateWithLifecycle()
-    val entries = remember(outgoing, incoming) { outgoing.map { it.asTransfer() } + incoming }
-    val moves = rememberRowMoves(entries)
-    val transfers = entries.groupBy { it.section(moves) }
 
     Scaffold(
         topBar = {
@@ -119,7 +109,7 @@ internal fun OperationsScreen(
             )
         },
     ) { padding ->
-        if (transfers.isEmpty() && operations.isEmpty()) {
+        if (rows.isEmpty()) {
             Box(
                 Modifier.fillMaxSize().padding(padding).padding(24.dp),
                 contentAlignment = Alignment.Center,
@@ -134,17 +124,14 @@ internal fun OperationsScreen(
         }
         val moveSpec = tween<IntOffset>(ROW_MOVE_MILLIS, easing = FastOutSlowInEasing)
         OperationColumns(Modifier.padding(padding)) { section ->
-            val activity = operations[section].orEmpty()
-            val files = transfers[section].orEmpty()
-            if (activity.isEmpty() && files.isEmpty()) return@OperationColumns
-
+            val items = groups[section] ?: return@OperationColumns
             item(key = section.name) {
                 SectionHeader(
-                    title = sectionTitle(section, files, activity.size),
+                    title = sectionTitle(section, items),
                     modifier = Modifier.animateItem(placementSpec = moveSpec),
                 ) {
                     when (section) {
-                        Section.Waiting -> {
+                        OperationState.Waiting -> {
                             if (paused) {
                                 IconButton(onClick = uploads::retryNow) {
                                     Icon(Icons.Default.Refresh, stringResource(R.string.uploads_retry_now))
@@ -155,7 +142,7 @@ internal fun OperationsScreen(
                                 downloads.cancelAll()
                             }) { Text(stringResource(R.string.uploads_cancel_all)) }
                         }
-                        Section.Done -> TextButton(onClick = {
+                        OperationState.Done -> TextButton(onClick = {
                             uploads.clearFinished()
                             downloads.clearFinished()
                             status.consumeSucceeded()
@@ -164,80 +151,50 @@ internal fun OperationsScreen(
                     }
                 }
             }
-            items(activity) { entry ->
-                Surface(
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainer,
-                    shape = RoundedCornerShape(20.dp),
-                ) {
-                    Box(Modifier.padding(16.dp)) { OperationRow(entry) }
+            val ordered = if (section == OperationState.Attention || section == OperationState.Done) items.asReversed() else items
+            items(ordered, key = { it.key }) { row ->
+                val modifier = Modifier.animateItem(placementSpec = moveSpec)
+                when (row) {
+                    is OperationEntry -> ActivityCard(row, modifier)
+                    is TransferEntry -> TransferRow(
+                        row, uploads, downloads, row.key in moves.moving, modifier,
+                    )
                 }
-            }
-            val ordered = if (section == Section.Attention || section == Section.Done) files.asReversed() else files
-            items(ordered, key = { it.key }) { entry ->
-                TransferRow(
-                    entry = entry,
-                    onCancel = {
-                        when (entry.direction) {
-                            TransferDirection.ToCloud -> uploads.cancel(entry.id)
-                            TransferDirection.ToPhone -> downloads.cancel(entry.id)
-                        }
-                    },
-                    onRetry = {
-                        when (entry.direction) {
-                            TransferDirection.ToCloud -> uploads.retry(entry.id)
-                            TransferDirection.ToPhone -> downloads.retry(entry.id)
-                        }
-                    },
-                    lifted = entry.key in moves.moving,
-                    modifier = Modifier.animateItem(placementSpec = moveSpec),
-                )
             }
         }
     }
 }
 
-private enum class Section(val title: Int) {
-    Attention(R.string.uploads_section_attention),
-    Active(R.string.operations_active),
-    Waiting(R.string.uploads_section_waiting),
-    Done(R.string.uploads_section_done),
-}
-
-private val OperationEntry.section: Section
-    get() = when {
-        running -> Section.Active
-        failed -> Section.Attention
-        else -> Section.Done
+@Composable
+private fun ActivityCard(entry: OperationEntry, modifier: Modifier) {
+    Surface(
+        modifier = modifier.fillMaxWidth().padding(vertical = 4.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        shape = RoundedCornerShape(20.dp),
+    ) {
+        Box(Modifier.padding(16.dp)) { OperationRow(entry) }
     }
-
-private fun TransferEntry.section(moves: RowMoves): Section = when {
-    phase == TransferPhase.Waiting -> Section.Waiting
-    phase == TransferPhase.Active || key in moves.finishing -> Section.Active
-    // A name conflict is a final outcome, with no retry or cancellation left.
-    phase is TransferPhase.Error && phase != TransferPhase.Error.NameConflict -> Section.Attention
-    else -> Section.Done
 }
 
 @Composable
-private fun OperationColumns(modifier: Modifier, section: LazyListScope.(Section) -> Unit) {
+private fun OperationColumns(modifier: Modifier, section: LazyListScope.(OperationState) -> Unit) {
     BoxWithConstraints(modifier.fillMaxSize()) {
         val layout = Modifier.fillMaxSize().padding(horizontal = 12.dp)
         val bottom = PaddingValues(bottom = 16.dp)
         if (maxWidth >= 600.dp) {
             Row(layout, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 LazyColumn(Modifier.weight(1f), contentPadding = bottom) {
-                    section(Section.Attention)
-                    section(Section.Active)
+                    section(OperationState.Attention)
+                    section(OperationState.Active)
                 }
                 LazyColumn(Modifier.weight(1f), contentPadding = bottom) {
-                    section(Section.Waiting)
-                    section(Section.Done)
+                    section(OperationState.Waiting)
+                    section(OperationState.Done)
                 }
             }
         } else {
             LazyColumn(layout, contentPadding = bottom) {
-                Section.entries.forEach { section(it) }
+                OperationState.entries.forEach { section(it) }
             }
         }
     }
@@ -250,15 +207,15 @@ private fun OperationColumns(modifier: Modifier, section: LazyListScope.(Section
 private class RowMoves(val finishing: Set<String>, val moving: Set<String>)
 
 @Composable
-private fun rememberRowMoves(entries: List<TransferEntry>): RowMoves {
+private fun rememberRowMoves(entries: List<Operation>): RowMoves {
     val scope = rememberCoroutineScope()
     val finishing = remember { mutableStateSetOf<String>() }
     val moving = remember { mutableStateSetOf<String>() }
     var transferring by remember { mutableStateOf(emptySet<String>()) }
-    val now = entries.filter { it.phase == TransferPhase.Active }.mapTo(HashSet()) { it.key }
+    val now = entries.filter { it is TransferEntry && it.state == OperationState.Active }.mapTo(HashSet()) { it.key }
     // A file sent back to waiting moves at once: it has no outcome to show.
     val ended = entries.filter {
-        it.key in transferring && it.key !in now && it.phase != TransferPhase.Waiting
+        it.key in transferring && it.key !in now && it.state != OperationState.Waiting
     }
     SideEffect {
         transferring = now
@@ -281,18 +238,15 @@ private const val FINISHED_PAUSE_MILLIS = 800L
 private const val ROW_MOVE_MILLIS = 600
 
 @Composable
-private fun sectionTitle(section: Section, files: List<TransferEntry>, otherCount: Int): String {
+private fun sectionTitle(section: OperationState, rows: List<Operation>): String {
     val title = stringResource(section.title)
-    if (section == Section.Active) return title
-    if (otherCount > 0 || files.any { it.totalBytes == null }) {
-        return stringResource(R.string.transfers_count, title, files.size + otherCount)
+    if (section == OperationState.Active) return title
+    var bytes = 0L
+    for (row in rows) {
+        bytes += (row as? TransferEntry)?.totalBytes
+            ?: return stringResource(R.string.transfers_count, title, rows.size)
     }
-    return stringResource(
-        R.string.uploads_section_count_size,
-        title,
-        files.size,
-        fileSize(files.sumOf { checkNotNull(it.totalBytes) }),
-    )
+    return stringResource(R.string.uploads_section_count_size, title, rows.size, fileSize(bytes))
 }
 
 @Composable
@@ -319,11 +273,23 @@ private fun SectionHeader(title: String, modifier: Modifier, actions: @Composabl
 @Composable
 private fun TransferRow(
     entry: TransferEntry,
-    onCancel: () -> Unit,
-    onRetry: () -> Unit,
+    uploads: UploadQueue,
+    downloads: MediaDownloadSource,
     lifted: Boolean,
     modifier: Modifier = Modifier,
 ) {
+    val onCancel: () -> Unit = {
+        when (entry.direction) {
+            TransferDirection.ToCloud -> uploads.cancel(entry.id)
+            TransferDirection.ToPhone -> downloads.cancel(entry.id)
+        }
+    }
+    val onRetry: () -> Unit = {
+        when (entry.direction) {
+            TransferDirection.ToCloud -> uploads.retry(entry.id)
+            TransferDirection.ToPhone -> downloads.retry(entry.id)
+        }
+    }
     // A moving row rises over its neighbours with its own background, so it does not blend in.
     val colors = MaterialTheme.colorScheme
     val background by animateColorAsState(
@@ -426,12 +392,7 @@ private fun TransferProgress(entry: TransferEntry) {
             LoadingIndicator(Modifier.size(24.dp))
             SizeText(stringResource(if (entry.verifying) R.string.upload_verifying else R.string.uploads_saving))
         } else {
-            val progress = if (size == null || bytes == null) {
-                null
-            } else {
-                bytes.toFloat() / size.coerceAtLeast(1L)
-            }
-            WavyProgressBar(progress = progress, modifier = Modifier.weight(1f))
+            WavyProgressBar(progress = entry.progress, modifier = Modifier.weight(1f))
             SizeText(
                 if (size == null || bytes == null) {
                     (bytes ?: size)?.let { fileSize(it) }.orEmpty()

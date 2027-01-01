@@ -86,10 +86,17 @@ internal data class OperationEntry(
     val details: List<String> = emptyList(),
     val running: Boolean = false,
     /** In 0..1 while running; null when the operation cannot tell. */
-    val progress: Float? = null,
+    override val progress: Float? = null,
     val failed: Boolean = false,
     val blocksLogout: Boolean = true,
-)
+) : Operation {
+    override val key = "activity:$kind"
+    override val state get() = when {
+        running -> OperationState.Active
+        failed -> OperationState.Attention
+        else -> OperationState.Done
+    }
+}
 
 /** Summary of operations displayed as a subtle status hint in the hub sheet. */
 internal data class OperationSummary(val active: Boolean = false, val error: Boolean = false)

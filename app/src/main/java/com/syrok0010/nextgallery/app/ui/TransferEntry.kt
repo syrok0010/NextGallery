@@ -62,8 +62,19 @@ internal data class TransferEntry(
     val saving: Boolean = false,
     val verifying: Boolean = false,
     val cancellable: Boolean = false,
-) {
-    val key = "$direction:$id"
+) : Operation {
+    override val key = "$direction:$id"
+    override val state get() = when (phase) {
+        TransferPhase.Waiting -> OperationState.Waiting
+        TransferPhase.Active -> OperationState.Active
+        // A conflict has no retry or cancellation left.
+        TransferPhase.Error.NameConflict -> OperationState.Done
+        is TransferPhase.Error -> OperationState.Attention
+        else -> OperationState.Done
+    }
+    override val progress: Float?
+        get() = if (bytes == null || totalBytes == null || saving || verifying) null
+        else bytes.toFloat() / totalBytes.coerceAtLeast(1L)
 }
 
 internal fun UploadEntry.asTransfer() = TransferEntry(
