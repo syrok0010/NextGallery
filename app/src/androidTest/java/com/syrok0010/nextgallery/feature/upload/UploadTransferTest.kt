@@ -4,6 +4,7 @@ import android.content.ContentProvider
 import android.content.ContentResolver
 import android.content.ContentValues
 import android.database.Cursor
+import android.database.MatrixCursor
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.provider.MediaStore
@@ -11,6 +12,10 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.syrok0010.nextgallery.app.library.MediaLibraryStore
 import com.syrok0010.nextgallery.core.media.MediaAssetRef
 import com.syrok0010.nextgallery.core.network.NextcloudTransport
+import com.syrok0010.nextgallery.core.network.capabilities.NextcloudCapabilitiesClient
+import com.syrok0010.nextgallery.core.network.dav.DavUploader
+import com.syrok0010.nextgallery.core.network.dav.FilesDavClient
+import com.syrok0010.nextgallery.core.network.dav.UploadsDavClient
 import com.syrok0010.nextgallery.core.network.loopbackServer
 import com.syrok0010.nextgallery.core.network.memories.MemoriesApiClient
 import com.syrok0010.nextgallery.core.network.origin
@@ -70,6 +75,7 @@ class UploadTransferTest {
     private lateinit var queue: UploadQueue
     private lateinit var transfer: UploadTransfer
     private var jobs = 0
+    private val actions = mutableListOf<String>()
 
     @Before fun setup() {
         photo.writeBytes(ByteArray(PHOTO_SIZE) { it.toByte() })
@@ -90,13 +96,21 @@ class UploadTransferTest {
         db = UploadQueueDatabase.open(context, dbName)
         journal = UploadJournal(db)
         scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val transport = NextcloudTransport(Json { ignoreUnknownKeys = true })
+        val dav = FilesDavClient(transport) { credentials }
+        val uploads = UploadsDavClient(transport) { credentials }
+        val phone = MediaStoreFiles(ContentResolver.wrap(PhoneFiles()))
         queue = UploadQueue(
             sessions.requireCredentials(),
             MediaLibraryStore(),
             scope,
             journal,
             { stamp },
-            UploadFollowUps(link = { _, _, _, _ -> true }, album = { _, _, _, _ -> true }),
+            UploadFollowUps(
+                verify = VerifyUpload(dav, phone),
+                link = { _, _, file, _ -> actions.add("link ${file.fileId}") },
+                album = { _, _, file, _ -> actions.add("album ${file.fileId}") },
+            ),
             {},
             // The queue releases claims of other processes on start; the test claims as this one.
             processId = EXECUTOR,
@@ -107,9 +121,15 @@ class UploadTransferTest {
     /** A transfer serves one pass: it reads the folder and the part size once. */
     private fun newTransfer(): UploadTransfer {
         val transport = NextcloudTransport(Json { ignoreUnknownKeys = true })
+        val dav = FilesDavClient(transport) { credentials }
         return UploadTransfer(
             MediaStoreFiles(ContentResolver.wrap(PhoneFiles())),
-            transport,
+            dav,
+            DavUploader(
+                dav,
+                UploadsDavClient(transport) { credentials },
+                NextcloudCapabilitiesClient(transport) { credentials },
+            ),
             MemoriesApiClient(transport) { credentials },
             queue,
         )
@@ -124,6 +144,128 @@ class UploadTransferTest {
             photo.delete()
             Unit
         }
+
+    private suspend fun enqueueNewFile() {
+        journal.enqueue(
+            listOf(
+                UploadSelection(
+                    MediaAssetRef.LocalContent("content://phone/photo/1", 1, stamp.size),
+                    "photo.jpg",
+                    "image/jpeg",
+                    stamp = stamp,
+                ),
+            ),
+            UploadAlbum("test", "Trip"),
+        )
+    }
+
+    private fun searchResult(etag: String) =
+        MockResponse
+            .Builder()
+            .code(207)
+            .body(
+                """
+        <d:multistatus xmlns:d="DAV:" xmlns:oc="http://owncloud.org/ns">
+          <d:response><d:href>$PHOTO_PATH</d:href><d:propstat><d:prop>
+            <d:getcontentlength>$PHOTO_SIZE</d:getcontentlength>
+            <d:getetag>"$etag"</d:getetag><oc:fileid>42</oc:fileid>
+          </d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>
+        </d:multistatus>
+                """.trimIndent(),
+            ).build()
+
+    private fun digest() =
+        MockResponse
+            .Builder()
+            .code(204)
+            .addHeader(
+                "OC-Checksum",
+                "SHA256:1f825aa2f0020ef7cf91dfa30da4668d791c5d4824fc8e41354b89ec05795ab3",
+            ).build()
+
+    @Test fun newFilesUseOneChecksumBeforeLinkAndAlbumForPutAndMove() = runBlocking {
+        override = { r ->
+            when (r.method) {
+                "SEARCH" -> searchResult("v1")
+                "PATCH" -> digest()
+                else -> null
+            }
+        }
+        for (size in listOf(100L, 4L)) {
+            partSize = size
+            actions.clear()
+            recorded.clear()
+            enqueueNewFile()
+            assertFalse(queue.drain(newTransfer()::upload))
+            val finalWrite = if (size == 4L) "MOVE" else "PUT"
+            assertEquals(
+                listOf(finalWrite, "SEARCH", "PATCH", "SEARCH"),
+                recorded.takeLast(4).map { it.method },
+            )
+            assertEquals(listOf("link 42", "album 42"), actions)
+            assertEquals(StepState.Done, journal.jobs().last().steps[FollowUp.Verify])
+        }
+    }
+
+    @Test fun failedDigestBlocksDownstreamActionsAndRetryNeverWritesAgain() = runBlocking {
+        var matches = false
+        override = { r ->
+            when (r.method) {
+                "SEARCH" -> searchResult("v1")
+                "PATCH" -> if (matches) digest() else MockResponse.Builder()
+                    .code(204).addHeader("OC-Checksum", "SHA256:" + "a".repeat(64)).build()
+                else -> null
+            }
+        }
+        enqueueNewFile()
+        assertFalse(queue.drain(transfer::upload))
+        val failed = journal.jobs().single()
+        assertEquals(mapOf(FollowUp.Verify to StepState.Attention), failed.steps)
+        assertEquals(0, queue.unseenResult()?.uploaded)
+        assertTrue(actions.isEmpty())
+        matches = true
+        journal.retry(setOf(failed.id))
+        assertFalse(queue.drain { _, _, _ -> error("Only the SHA-256 step should retry") })
+        assertEquals(listOf("PUT $PHOTO_PATH"), uploads())
+        assertEquals(2, recorded.count { it.method == "PATCH" })
+        assertEquals(listOf("link 42", "album 42"), actions)
+        assertEquals(1, queue.unseenResult()?.uploaded)
+    }
+
+    @Test fun interruptionThenChangedLocalVersionCannotLinkAnUnverifiedWrite() = runBlocking {
+        override = { r ->
+            when (r.method) {
+                "SEARCH" -> searchResult("v1")
+                "PATCH" -> MockResponse.Builder().code(503).build()
+                else -> null
+            }
+        }
+        enqueueNewFile()
+        assertTrue(queue.drain(transfer::upload))
+        assertEquals(mapOf(FollowUp.Verify to StepState.Pending), journal.jobs().single().steps)
+        assertNull(queue.unseenResult())
+        stamp = stamp.copy(generation = 2)
+        assertFalse(queue.drain { _, _, _ -> error("No second PUT") })
+        assertEquals(mapOf(FollowUp.Verify to StepState.Attention), journal.jobs().single().steps)
+        assertTrue(actions.isEmpty())
+        assertEquals(1, recorded.count { it.method == "PATCH" })
+    }
+
+    @Test fun anExistingIdenticalFileIsNotHashedTwice() = runBlocking {
+        override = { r ->
+            when (r.method) {
+                "PROPFIND" -> searchResult("v1")
+                "PATCH" -> digest()
+                else -> null
+            }
+        }
+        enqueueNewFile()
+        assertFalse(queue.drain(transfer::upload))
+        assertEquals(1, recorded.count { it.method == "PATCH" })
+        assertTrue(uploads().isEmpty())
+        assertEquals(listOf("link 42", "album 42"), actions)
+        assertEquals(1, queue.unseenResult()?.existing)
+    }
 
     @Test fun matchingDigestCannotAcceptAnOriginalChangedDuringTheCheck() =
         runBlocking {
@@ -442,7 +584,10 @@ class UploadTransferTest {
             selection: String?,
             selectionArgs: Array<out String>?,
             sortOrder: String?,
-        ): Cursor? = null
+        ): Cursor =
+            MatrixCursor(checkNotNull(projection)).apply {
+                addRow(arrayOf(stamp.size, stamp.modified, stamp.generation))
+            }
 
         override fun getType(uri: Uri) = "image/jpeg"
 

@@ -1,4 +1,4 @@
-package com.syrok0010.nextgallery.feature.upload
+package com.syrok0010.nextgallery.core.network.dav
 
 import java.io.EOFException
 import java.io.InputStream

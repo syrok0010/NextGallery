@@ -53,10 +53,15 @@ internal class UploadJournal(private val db: UploadQueueDatabase) {
 
     suspend fun pin(claim: UploadJob, path: List<String>): UploadJob? = mutate(claim) { it.copy(destination = it.destination ?: path) }
 
-    /** Every file links its phone copy; one with an album is added to it as well. */
+    /** A new write must pass verification before the journal can schedule any other step. */
     suspend fun accept(claim: UploadJob, receipt: UploadReceipt): UploadJob? = mutate(claim) { job ->
-        val steps = listOfNotNull(FollowUp.Link, FollowUp.Album.takeIf { job.album != null })
-        job.copy(state = TransferState.Accepted, receipt = receipt, steps = steps.associateWith { StepState.Pending })
+        val steps = if (receipt.created) mapOf(FollowUp.Verify to StepState.Pending) else job.afterVerification()
+        job.copy(state = TransferState.Accepted, receipt = receipt, steps = steps)
+    }
+
+    private fun UploadJob.afterVerification(): Map<FollowUp, StepState> = buildMap {
+        put(FollowUp.Link, StepState.Pending)
+        if (album != null) put(FollowUp.Album, StepState.Pending)
     }
 
     suspend fun problem(claim: UploadJob, problem: UploadProblem?, conflict: Boolean = false, httpStatus: Int? = null) = mutate(claim) {
@@ -69,8 +74,12 @@ internal class UploadJournal(private val db: UploadQueueDatabase) {
         )
     }
 
-    suspend fun step(claim: UploadJob, step: FollowUp, state: StepState) = mutate(claim) {
-        it.copy(steps = it.steps + (step to state), seen = false)
+    suspend fun step(claim: UploadJob, step: FollowUp, state: StepState) = mutate(claim) { job ->
+        check(job.steps[step] == StepState.Pending)
+        val steps = job.steps + (step to state)
+        // Publish the match and its dependent work in the same transaction, including on retry.
+        val verified = step == FollowUp.Verify && state == StepState.Done
+        job.copy(steps = if (verified) steps + job.afterVerification() else steps, seen = false)
     }
 
     /** A receipt retries only the remaining steps. Otherwise reuse the pinned destination. */

@@ -51,13 +51,22 @@ internal fun uploadResult(rows: List<UploadJob>): UploadResult? {
     if (shown.isEmpty()) return null
     return UploadResult(
         files = shown.size,
-        uploaded = shown.count { it.receipt != null },
+        uploaded = shown.count { it.receipt != null && it.verificationComplete },
         existing = shown.count { it.receipt?.created == false },
-        cancelled = shown.count { it.state == TransferState.Cancelled },
+        cancelled = shown.count {
+            it.state == TransferState.Cancelled || it.steps[FollowUp.Verify] == StepState.Suppressed
+        },
         conflicts = shown.count { it.state == TransferState.Conflict },
         problems = shown.filter { it.hasAttention }.map { it.problemText() }.distinct(),
     )
 }
+
+/** Existing identical copies were checked before the receipt. */
+private val UploadJob.verificationComplete: Boolean
+    get() = when (steps[FollowUp.Verify]) {
+        null, StepState.Done -> true
+        else -> false
+    }
 
 /** Title and lines shared by the status pill and the result notification. */
 internal fun UploadResult.title(): UiText =

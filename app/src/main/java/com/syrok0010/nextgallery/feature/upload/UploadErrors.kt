@@ -35,6 +35,7 @@ internal fun UploadJob.problemText(): UiText {
     val name = selection.displayName
     if (state != TransferState.Attention) {
         when (steps.entries.firstOrNull { it.value == StepState.Attention }?.key) {
+            FollowUp.Verify -> return uiText(R.string.upload_error_verification, name)
             FollowUp.Link -> return uiText(R.string.upload_error_link)
             FollowUp.Album -> return uiText(R.string.upload_error_album)
             null -> Unit

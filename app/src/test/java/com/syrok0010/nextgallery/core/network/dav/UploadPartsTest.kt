@@ -1,12 +1,6 @@
-package com.syrok0010.nextgallery.feature.upload
+package com.syrok0010.nextgallery.core.network.dav
 
 import com.syrok0010.nextgallery.core.network.NextcloudTransport
-import com.syrok0010.nextgallery.core.network.dav.CreateFileResult
-import com.syrok0010.nextgallery.core.network.dav.DavFilePath
-import com.syrok0010.nextgallery.core.network.dav.DavFixtureServer
-import com.syrok0010.nextgallery.core.network.dav.DavRequest
-import com.syrok0010.nextgallery.core.network.dav.DavResponseStub
-import com.syrok0010.nextgallery.core.network.dav.UploadsDavClient
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.runBlocking
@@ -22,7 +16,7 @@ class UploadPartsTest {
     @Test fun `a new upload sends every part and assembles them without overwriting`() =
         runBlocking {
             Uploads().use { uploads ->
-                assertEquals(CreateFileResult.Created(5), uploads.create())
+                assertEquals(WriteFileResult.Written(5), uploads.create())
 
                 assertEquals(listOf("PROPFIND", "MKCOL", "PUT 1", "PUT 2", "PUT 3", "MOVE .file"), uploads.calls())
                 assertArrayEquals(phone, uploads.created)
@@ -57,7 +51,7 @@ class UploadPartsTest {
                 )
                 var callsWhenSent: List<String>? = null
 
-                createInParts(uploads = uploads.client, id = "job", target = target, length = phone.size.toLong(), partSize = 4L, part = { _, _ -> error("no part is sent again") }) {
+                uploadInParts(uploads = uploads.client, id = "job", target = target, length = phone.size.toLong(), partSize = 4L, part = { _, _ -> error("no part is sent again") }) {
                     callsWhenSent = uploads.calls()
                 }
 
@@ -107,7 +101,7 @@ class UploadPartsTest {
             Uploads().use { uploads ->
                 uploads.taken = true
 
-                assertEquals(CreateFileResult.AlreadyExists, uploads.create())
+                assertEquals(WriteFileResult.Conflict, uploads.create())
 
                 assertEquals("DELETE", uploads.calls().last())
                 assertNull(uploads.parts)
@@ -117,20 +111,44 @@ class UploadPartsTest {
     @Test fun `assembling parts sends X-OC-Mtime on MOVE only for valid timestamps`() =
         runBlocking {
             Uploads().use { uploads ->
-                assertEquals(CreateFileResult.Created(5), uploads.create(modifiedAtEpochSeconds = 1_750_000_000L))
+                assertEquals(WriteFileResult.Written(5), uploads.create(modifiedAtEpochSeconds = 1_750_000_000L))
                 val move = uploads.server.requests.last { it.method == "MOVE" }
                 assertEquals("1750000000", move.headers["x-oc-mtime"])
                 val nonMove = uploads.server.requests.filter { it.method != "MOVE" }
                 assertTrue(nonMove.all { it.headers["x-oc-mtime"] == null })
 
                 uploads.server.requests.clear()
-                assertEquals(CreateFileResult.Created(5), uploads.create(modifiedAtEpochSeconds = 86_400L))
+                assertEquals(WriteFileResult.Written(5), uploads.create(modifiedAtEpochSeconds = 86_400L))
                 assertNull(uploads.server.requests.last { it.method == "MOVE" }.headers["x-oc-mtime"])
             }
         }
 
-    private suspend fun Uploads.create(modifiedAtEpochSeconds: Long? = null): CreateFileResult =
-        createInParts(
+    @Test fun replacementRejectsAnUnexpectedCollectionOrInvalidCondition() = runBlocking {
+        for (etag in listOf("version", "invalid]etag")) {
+            DavFixtureServer { request ->
+                if (request.method == "GET") {
+                    DavResponseStub(200, body = """{"ocs":{"data":{"capabilities":{"files":{"chunked_upload":{"max_size":4}}}}}}""")
+                } else if (request.method == "PROPFIND") {
+                    DavResponseStub(404)
+                } else {
+                    DavResponseStub(405)
+                }
+            }.use { server ->
+                val failure = runCatching {
+                    server.uploader.upload(
+                        target, UploadMode.Replace(etag), phone.size.toLong(), null,
+                        open = { error("Unexpected read") }, uploadId = "job",
+                    ) { _, _ -> }
+                }.exceptionOrNull()
+                assertTrue(if (etag == "version") failure is IOException else failure is IllegalArgumentException)
+                val expected = if (etag == "version") listOf("GET", "PROPFIND", "MKCOL") else listOf("GET")
+                assertEquals(expected, server.requests.map { it.method })
+            }
+        }
+    }
+
+    private suspend fun Uploads.create(modifiedAtEpochSeconds: Long? = null): WriteFileResult =
+        uploadInParts(
             client,
             "job",
             target,

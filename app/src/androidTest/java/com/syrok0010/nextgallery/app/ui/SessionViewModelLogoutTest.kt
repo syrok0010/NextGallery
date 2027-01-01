@@ -70,6 +70,7 @@ class SessionViewModelLogoutTest {
             journal = UploadJournal(db),
             snapshot = { PhoneVersion(5, 10, 20) },
             followUps = UploadFollowUps(
+                verify = { _, _, _, _ -> error("Unexpected verification") },
                 link = { _, _, _, _ -> true },
                 album = { _, _, _, _ -> true },
             ),

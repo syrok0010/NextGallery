@@ -79,8 +79,7 @@ class DurableUploadJournalTest {
             assertEquals(TransferState.Accepted, restored.state)
             assertEquals(
                 mapOf(
-                    FollowUp.Link to StepState.Suppressed,
-                    FollowUp.Album to StepState.Suppressed,
+                    FollowUp.Verify to StepState.Suppressed,
                 ),
                 restored.steps,
             )
@@ -106,15 +105,50 @@ class DurableUploadJournalTest {
             assertNotNull(journal.accept(resumed, receipt.copy(created = false)))
         }
 
+    @Test fun failedVerificationCannotReleaseLinkOrAlbumEvenAfterReopen() =
+        runBlocking {
+            val id = enqueue().id
+            val accepted = journal.accept(journal.claimNext("process-1")!!, receipt)!!
+            assertEquals(mapOf(FollowUp.Verify to StepState.Pending), accepted.steps)
+            journal.step(accepted, FollowUp.Verify, StepState.Attention)
+            reopen()
+            assertNull(journal.claimNext("process-2"))
+            val failed = journal.jobs().single()
+            assertTrue(failed.hasAttention)
+            assertFalse(failed.active)
+            assertEquals(0, uploadResult(listOf(failed))?.uploaded)
+            journal.retry(setOf(id))
+            val retry = journal.claimNext("process-2")!!
+            assertEquals(receipt, retry.receipt)
+            assertEquals(mapOf(FollowUp.Verify to StepState.Pending), retry.steps)
+            journal.step(retry, FollowUp.Verify, StepState.Done)
+            journal.release { true }
+            reopen()
+            val checked = journal.claimNext("process-3")!!
+            assertEquals(
+                mapOf(
+                    FollowUp.Verify to StepState.Done,
+                    FollowUp.Link to StepState.Pending,
+                    FollowUp.Album to StepState.Pending,
+                ),
+                checked.steps,
+            )
+        }
+
     @Test fun unfinishedStepsRunAfterReopenAndAFinishedOneDoesNot() =
         runBlocking {
             enqueue()
             val accepted = journal.accept(journal.claimNext("process-1")!!, receipt)!!
-            journal.step(accepted, FollowUp.Link, StepState.Done)
+            val checked = journal.step(accepted, FollowUp.Verify, StepState.Done)!!
+            journal.step(checked, FollowUp.Link, StepState.Done)
             reopen()
             val restored = journal.jobs().single()
             assertEquals(
-                mapOf(FollowUp.Link to StepState.Done, FollowUp.Album to StepState.Pending),
+                mapOf(
+                    FollowUp.Verify to StepState.Done,
+                    FollowUp.Link to StepState.Done,
+                    FollowUp.Album to StepState.Pending,
+                ),
                 restored.steps,
             )
             assertNull(restored.executor)

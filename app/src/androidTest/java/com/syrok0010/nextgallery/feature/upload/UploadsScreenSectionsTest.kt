@@ -80,6 +80,7 @@ class UploadsScreenSectionsTest {
             journal = UploadJournal(db),
             snapshot = { PhoneVersion(10, 1, 1) },
             followUps = UploadFollowUps(
+                verify = { _, _, _, _ -> true },
                 link = { _, _, _, _ -> true },
                 album = { _, _, _, _ -> true },
             ),

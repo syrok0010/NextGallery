@@ -1,5 +1,7 @@
 package com.syrok0010.nextgallery.feature.upload
+
 import com.syrok0010.nextgallery.core.media.TransferProgress
+import com.syrok0010.nextgallery.core.network.dav.UploadRequestBody
 import java.io.IOException
 import java.io.InputStream
 import okio.Buffer
