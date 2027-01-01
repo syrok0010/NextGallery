@@ -72,6 +72,7 @@ class UploadTransferTest {
     private lateinit var journal: UploadJournal
     private lateinit var scope: CoroutineScope
     private lateinit var credentials: AccountCredentials
+    private lateinit var uploadsClient: UploadsDavClient
     private lateinit var queue: UploadQueue
     private lateinit var transfer: UploadTransfer
     private var jobs = 0
@@ -98,7 +99,7 @@ class UploadTransferTest {
         scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val transport = NextcloudTransport(Json { ignoreUnknownKeys = true })
         val dav = FilesDavClient(transport) { credentials }
-        val uploads = UploadsDavClient(transport, credentials)
+        uploadsClient = UploadsDavClient(transport, credentials)
         val phone = MediaStoreFiles(ContentResolver.wrap(PhoneFiles()))
         queue = UploadQueue(
             sessions.requireCredentials(),
@@ -127,7 +128,7 @@ class UploadTransferTest {
             dav,
             DavUploader(
                 dav,
-                UploadsDavClient(transport, credentials),
+                uploadsClient,
                 NextcloudCapabilitiesClient(transport) { credentials },
             ),
             MemoriesApiClient(transport) { credentials },
