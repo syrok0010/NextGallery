@@ -159,7 +159,11 @@ class UploadTransferTest {
         )
     }
 
-    private fun searchResult(etag: String) =
+    private fun RecordedRequest.queriesUploadedPhoto() =
+        method == "PROPFIND" && target == PHOTO_PATH &&
+            recorded.any { it.method == "MOVE" || (it.method == "PUT" && it.target == PHOTO_PATH) }
+
+    private fun photoProperties(etag: String, fileId: Long = 42) =
         MockResponse
             .Builder()
             .code(207)
@@ -168,7 +172,7 @@ class UploadTransferTest {
         <d:multistatus xmlns:d="DAV:" xmlns:oc="http://owncloud.org/ns">
           <d:response><d:href>$PHOTO_PATH</d:href><d:propstat><d:prop>
             <d:getcontentlength>$PHOTO_SIZE</d:getcontentlength>
-            <d:getetag>"$etag"</d:getetag><oc:fileid>42</oc:fileid>
+            <d:getetag>"$etag"</d:getetag><oc:fileid>$fileId</oc:fileid>
           </d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>
         </d:multistatus>
                 """.trimIndent(),
@@ -185,9 +189,9 @@ class UploadTransferTest {
 
     @Test fun newFilesUseOneChecksumBeforeLinkAndAlbumForPutAndMove() = runBlocking {
         override = { r ->
-            when (r.method) {
-                "SEARCH" -> searchResult("v1")
-                "PATCH" -> digest()
+            when {
+                r.queriesUploadedPhoto() -> photoProperties("v1")
+                r.method == "PATCH" -> digest()
                 else -> null
             }
         }
@@ -199,20 +203,51 @@ class UploadTransferTest {
             assertFalse(queue.drain(newTransfer()::upload))
             val finalWrite = if (size == 4L) "MOVE" else "PUT"
             assertEquals(
-                listOf(finalWrite, "SEARCH", "PATCH", "SEARCH"),
+                listOf(finalWrite, "PROPFIND", "PATCH", "PROPFIND"),
                 recorded.takeLast(4).map { it.method },
             )
+            val verification = recorded.takeLast(3)
+            assertTrue(verification.all { it.target == PHOTO_PATH })
+            assertEquals("0", verification.first().headers["Depth"])
+            assertEquals("0", verification.last().headers["Depth"])
+            assertEquals("\"v1\"", verification[1].headers["If-Match"])
             assertEquals(listOf("link 42", "album 42"), actions)
             assertEquals(StepState.Done, journal.jobs().last().steps[FollowUp.Verify])
         }
     }
 
+    @Test fun aDifferentFileAtTheUploadedPathIsRejectedBeforeHashing() = runBlocking {
+        override = { r ->
+            if (r.queriesUploadedPhoto()) photoProperties("v1", fileId = 99) else null
+        }
+        enqueueNewFile()
+        assertFalse(queue.drain(transfer::upload))
+        assertEquals(mapOf(FollowUp.Verify to StepState.Attention), journal.jobs().single().steps)
+        assertFalse(recorded.any { it.method == "PATCH" })
+        assertTrue(actions.isEmpty())
+    }
+
+    @Test fun replacementDuringHashingIsRejectedEvenWithTheSameEtagAndSize() = runBlocking {
+        override = { r ->
+            when {
+                r.method == "PATCH" -> digest()
+                r.queriesUploadedPhoto() -> photoProperties("v1", fileId = if (recorded.any { it.method == "PATCH" }) 99 else 42)
+                else -> null
+            }
+        }
+        enqueueNewFile()
+        assertFalse(queue.drain(transfer::upload))
+        assertEquals(1, recorded.count { it.method == "PATCH" })
+        assertEquals(mapOf(FollowUp.Verify to StepState.Attention), journal.jobs().single().steps)
+        assertTrue(actions.isEmpty())
+    }
+
     @Test fun failedDigestBlocksDownstreamActionsAndRetryNeverWritesAgain() = runBlocking {
         var matches = false
         override = { r ->
-            when (r.method) {
-                "SEARCH" -> searchResult("v1")
-                "PATCH" -> if (matches) digest() else MockResponse.Builder()
+            when {
+                r.queriesUploadedPhoto() -> photoProperties("v1")
+                r.method == "PATCH" -> if (matches) digest() else MockResponse.Builder()
                     .code(204).addHeader("OC-Checksum", "SHA256:" + "a".repeat(64)).build()
                 else -> null
             }
@@ -234,9 +269,9 @@ class UploadTransferTest {
 
     @Test fun interruptionThenChangedLocalVersionCannotLinkAnUnverifiedWrite() = runBlocking {
         override = { r ->
-            when (r.method) {
-                "SEARCH" -> searchResult("v1")
-                "PATCH" -> MockResponse.Builder().code(503).build()
+            when {
+                r.queriesUploadedPhoto() -> photoProperties("v1")
+                r.method == "PATCH" -> MockResponse.Builder().code(503).build()
                 else -> null
             }
         }
@@ -254,7 +289,7 @@ class UploadTransferTest {
     @Test fun anExistingIdenticalFileIsNotHashedTwice() = runBlocking {
         override = { r ->
             when (r.method) {
-                "PROPFIND" -> searchResult("v1")
+                "PROPFIND" -> photoProperties("v1")
                 "PATCH" -> digest()
                 else -> null
             }

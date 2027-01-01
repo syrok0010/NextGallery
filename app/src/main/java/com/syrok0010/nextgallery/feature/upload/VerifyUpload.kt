@@ -20,8 +20,8 @@ internal class VerifyUpload(private val dav: FilesDavClient, private val phone: 
     ): Boolean =
         withContext(Dispatchers.IO) {
             val id = file.fileId ?: return@withContext false
-            val remote = dav.findFiles(listOf(id))[id] ?: return@withContext false
-            remote.path == file.path && matchesUpload(dav, phone, file.selection, remote)
+            val remote = dav.fileAt(file.path, id) ?: return@withContext false
+            matchesUpload(dav, phone, file.selection, remote)
         }
 }
 
@@ -31,12 +31,11 @@ internal suspend fun matchesUpload(
     selection: UploadSelection,
     remote: DavFile,
 ): Boolean {
-    val id = remote.properties.fileId ?: return false
     val stamp = selection.stamp ?: return false
     val uri = selection.contentUri
     if (phone.version(uri) != stamp) return false
     val match = dav.compareSha256(remote, stamp.size) { phone.openOriginal(uri) }
     return match == ContentMatch.Same &&
-        dav.findFiles(listOf(id))[id] == remote &&
+        dav.properties(remote.path) == remote.properties &&
         phone.version(uri) == stamp
 }
