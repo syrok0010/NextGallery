@@ -54,6 +54,12 @@ class FilesDavClient(
         )
     }
 
+    /** A path may now point to a different file, even with the same size and ETag. */
+    internal suspend fun fileAt(path: DavFilePath, expectedId: Long): DavFile? {
+        val properties = properties(path) ?: return null
+        return if (properties.fileId == expectedId) DavFile(path, properties) else null
+    }
+
     /** Only the response to this conditional PATCH can vouch for a SHA-256. */
     internal suspend fun recalculateSha256(
         file: DavFilePath,
