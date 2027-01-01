@@ -98,7 +98,7 @@ class UploadTransferTest {
         scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val transport = NextcloudTransport(Json { ignoreUnknownKeys = true })
         val dav = FilesDavClient(transport) { credentials }
-        val uploads = UploadsDavClient(transport) { credentials }
+        val uploads = UploadsDavClient(transport, credentials)
         val phone = MediaStoreFiles(ContentResolver.wrap(PhoneFiles()))
         queue = UploadQueue(
             sessions.requireCredentials(),
@@ -127,7 +127,7 @@ class UploadTransferTest {
             dav,
             DavUploader(
                 dav,
-                UploadsDavClient(transport) { credentials },
+                UploadsDavClient(transport, credentials),
                 NextcloudCapabilitiesClient(transport) { credentials },
             ),
             MemoriesApiClient(transport) { credentials },

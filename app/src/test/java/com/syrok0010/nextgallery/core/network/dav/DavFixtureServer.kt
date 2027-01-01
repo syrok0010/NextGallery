@@ -52,7 +52,7 @@ internal class DavFixtureServer(private val respond: (DavRequest) -> DavResponse
     val client = FilesDavClient(transport) { credentials }
     val uploader = DavUploader(
         client,
-        UploadsDavClient(transport) { credentials },
+        UploadsDavClient(transport, credentials),
         NextcloudCapabilitiesClient(transport) { credentials },
     )
 
