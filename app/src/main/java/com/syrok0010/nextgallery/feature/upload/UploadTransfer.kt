@@ -8,7 +8,6 @@ import com.syrok0010.nextgallery.core.network.dav.FilesDavClient
 import com.syrok0010.nextgallery.core.network.memories.MemoriesApiClient
 import com.syrok0010.nextgallery.core.phone.PhoneFiles
 import com.syrok0010.nextgallery.core.session.AccountCredentials
-import java.io.IOException
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import retrofit2.HttpException
 
@@ -73,9 +72,9 @@ internal class UploadTransfer(
         selection: UploadSelection,
         onProgress: (Long, Long) -> Unit,
     ): UploadedFile? {
-        val length = readSource { phone.originalLength(selection.contentUri) }
+        val source = PhoneUploadSource(phone, selection)
+        val length = source.length()
         onProgress(0L, length)
-        val openLocal = { readSource { phone.openOriginal(selection.contentUri) } }
         return placeUpload(
             dav,
             path,
@@ -83,31 +82,15 @@ internal class UploadTransfer(
             length,
             create = { target ->
                 uploader.upload(
-                    upload = DavUpload(id, target, length, selection.uploadMtimeSeconds()),
-                    open = openLocal,
-                    mediaType = selection.mimeType?.toMediaTypeOrNull(),
+                    upload = DavUpload(
+                        id, target, length, selection.uploadMtimeSeconds(),
+                        mediaType = selection.mimeType?.toMediaTypeOrNull(),
+                    ),
+                    source = source,
                     onProgress = onProgress,
                 )
             },
-            openLocal = openLocal,
+            openLocal = source::open,
         )
     }
-
-    /**
-     * The local file can no longer be read. An [IOException], so OkHttp passes it out of the
-     * request body unchanged instead of rethrowing it on its dispatcher thread.
-     */
-    private class SourceUnavailable(cause: Throwable? = null) : IOException(cause)
-
-    /** Turns a file that vanished or lost its permission into [SourceUnavailable]. */
-    private inline fun <T> readSource(open: () -> T): T =
-        try {
-            open()
-        } catch (error: IOException) {
-            throw SourceUnavailable(error)
-        } catch (error: UnsupportedOperationException) {
-            throw SourceUnavailable(error)
-        } catch (error: SecurityException) {
-            throw SourceUnavailable(error)
-        }
 }

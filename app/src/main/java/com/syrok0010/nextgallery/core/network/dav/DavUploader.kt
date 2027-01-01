@@ -20,7 +20,15 @@ internal data class DavUpload(
     val length: Long,
     val modifiedAtEpochSeconds: Long?,
     val mode: UploadMode = UploadMode.Create,
+    val mediaType: MediaType? = null,
 )
+
+internal interface UploadSource {
+    fun open(): InputStream
+
+    /** Throw [IOException] if the stored parts can no longer be assembled safely. */
+    fun checkUnchanged()
+}
 
 internal sealed interface WriteFileResult {
     data class Written(val fileId: Long?) : WriteFileResult
@@ -45,9 +53,7 @@ internal class DavUploader(
 
     suspend fun upload(
         upload: DavUpload,
-        open: () -> InputStream,
-        mediaType: MediaType? = null,
-        beforeAssembly: () -> Unit = {},
+        source: UploadSource,
         onProgress: (Long, Long) -> Unit,
     ): WriteFileResult {
         val length = upload.length
@@ -56,8 +62,8 @@ internal class DavUploader(
         fun body(offset: Long, count: Long) =
             UploadRequestBody(
                 count,
-                mediaType,
-                open,
+                upload.mediaType,
+                source::open,
                 offset,
             ) { sent -> onProgress(offset + sent, length) }
         if (size <= 0 || (mode == UploadMode.Create && length <= size)) {
@@ -72,19 +78,31 @@ internal class DavUploader(
         if (mode is UploadMode.Replace && ']' in mode.expectedETag) {
             throw IllegalArgumentException("Unsupported destination ETag")
         }
-        return uploadInParts(upload, size, ::body) {
-            onProgress(length, length)
-            beforeAssembly()
+        sendParts(upload, size, ::body)
+        onProgress(length, length)
+        // Even a resumed upload with no missing parts must validate the original before MOVE.
+        try {
+            source.checkUnchanged()
+        } catch (error: IOException) {
+            try {
+                uploads.cancel(upload.id)
+            } catch (cleanup: IOException) {
+                error.addSuppressed(cleanup)
+            }
+            throw error
         }
+        currentCoroutineContext().ensureActive()
+        val result = uploads.finish(upload)
+        if (result !is WriteFileResult.Written) uploads.cancel(upload.id)
+        return result ?: lostUpload()
     }
 
     /** Reuse stored parts only if their sizes match the current layout. */
-    private suspend fun uploadInParts(
+    private suspend fun sendParts(
         upload: DavUpload,
         partSize: Long,
         part: (offset: Long, size: Long) -> RequestBody,
-        onSent: () -> Unit,
-    ): WriteFileResult {
+    ) {
         val length = upload.length
         require(length > 0L && partSize > 0L)
         val count = ((length + partSize - 1) / partSize).toInt()
@@ -100,9 +118,6 @@ internal class DavUploader(
             emptyMap()
         }
 
-        // With object storage a lost upload can leave its directory behind. Drop it before retry.
-        fun lostUpload(): Nothing = throw IOException("The server lost the upload")
-
         // A transport failure leaves the parts available for the same job.
         for (number in 1..count) {
             if (stored[number] == size(number)) continue
@@ -112,18 +127,10 @@ internal class DavUploader(
                 lostUpload()
             }
         }
-        try {
-            onSent()
-        } catch (error: IOException) {
-            // The local source is no longer valid for assembly.
-            uploads.cancel(upload.id)
-            throw error
-        }
-        currentCoroutineContext().ensureActive()
-        val result = uploads.finish(upload)
-        if (result !is WriteFileResult.Written) uploads.cancel(upload.id)
-        return result ?: lostUpload()
     }
+
+    // With object storage a lost upload can leave its directory behind. Drop it before retry.
+    private fun lostUpload(): Nothing = throw IOException("The server lost the upload")
 
     private suspend fun serverPartSize(): Long {
         partSize?.let { return it }
