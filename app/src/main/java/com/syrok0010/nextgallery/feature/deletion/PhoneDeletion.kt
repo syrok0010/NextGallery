@@ -9,6 +9,7 @@ import com.syrok0010.nextgallery.core.ui.uiText
 import java.util.UUID
 import kotlinx.collections.immutable.persistentHashMapOf
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.asStateFlow
@@ -51,7 +52,8 @@ private fun List<DeletionTarget>.firstStep() =
 
 /** One session owns the queue. Screens only observe confirmations while they are mounted. */
 internal class PhoneDeletion(
-    scope: CoroutineScope,
+    private val scope: CoroutineScope,
+    private val enqueueReplacement: suspend (CopyIssue) -> Boolean,
     private val onConfirmed: (PhoneDeletionMode, List<DeletionTarget>, String) -> Unit,
 ) : OperationStatusSource {
     private val pending = MutableStateFlow<PendingDeletion?>(null)
@@ -225,5 +227,16 @@ internal class PhoneDeletion(
         val batch = pending.value
         if (batch?.checks?.value?.get(issue.target) == CopyCheck.Failed(issue)) exclude(batch, issue.target)
         problems.value = problems.value - issue
+    }
+
+    fun replace(issue: CopyIssue) {
+        if (pending.value != null || !issue.canReplace || issue !in problems.value) return
+        // Consume once before submitting. The upload journal owns progress and retries.
+        skip(issue)
+        scope.launch {
+            if (!enqueueReplacement(issue)) {
+                problems.value += CopyIssue(issue.target, CopyProblem.ReplacementFailed)
+            }
+        }
     }
 }

@@ -13,6 +13,14 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.encoding.Decoder
 import kotlinx.serialization.encoding.Encoder
 
+/** The exact cloud object and version the user agreed to overwrite. */
+@Serializable
+internal data class ReplacementTarget(
+    val fileId: Long,
+    val path: List<String>,
+    val expectedETag: String,
+)
+
 /** Phone copy of one object, fixed by [UploadQueue.submit] when the object is queued. */
 @Serializable
 internal data class UploadSelection(
@@ -22,6 +30,7 @@ internal data class UploadSelection(
     val stamp: PhoneVersion? = null,
     val mediaId: String = local.contentUri,
     val takenAtEpochSeconds: Long? = null,
+    val replacement: ReplacementTarget? = null,
 ) {
     val contentUri: String get() = local.contentUri
 

@@ -220,6 +220,12 @@
     <string name="copy_verified">Copies match. Waiting for deletion</string>
     <string name="copy_exclude">Exclude from deletion</string>
     <string name="copy_waiting">Waiting for confirmation</string>
+    <string name="copy_replace">Replace in cloud</string>
+    <string name="copy_replace_title">Replace the cloud copy?</string>
+    <string name="copy_replace_message">The phone original “%1$s” will overwrite “%2$s” in the cloud. Changes to the cloud copy may be lost. All original metadata, including any location, will be uploaded. The file will stay on the phone.</string>
+    <string name="upload_replacement_changed">Cloud copy changed or missing. Check the copies again before replacing.</string>
+    <string name="upload_replacement">Replacement</string>
+    <string name="copy_replace_failed">Could not verify the replacement. The phone original is safe. Check the cloud copy before trying again.</string>
     <string name="copy_busy">Finish the current action in Operations first</string>
     <string name="copy_skip_all">Skip all</string>
     <string name="copy_permanent_pending">Waiting for permanent deletion from phone · %1$d</string>

@@ -6,7 +6,7 @@ import com.syrok0010.nextgallery.core.phone.PhoneVersion
 internal val DeletionTarget.requiresVerification: Boolean
     get() = scope == DeletionScope.PhoneOnly && identity.fileId != null
 
-internal enum class CopyProblem { Redacted, Different, Unreadable, Unverified, Offline }
+internal enum class CopyProblem { Redacted, Different, Unreadable, Unverified, Offline, ReplacementFailed }
 
 internal data class CopyVersion(val phone: PhoneVersion, val cloud: DavFile)
 
@@ -14,7 +14,10 @@ internal data class CopyIssue(
     val target: DeletionTarget,
     val problem: CopyProblem,
     val version: CopyVersion? = null,
-)
+) {
+    val canReplace get() = version?.cloud?.properties?.etag != null &&
+        (problem == CopyProblem.Redacted || problem == CopyProblem.Different)
+}
 
 internal sealed interface CopyCheck {
     val target: DeletionTarget

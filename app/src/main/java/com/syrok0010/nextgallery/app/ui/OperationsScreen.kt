@@ -333,6 +333,7 @@ private fun TransferRow(
     )
     val elevation by animateDpAsState(if (lifted) 6.dp else 0.dp)
     val phase = entry.phase
+    val directionLabel = stringResource(if (entry.replacement) R.string.upload_replacement else entry.direction.label)
     val transferring = phase == TransferPhase.Active
     val error = phase as? TransferPhase.Error
     val problem = error?.description()
@@ -362,7 +363,7 @@ private fun TransferRow(
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Icon(
                     painterResource(entry.direction.icon),
-                    if (transferring) null else stringResource(entry.direction.label),
+                    if (transferring) null else directionLabel,
                     Modifier.size(18.dp),
                     tint = colors.primary,
                 )
@@ -373,7 +374,7 @@ private fun TransferRow(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                if (transferring) SizeText(stringResource(entry.direction.label))
+                if (transferring) SizeText(directionLabel)
             }
             // The line folds away in its last transfer state, not in the finished one.
             var transfer by remember { mutableStateOf(entry) }

@@ -24,7 +24,7 @@ internal data class UploadedFile(
 )
 
 /**
- * Writes a new timeline file (ADR 0014). One instance serves one pass, so
+ * Writes a new timeline file or replaces the confirmed cloud copy (ADR 0014). One instance serves one pass, so
  * the folder is read from Memories once per pass.
  */
 internal class UploadTransfer(
@@ -42,6 +42,7 @@ internal class UploadTransfer(
      */
     suspend fun upload(account: AccountCredentials, job: UploadJob, onProgress: (Long, Long) -> Unit): UploadedFile? {
         return try {
+            if (job.selection.replacement != null) return replaceUpload(dav, uploader, phone, account.userId, job, onProgress)
             val pinned = job.destination?.let { DavFilePath(account.userId, it) }
                 ?: queue.pin(job, DavFilePath.of(account.userId, directory(), job.selection.displayName))
             put(job.id, pinned, job.selection, onProgress)

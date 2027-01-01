@@ -1,5 +1,13 @@
 package com.syrok0010.nextgallery.app.ui
 
+import com.syrok0010.nextgallery.core.network.dav.DavFile
+import com.syrok0010.nextgallery.core.network.dav.DavFilePath
+import com.syrok0010.nextgallery.core.network.dav.DavFileProperties
+import com.syrok0010.nextgallery.core.phone.PhoneVersion
+import com.syrok0010.nextgallery.feature.deletion.CopyVersion
+import com.syrok0010.nextgallery.feature.deletion.VerificationResult
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import com.syrok0010.nextgallery.core.media.MediaId
 import com.syrok0010.nextgallery.core.media.MediaIdentity
 import com.syrok0010.nextgallery.feature.deletion.CopyCheck
@@ -21,8 +29,29 @@ import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class CopyOperationsTest {
+    @Test fun replacementIsEnabledOnlyAfterTheBatchEnds() = runTest {
+        val deletion = PhoneDeletion(backgroundScope, { error("Unexpected replacement") }) { _, _, _ -> error("Unexpected deletion") }
+        val target = DeletionTarget(
+            MediaIdentity(MediaId("lake"), "content://media/external/file/1", 1L),
+            DeletionScope.PhoneOnly, isVideo = false,
+        )
+        val cloud = DavFile(DavFilePath.of("test", "Photos/Lake.jpg"), DavFileProperties(1, 20, "v1"))
+        val issue = CopyIssue(target, CopyProblem.Different, CopyVersion(PhoneVersion(20, 1, 1), cloud))
+        var rows = emptyList<CopyOperation>()
+        deletion.copyOperations(flowOf(emptyMap())).onEach { rows = it }.launchIn(backgroundScope)
+        deletion.start(listOf(target)) { false }
+        val current = checkNotNull(deletion.state.value)
+        current.report(CopyCheck.Failed(issue))
+        runCurrent()
+        assertFalse((rows.single() as CopyOperation.Problem).replacementEnabled)
+
+        deletion.onVerificationResult(current, VerificationResult.Completed(emptyList(), listOf(issue)))
+        runCurrent()
+        assertTrue((rows.single() as CopyOperation.Problem).replacementEnabled)
+    }
+
     @Test fun restartedCheckIgnoresOldReportsAndKeepsItsKeyForDeletion() = runTest {
-        val deletion = PhoneDeletion(backgroundScope) { _, _, _ -> error("Unexpected deletion") }
+        val deletion = PhoneDeletion(backgroundScope, { error("Unexpected replacement") }) { _, _, _ -> error("Unexpected deletion") }
         val target = DeletionTarget(
             MediaIdentity(MediaId("lake"), "content://media/external/file/1", 1L),
             DeletionScope.PhoneOnly, isVideo = false,

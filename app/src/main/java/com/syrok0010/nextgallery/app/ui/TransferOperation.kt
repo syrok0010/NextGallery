@@ -62,6 +62,7 @@ internal data class TransferOperation(
     val totalBytes: Long? = null,
     val saving: Boolean = false,
     val verifying: Boolean = false,
+    val replacement: Boolean = false,
     val cancellable: Boolean = false,
 ) : Operation {
     override val key = "$direction:$id"
@@ -99,6 +100,7 @@ internal fun UploadEntry.asTransferOperation() = TransferOperation(
     totalBytes = totalBytes ?: selection.local.sizeBytes,
     saving = saving,
     verifying = verifying,
+    replacement = selection.replacement != null,
     cancellable = cancellable,
 )
 

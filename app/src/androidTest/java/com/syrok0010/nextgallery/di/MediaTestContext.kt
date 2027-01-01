@@ -78,7 +78,7 @@ internal fun MediaTestContext(
     val application = remember(context, downloads, library) {
         koinApplication {
             modules(module {
-                single { PhoneDeletion(scope) { _, _, _ -> error("Unexpected deletion") } }
+                single { PhoneDeletion(scope, { error("Unexpected replacement") }) { _, _, _ -> error("Unexpected deletion") } }
                 single<MediaDownloadSource> { downloads }
                 single<MediaLibraryIndex> { library }
                 single {

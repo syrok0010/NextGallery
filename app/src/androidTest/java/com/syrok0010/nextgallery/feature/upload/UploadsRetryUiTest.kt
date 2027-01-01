@@ -69,6 +69,7 @@ class UploadsRetryUiTest {
             { PhoneVersion(10, 1, 1) },
             UploadFollowUps(verify = { _, _, _, _ -> true }, link = { _, _, _, _ -> linked }, album = { _, _, _, _ -> true }),
             {}, UUID.randomUUID().toString(),
+            discardParts = {},
         )
     }
 

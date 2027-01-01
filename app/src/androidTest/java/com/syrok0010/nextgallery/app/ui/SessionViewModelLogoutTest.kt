@@ -75,6 +75,7 @@ class SessionViewModelLogoutTest {
                 album = { _, _, _, _ -> true },
             ),
             refreshLibrary = {},
+            discardParts = {},
         )
         viewModel = SessionViewModel(sessions) {
             queue.logout {

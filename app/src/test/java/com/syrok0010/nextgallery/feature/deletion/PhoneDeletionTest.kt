@@ -35,6 +35,7 @@ class PhoneDeletionTest {
     private fun deletion(restored: PendingDeletion? = null) =
         PhoneDeletion(
             scope,
+            { error("Unexpected replacement") },
         ) { _, targets, _ -> confirmed.add(targets) }.apply {
             if (restored != null) restore(restored)
         }

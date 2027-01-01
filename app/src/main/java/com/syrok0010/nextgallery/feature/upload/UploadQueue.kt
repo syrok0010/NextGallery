@@ -37,6 +37,7 @@ internal class UploadQueue(
     private val schedule: suspend () -> Unit = {},
     /** Starts the worker at once, even when one waits out its backoff. */
     private val restart: suspend () -> Unit = {},
+    private val discardParts: suspend (String) -> Unit,
 ) : OperationStatusSource {
     private val commands = Mutex()
 
@@ -101,18 +102,32 @@ internal class UploadQueue(
             }
         }
 
-    fun cancelAll() =
-        command {
-            journal.cancel()
-            running.values.forEach(Job::cancel)
-        }
+    /** Keep the version the user confirmed, even if the source changes before the worker starts. */
+    suspend fun submitReplacement(file: UploadSelection): Boolean = commands.withLock {
+        require(file.replacement != null && file.stamp != null)
+        if (journal.enqueue(listOf(file), null) !is EnqueueResult.Accepted) return@withLock false
+        scheduleWorker()
+        true
+    }
 
-    fun cancel(id: String) =
-        command {
-            // The journal decides first, so a response arriving meanwhile cannot be accepted.
-            journal.cancel(setOf(id))
-            running[id]?.cancel()
+    fun cancelAll() = cancelJobs(null)
+
+    fun cancel(id: String) = cancelJobs(setOf(id))
+
+    private fun cancelJobs(ids: Set<String>?) = command {
+        val replacements = journal.cancel(ids)
+        if (ids == null) running.values.forEach(Job::cancel) else ids.forEach { running[it]?.cancel() }
+        // Never block other commands on cleanup. Offline parts also expire on the server.
+        scope.launch {
+            for (id in replacements) {
+                try {
+                    discardParts(id)
+                } catch (_: IOException) {
+                    ensureActive()
+                }
+            }
         }
+    }
 
     /** A receipt prevents another PUT when retrying a failed follow-up. */
     fun retry(id: String) =
