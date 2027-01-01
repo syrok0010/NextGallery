@@ -19,26 +19,24 @@ class UploadsDavClient(
     suspend fun parts(id: String): Map<Int, Long>? =
         transport.propfind(credentials, uploadUrl(id), depth = 1, ::storedParts)
 
-    /**
-     * `MKCOL`. Object storage writes the parts straight into [target], so it has to be named
-     * up front and on every part.
-     */
-    internal suspend fun start(id: String, target: DavFilePath, mode: UploadMode) {
-        val response = send(MKCOL, id, target)
+    /** Object storage needs the destination up front and on every part. */
+    internal suspend fun start(upload: DavUpload) {
+        val headers = mapOf("Destination" to upload.destination())
+        val response = transport.dav(credentials, MKCOL, headers) { uploadUrl(upload.id) }
         // An existing directory is reusable only for the corresponding journalled job.
-        if (response.code == 405 && mode == UploadMode.Create) return
+        if (response.code == 405 && upload.mode == UploadMode.Create) return
         if (!response.isSuccessful) response.unexpected(MKCOL)
     }
 
-    /** Stores part [number] of a file of [total] bytes; false when the upload is gone. */
-    suspend fun putPart(
-        id: String,
-        number: Int,
-        target: DavFilePath,
-        total: Long,
-        body: RequestBody,
-    ): Boolean {
-        val response = send(PUT, id, target, number.toString(), total, body)
+    /** Returns false when the upload is gone. */
+    internal suspend fun putPart(upload: DavUpload, number: Int, body: RequestBody): Boolean {
+        val headers = mapOf(
+            "Destination" to upload.destination(),
+            "OC-Total-Length" to upload.length.toString(),
+        )
+        val response = transport.dav(credentials, PUT, headers, body) {
+            uploadUrl(upload.id, number.toString())
+        }
         return when {
             response.isSuccessful -> true
 
@@ -50,48 +48,12 @@ class UploadsDavClient(
     }
 
     /** A missing upload must start over. A failed destination condition is a conflict. */
-    internal suspend fun finish(
-        id: String,
-        target: DavFilePath,
-        total: Long,
-        modifiedAtEpochSeconds: Long?,
-        mode: UploadMode,
-    ): WriteFileResult? {
-        val response = send(
-            MOVE,
-            id,
-            target,
-            ".file",
-            total,
-            mode = mode,
-            modifiedAtEpochSeconds = modifiedAtEpochSeconds,
-        )
-        return if (response.code == 404) null else response.writeResult(MOVE, mode)
-    }
-
-    /** Drops the upload and its parts; a missing one is already dropped. */
-    suspend fun cancel(id: String) {
-        val response = transport.dav(credentials, DELETE) { uploadUrl(id) }
-        if (!response.isSuccessful && response.code != 404) response.unexpected(DELETE)
-    }
-
-    private suspend fun send(
-        method: String,
-        id: String,
-        target: DavFilePath,
-        child: String? = null,
-        total: Long? = null,
-        body: RequestBody? = null,
-        mode: UploadMode? = null,
-        modifiedAtEpochSeconds: Long? = null,
-    ): DavResponse {
+    internal suspend fun finish(upload: DavUpload): WriteFileResult? {
+        val destination = upload.destination()
         val headers = buildMap {
-            val destination = target.url(credentials.serverUrl).toString()
             put("Destination", destination)
-            total?.let { put("OC-Total-Length", it.toString()) }
-            when (mode) {
-                null -> Unit
-
+            put("OC-Total-Length", upload.length.toString())
+            when (val mode = upload.mode) {
                 UploadMode.Create -> put("Overwrite", "F")
 
                 is UploadMode.Replace -> {
@@ -100,18 +62,26 @@ class UploadsDavClient(
                     put("Overwrite", "T")
                 }
             }
-            ocMtime(modifiedAtEpochSeconds)?.let { put("X-OC-Mtime", it) }
+            ocMtime(upload.modifiedAtEpochSeconds)?.let { put("X-OC-Mtime", it) }
         }
-        return transport.dav(credentials, method, headers, body) {
-            uploadUrl(id).newBuilder().apply { child?.let(::addPathSegment) }.build()
-        }
+        val response = transport.dav(credentials, MOVE, headers) { uploadUrl(upload.id, ".file") }
+        return if (response.code == 404) null else response.writeResult(MOVE, upload.mode)
     }
 
-    private fun uploadUrl(id: String): HttpUrl =
+    /** Drops the upload and its parts; a missing one is already dropped. */
+    suspend fun cancel(id: String) {
+        val response = transport.dav(credentials, DELETE) { uploadUrl(id) }
+        if (!response.isSuccessful && response.code != 404) response.unexpected(DELETE)
+    }
+
+    private fun DavUpload.destination() = target.url(credentials.serverUrl).toString()
+
+    private fun uploadUrl(id: String, child: String? = null): HttpUrl =
         davRoot(credentials.serverUrl)
             .addPathSegment("uploads")
             .addPathSegment(credentials.userId)
             .addPathSegment(id)
+            .apply { child?.let(::addPathSegment) }
             .build()
 
     private companion object {

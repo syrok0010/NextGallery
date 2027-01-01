@@ -2,9 +2,9 @@ package com.syrok0010.nextgallery.feature.upload
 
 import com.syrok0010.nextgallery.core.network.dav.DavFilePath
 import com.syrok0010.nextgallery.core.network.dav.DavHttpException
+import com.syrok0010.nextgallery.core.network.dav.DavUpload
 import com.syrok0010.nextgallery.core.network.dav.DavUploader
 import com.syrok0010.nextgallery.core.network.dav.FilesDavClient
-import com.syrok0010.nextgallery.core.network.dav.UploadMode
 import com.syrok0010.nextgallery.core.network.memories.MemoriesApiClient
 import com.syrok0010.nextgallery.core.phone.PhoneFiles
 import com.syrok0010.nextgallery.core.session.AccountCredentials
@@ -83,13 +83,9 @@ internal class UploadTransfer(
             length,
             create = { target ->
                 uploader.upload(
-                    target = target,
-                    mode = UploadMode.Create,
-                    length = length,
-                    modifiedAtEpochSeconds = selection.uploadMtimeSeconds(),
+                    upload = DavUpload(id, target, length, selection.uploadMtimeSeconds()),
                     open = openLocal,
                     mediaType = selection.mimeType?.toMediaTypeOrNull(),
-                    uploadId = id,
                     onProgress = onProgress,
                 )
             },

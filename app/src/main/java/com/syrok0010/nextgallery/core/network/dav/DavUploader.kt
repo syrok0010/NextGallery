@@ -14,6 +14,14 @@ internal sealed interface UploadMode {
     data class Replace(val expectedETag: String) : UploadMode
 }
 
+internal data class DavUpload(
+    val id: String,
+    val target: DavFilePath,
+    val length: Long,
+    val modifiedAtEpochSeconds: Long?,
+    val mode: UploadMode = UploadMode.Create,
+)
+
 internal sealed interface WriteFileResult {
     data class Written(val fileId: Long?) : WriteFileResult
     data object Conflict : WriteFileResult
@@ -36,16 +44,14 @@ internal class DavUploader(
     private var partSize: Long? = null
 
     suspend fun upload(
-        target: DavFilePath,
-        mode: UploadMode,
-        length: Long,
-        modifiedAtEpochSeconds: Long?,
+        upload: DavUpload,
         open: () -> InputStream,
         mediaType: MediaType? = null,
-        uploadId: String,
         beforeAssembly: () -> Unit = {},
         onProgress: (Long, Long) -> Unit,
     ): WriteFileResult {
+        val length = upload.length
+        val mode = upload.mode
         val size = if (length > 0) serverPartSize() else 0L
         fun body(offset: Long, count: Long) =
             UploadRequestBody(
@@ -56,9 +62,9 @@ internal class DavUploader(
             ) { sent -> onProgress(offset + sent, length) }
         if (size <= 0 || (mode == UploadMode.Create && length <= size)) {
             return files.putFile(
-                target,
+                upload.target,
                 body(0, length),
-                modifiedAtEpochSeconds,
+                upload.modifiedAtEpochSeconds,
                 mode,
             )
         }
@@ -66,15 +72,7 @@ internal class DavUploader(
         if (mode is UploadMode.Replace && ']' in mode.expectedETag) {
             throw IllegalArgumentException("Unsupported destination ETag")
         }
-        return uploadInParts(
-            id = uploadId,
-            target = target,
-            length = length,
-            partSize = size,
-            part = ::body,
-            modifiedAtEpochSeconds = modifiedAtEpochSeconds,
-            mode = mode,
-        ) {
+        return uploadInParts(upload, size, ::body) {
             onProgress(length, length)
             beforeAssembly()
         }
@@ -82,26 +80,23 @@ internal class DavUploader(
 
     /** Reuse stored parts only if their sizes match the current layout. */
     private suspend fun uploadInParts(
-        id: String,
-        target: DavFilePath,
-        length: Long,
+        upload: DavUpload,
         partSize: Long,
         part: (offset: Long, size: Long) -> RequestBody,
-        modifiedAtEpochSeconds: Long?,
-        mode: UploadMode,
         onSent: () -> Unit,
     ): WriteFileResult {
+        val length = upload.length
         require(length > 0L && partSize > 0L)
         val count = ((length + partSize - 1) / partSize).toInt()
         fun size(number: Int) = minOf(partSize, length - (number - 1) * partSize)
-        val listed = uploads.parts(id)
+        val listed = uploads.parts(upload.id)
         fun sameLayout(parts: Map<Int, Long>) =
             parts.all { (number, bytes) -> number in 1..count && bytes == size(number) }
         val stored = if (listed != null && sameLayout(listed)) {
             listed
         } else {
-            if (listed != null) uploads.cancel(id)
-            uploads.start(id, target, mode)
+            if (listed != null) uploads.cancel(upload.id)
+            uploads.start(upload)
             emptyMap()
         }
 
@@ -112,8 +107,8 @@ internal class DavUploader(
         for (number in 1..count) {
             if (stored[number] == size(number)) continue
             val body = part((number - 1) * partSize, size(number))
-            if (!uploads.putPart(id, number, target, length, body)) {
-                uploads.cancel(id)
+            if (!uploads.putPart(upload, number, body)) {
+                uploads.cancel(upload.id)
                 lostUpload()
             }
         }
@@ -121,12 +116,12 @@ internal class DavUploader(
             onSent()
         } catch (error: IOException) {
             // The local source is no longer valid for assembly.
-            uploads.cancel(id)
+            uploads.cancel(upload.id)
             throw error
         }
         currentCoroutineContext().ensureActive()
-        val result = uploads.finish(id, target, length, modifiedAtEpochSeconds, mode)
-        if (result !is WriteFileResult.Written) uploads.cancel(id)
+        val result = uploads.finish(upload)
+        if (result !is WriteFileResult.Written) uploads.cancel(upload.id)
         return result ?: lostUpload()
     }
 
