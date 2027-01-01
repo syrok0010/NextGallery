@@ -1,5 +1,7 @@
 package com.syrok0010.nextgallery.app.ui
 
+import com.syrok0010.nextgallery.core.operation.Operation
+import com.syrok0010.nextgallery.core.operation.OperationState
 import android.text.format.Formatter
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
@@ -67,6 +69,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.syrok0010.nextgallery.R
+import com.syrok0010.nextgallery.core.operation.OperationSummary
 import com.syrok0010.nextgallery.core.ui.asString
 import com.syrok0010.nextgallery.feature.images.LocalThumbnail
 import com.syrok0010.nextgallery.feature.download.MediaDownloadSource
@@ -155,10 +158,11 @@ internal fun OperationsScreen(
             items(ordered, key = { it.key }) { row ->
                 val modifier = Modifier.animateItem(placementSpec = moveSpec)
                 when (row) {
-                    is OperationEntry -> ActivityCard(row, modifier)
+                    is OperationSummary -> ActivityCard(row, modifier)
                     is TransferEntry -> TransferRow(
                         row, uploads, downloads, row.key in moves.moving, modifier,
                     )
+                    else -> error("Unsupported operation: ${row::class.simpleName}")
                 }
             }
         }
@@ -166,7 +170,7 @@ internal fun OperationsScreen(
 }
 
 @Composable
-private fun ActivityCard(entry: OperationEntry, modifier: Modifier) {
+private fun ActivityCard(entry: OperationSummary, modifier: Modifier) {
     Surface(
         modifier = modifier.fillMaxWidth().padding(vertical = 4.dp),
         color = MaterialTheme.colorScheme.surfaceContainer,
@@ -239,7 +243,14 @@ private const val ROW_MOVE_MILLIS = 600
 
 @Composable
 private fun sectionTitle(section: OperationState, rows: List<Operation>): String {
-    val title = stringResource(section.title)
+    val title = stringResource(
+        when (section) {
+            OperationState.Attention -> R.string.uploads_section_attention
+            OperationState.Active -> R.string.operations_active
+            OperationState.Waiting -> R.string.uploads_section_waiting
+            OperationState.Done -> R.string.uploads_section_done
+        },
+    )
     if (section == OperationState.Active) return title
     var bytes = 0L
     for (row in rows) {

@@ -75,7 +75,7 @@ internal class UploadQueue(
     val result: StateFlow<UploadResult?> =
         rows.map(::uploadResult).stateIn(scope, SharingStarted.Eagerly, null)
     override val operations =
-        combine(activity, result, ::uploadOperationSnapshots)
+        combine(activity, result, ::uploadOperationSummaries)
             .stateIn(scope, SharingStarted.Eagerly, emptyList())
 
     init {

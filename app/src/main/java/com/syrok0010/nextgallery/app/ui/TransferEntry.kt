@@ -1,9 +1,11 @@
 package com.syrok0010.nextgallery.app.ui
 
+import com.syrok0010.nextgallery.core.operation.Operation
 import com.syrok0010.nextgallery.R
 import com.syrok0010.nextgallery.core.media.MediaAssetRef
 import com.syrok0010.nextgallery.core.media.MediaId
 import com.syrok0010.nextgallery.core.media.MediaItem
+import com.syrok0010.nextgallery.core.operation.OperationState
 import com.syrok0010.nextgallery.core.transfer.TransferActivity
 import com.syrok0010.nextgallery.core.ui.UiText
 import com.syrok0010.nextgallery.core.ui.uiText

@@ -8,8 +8,8 @@ import com.syrok0010.nextgallery.core.media.MediaSourceIdentity
 import com.syrok0010.nextgallery.core.media.hasLocalCopy
 import com.syrok0010.nextgallery.core.network.memories.MediaStreamBody
 import com.syrok0010.nextgallery.core.network.memories.MemoriesStreamHttpException
-import com.syrok0010.nextgallery.core.operation.OperationStatusSnapshot
 import com.syrok0010.nextgallery.core.operation.OperationStatusSource
+import com.syrok0010.nextgallery.core.operation.OperationSummary
 import com.syrok0010.nextgallery.core.transfer.EnqueueResult
 import com.syrok0010.nextgallery.core.transfer.TransferActivity
 import com.syrok0010.nextgallery.core.transfer.sampleTransferProgress
@@ -87,8 +87,8 @@ internal class MediaDownloadRepository(
     val result: StateFlow<DownloadResult?> =
         rows.map(::downloadResult).stateIn(scope, SharingStarted.Eagerly, null)
 
-    override val operations: StateFlow<List<OperationStatusSnapshot>> =
-        combine(activity, result, ::downloadOperationSnapshots)
+    override val operations: StateFlow<List<OperationSummary>> =
+        combine(activity, result, ::downloadOperationSummaries)
             .stateIn(scope, SharingStarted.Eagerly, emptyList())
 
     init {

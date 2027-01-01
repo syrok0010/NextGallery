@@ -9,6 +9,7 @@ import com.syrok0010.nextgallery.core.media.localCopy
 import com.syrok0010.nextgallery.core.media.remoteCopy
 import com.syrok0010.nextgallery.core.network.dav.DavFilePath
 import com.syrok0010.nextgallery.core.network.memories.MemoriesPhotoDto
+import com.syrok0010.nextgallery.core.operation.OperationState
 import com.syrok0010.nextgallery.core.session.AccountCredentials
 import com.syrok0010.nextgallery.core.transfer.EnqueueResult
 import com.syrok0010.nextgallery.feature.library.LocalLibraryStatus
@@ -168,7 +169,7 @@ class AlbumsTest {
                 requireNotNull(albums.prepareAddition(listOf(first.mediaId))),
             ),
         )
-        albums.operations.first { it.singleOrNull()?.running == false }
+        albums.operations.first { it.singleOrNull()?.state == OperationState.Done }
         while (refreshes.get() == initial) delay(10)
         assertEquals(0, reads.get())
     }
@@ -402,7 +403,7 @@ class AlbumsTest {
         )
         val initial = refreshes.get()
         assertTrue(albums.removeMembers(album, "album", setOf(first.mediaId)))
-        albums.operations.first { it.singleOrNull()?.running == false }
+        albums.operations.first { it.singleOrNull()?.state == OperationState.Done }
         while (refreshes.get() == initial) delay(10)
         assertEquals(0, reads.get())
     }
@@ -457,10 +458,10 @@ class AlbumsTest {
             ),
         )
         assertTrue(albums.removeMembers(album, "album", setOf(second.mediaId)))
-        albums.operations.first { ops -> ops.size == 2 && ops.all { !it.running } }
+        albums.operations.first { ops -> ops.size == 2 && ops.none { it.state == OperationState.Active } }
         albums.consumeSucceeded()
         val remaining = albums.operations.first { it.size == 1 }.single()
-        assertTrue(remaining.failed)
+        assertEquals(OperationState.Attention, remaining.state)
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)

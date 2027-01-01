@@ -4,7 +4,8 @@ import com.syrok0010.nextgallery.R
 import com.syrok0010.nextgallery.core.media.MediaId
 import com.syrok0010.nextgallery.core.media.TransferProgress
 import com.syrok0010.nextgallery.core.operation.OperationKind
-import com.syrok0010.nextgallery.core.operation.OperationStatusSnapshot
+import com.syrok0010.nextgallery.core.operation.OperationState
+import com.syrok0010.nextgallery.core.operation.OperationSummary
 import com.syrok0010.nextgallery.core.transfer.TransferActivity
 import com.syrok0010.nextgallery.core.ui.UiText
 import com.syrok0010.nextgallery.core.ui.pluralText
@@ -88,14 +89,14 @@ internal fun UploadResult.details(): List<UiText> =
         if (conflicts > 0) add(pluralText(R.plurals.upload_name_taken, conflicts, conflicts))
     }
 
-internal fun uploadOperationSnapshots(
+internal fun uploadOperationSummaries(
     activity: TransferActivity?,
     result: UploadResult?,
-): List<OperationStatusSnapshot> =
+): List<OperationSummary> =
     buildList {
         activity?.let { running ->
             add(
-                running.toOperationSnapshot(
+                running.toOperationSummary(
                     kind = OperationKind.Upload,
                     title = uiText(R.string.upload_progress, running.currentItem, running.total),
                 ),
@@ -103,11 +104,11 @@ internal fun uploadOperationSnapshots(
         }
         result?.let { done ->
             add(
-                OperationStatusSnapshot(
+                OperationSummary(
                     kind = OperationKind.Upload,
                     title = done.title(),
                     details = done.details(),
-                    failed = done.failed,
+                    state = if (done.failed) OperationState.Attention else OperationState.Done,
                 ),
             )
         }

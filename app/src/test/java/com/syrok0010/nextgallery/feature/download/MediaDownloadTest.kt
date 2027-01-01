@@ -1,6 +1,7 @@
 package com.syrok0010.nextgallery.feature.download
 
 import com.syrok0010.nextgallery.app.library.MediaLibraryStore
+import com.syrok0010.nextgallery.core.operation.OperationState
 import com.syrok0010.nextgallery.core.transfer.EnqueueResult
 
 import com.syrok0010.nextgallery.core.media.MediaAssetRef
@@ -409,7 +410,7 @@ class MediaDownloadTest {
                 )
                 val drainJob = async(Dispatchers.Default) { repository.drain() }
                 val runningSnapshots = withTimeout(5_000) {
-                    repository.operations.first { list -> list.any { it.running } }
+                    repository.operations.first { list -> list.any { it.state == OperationState.Active } }
                 }
                 assertEquals(OperationKind.Download, runningSnapshots.single().kind)
                 assertEquals(listOf(mediaId), runningSnapshots.single().media.map { it.mediaId })
@@ -418,10 +419,10 @@ class MediaDownloadTest {
                 assertFalse(drainJob.await())
                 val doneSnapshots = withTimeout(5_000) {
                     repository.operations.first { list ->
-                        list.isNotEmpty() && list.none { it.running }
+                        list.isNotEmpty() && list.none { it.state == OperationState.Active }
                     }
                 }
-                assertFalse(doneSnapshots.single().failed)
+                assertEquals(OperationState.Done, doneSnapshots.single().state)
                 repository.consumeSucceeded()
                 assertTrue(
                     withTimeout(5_000) { repository.operations.first { it.isEmpty() } }.isEmpty(),

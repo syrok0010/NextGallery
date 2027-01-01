@@ -9,8 +9,9 @@ import com.syrok0010.nextgallery.core.media.MediaSourceIdentity
 import com.syrok0010.nextgallery.core.media.localCopy
 import com.syrok0010.nextgallery.core.operation.OperationKind
 import com.syrok0010.nextgallery.core.operation.OperationMediaActivity
-import com.syrok0010.nextgallery.core.operation.OperationStatusSnapshot
+import com.syrok0010.nextgallery.core.operation.OperationState
 import com.syrok0010.nextgallery.core.operation.OperationStatusSource
+import com.syrok0010.nextgallery.core.operation.OperationSummary
 import com.syrok0010.nextgallery.core.session.AccountCredentials
 import com.syrok0010.nextgallery.core.ui.UiText
 import com.syrok0010.nextgallery.core.ui.uiText
@@ -192,7 +193,7 @@ internal class MediaDeletionRepository(
     private val mutableState = MutableStateFlow(DeletionState())
     val state = mutableState.asStateFlow()
     override val operations = state
-        .map(::deletionOperationSnapshots)
+        .map(::deletionOperationSummaries)
         .stateIn(scope, SharingStarted.Eagerly, emptyList())
     private val deletionMutex = Mutex()
 
@@ -394,12 +395,12 @@ internal class MediaDeletionRepository(
 private fun <T> List<T>.withoutOnce(ids: List<T>): List<T> =
     toMutableList().apply { ids.forEach { remove(it) } }
 
-private fun deletionOperationSnapshots(
+private fun deletionOperationSummaries(
     state: DeletionState,
-): List<OperationStatusSnapshot> = buildList {
+): List<OperationSummary> = buildList {
     state.running?.let {
         add(
-            OperationStatusSnapshot(
+            OperationSummary(
                 kind = OperationKind.Delete,
                 title = if (it.total == 0) {
                     com.syrok0010.nextgallery.core.ui.uiText(R.string.delete_progress_phone)
@@ -410,7 +411,7 @@ private fun deletionOperationSnapshots(
                         it.total,
                     )
                 },
-                running = true,
+                state = OperationState.Active,
                 progress = if (it.total == 0) null else it.processed.toFloat() / it.total,
                 media = it.mediaIds.map { OperationMediaActivity(it) },
             ),
@@ -420,13 +421,13 @@ private fun deletionOperationSnapshots(
         val lines = mediaDeletionMessage(it)
         if (lines.isNotEmpty()) {
             add(
-                OperationStatusSnapshot(
+                OperationSummary(
                     kind = OperationKind.Delete,
                     title = com.syrok0010.nextgallery.core.ui.uiText(
                         if (it.failed) R.string.delete_done_with_errors else R.string.delete_done,
                     ),
                     details = lines,
-                    failed = it.failed,
+                    state = if (it.failed) OperationState.Attention else OperationState.Done,
                 ),
             )
         }

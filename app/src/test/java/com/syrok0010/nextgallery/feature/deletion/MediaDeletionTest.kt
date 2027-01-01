@@ -9,6 +9,7 @@ import com.syrok0010.nextgallery.core.media.MediaItem
 import com.syrok0010.nextgallery.core.media.MediaSourceIdentity
 import com.syrok0010.nextgallery.core.network.NextcloudFixture
 import com.syrok0010.nextgallery.core.network.Recorded
+import com.syrok0010.nextgallery.core.operation.OperationState
 import com.syrok0010.nextgallery.core.session.AccountCredentials
 import com.syrok0010.nextgallery.core.session.CredentialsStore
 import com.syrok0010.nextgallery.core.session.SessionStore
@@ -389,7 +390,7 @@ class MediaDeletionTest {
 
             // A running operation keeps logout, which ends the process, disabled.
             val shown = withTimeout(5_000) { repository.operations.first { it.isNotEmpty() } }.single()
-            assertTrue(shown.running)
+            assertEquals(OperationState.Active, shown.state)
             assertEquals("delete_progress_phone", resourceName(shown.title))
             assertEquals(listOf(MediaId("phone-5")), shown.media.map { it.mediaId })
             checked.countDown()

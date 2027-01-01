@@ -2,8 +2,8 @@ package com.syrok0010.nextgallery.feature.albums
 
 import androidx.annotation.MainThread
 import com.syrok0010.nextgallery.core.media.MediaId
-import com.syrok0010.nextgallery.core.operation.OperationStatusSnapshot
 import com.syrok0010.nextgallery.core.operation.OperationStatusSource
+import com.syrok0010.nextgallery.core.operation.OperationSummary
 import com.syrok0010.nextgallery.core.session.AccountCredentials
 import com.syrok0010.nextgallery.core.transfer.EnqueueResult
 import com.syrok0010.nextgallery.feature.collection.toMediaSlots
@@ -92,9 +92,9 @@ internal class Albums(
     val removing: StateFlow<Boolean> = removalState
         .map { it is AlbumRemovalState.Running }
         .stateIn(scope, SharingStarted.Eagerly, false)
-    override val operations: StateFlow<List<OperationStatusSnapshot>> = combine(
-        additionState.map(::albumOperationSnapshots),
-        removalState.map(::removalOperationSnapshots),
+    override val operations: StateFlow<List<OperationSummary>> = combine(
+        additionState.map(::albumOperationSummaries),
+        removalState.map(::removalOperationSummaries),
     ) { add, remove -> add + remove }
         .stateIn(scope, SharingStarted.Eagerly, emptyList())
 

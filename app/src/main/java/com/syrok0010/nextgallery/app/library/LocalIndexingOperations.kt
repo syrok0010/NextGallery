@@ -2,8 +2,9 @@ package com.syrok0010.nextgallery.app.library
 
 import com.syrok0010.nextgallery.R
 import com.syrok0010.nextgallery.core.operation.OperationKind
-import com.syrok0010.nextgallery.core.operation.OperationStatusSnapshot
+import com.syrok0010.nextgallery.core.operation.OperationState
 import com.syrok0010.nextgallery.core.operation.OperationStatusSource
+import com.syrok0010.nextgallery.core.operation.OperationSummary
 import com.syrok0010.nextgallery.core.ui.uiText
 import com.syrok0010.nextgallery.feature.library.LocalLibraryStatus
 import kotlinx.coroutines.CoroutineScope
@@ -26,10 +27,10 @@ internal class LocalIndexingOperations(
         .map { it.operationVisibility() }
         .distinctUntilChanged()
         .transformLatest { visibility ->
-            if (visibility != Visibility.Immediate) emit(emptyList<OperationStatusSnapshot>())
+            if (visibility != Visibility.Immediate) emit(emptyList<OperationSummary>())
             if (visibility == Visibility.Hidden) return@transformLatest
             if (visibility == Visibility.Delayed) delay(REINDEX_PILL_DELAY_MILLIS)
-            emitAll(localStatus.map { it.toOperationSnapshots() })
+            emitAll(localStatus.map { it.toOperationSummaries() })
         }.stateIn(scope, SharingStarted.Eagerly, emptyList())
 
     override fun consumeSucceeded() {}
@@ -48,7 +49,7 @@ private fun LocalLibraryStatus.operationVisibility(): Visibility =
 
 private const val REINDEX_PILL_DELAY_MILLIS = 600L
 
-private fun LocalLibraryStatus.toOperationSnapshots(): List<OperationStatusSnapshot> {
+private fun LocalLibraryStatus.toOperationSummaries(): List<OperationSummary> {
     if (!hasAccess || !loading) return emptyList()
     val indexed = progress?.indexedCount ?: 0
     val total = progress?.totalCount ?: 0
@@ -66,11 +67,11 @@ private fun LocalLibraryStatus.toOperationSnapshots(): List<OperationStatusSnaps
         emptyList()
     }
     return listOf(
-        OperationStatusSnapshot(
+        OperationSummary(
             kind = OperationKind.LocalIndexing,
             title = title,
             details = details,
-            running = true,
+            state = OperationState.Active,
             progress = fraction,
             blocksLogout = false,
         ),

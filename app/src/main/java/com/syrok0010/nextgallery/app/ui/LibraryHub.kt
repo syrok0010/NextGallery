@@ -54,13 +54,13 @@ internal fun LibraryHub(
     onRefresh: () -> Unit,
     onLogout: () -> Unit,
     logoutEnabled: Boolean,
-    operationSummary: OperationSummary = OperationSummary(),
+    operationIndicator: OperationIndicator = OperationIndicator(),
 ) {
     if (!visible) return
     BackHandler(enabled = true, onBack = onDismiss)
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
-    val hasOperationError = operationSummary.error
-    val hasOperationActivity = operationSummary.active
+    val hasOperationError = operationIndicator.error
+    val hasOperationActivity = operationIndicator.active
     Box(
         Modifier
             .fillMaxSize()

@@ -27,8 +27,9 @@ import com.syrok0010.nextgallery.core.media.MediaItem
 import com.syrok0010.nextgallery.core.media.TransferProgress
 import com.syrok0010.nextgallery.core.network.dav.DavFilePath
 import com.syrok0010.nextgallery.core.operation.OperationKind
-import com.syrok0010.nextgallery.core.operation.OperationStatusSnapshot
+import com.syrok0010.nextgallery.core.operation.OperationState
 import com.syrok0010.nextgallery.core.operation.OperationStatusSource
+import com.syrok0010.nextgallery.core.operation.OperationSummary
 import com.syrok0010.nextgallery.core.phone.PhoneVersion
 import com.syrok0010.nextgallery.core.session.AccountCredentials
 import com.syrok0010.nextgallery.core.session.CredentialsStore
@@ -106,7 +107,7 @@ class UploadsScreenSectionsTest {
         }
 
     @Test fun libraryWorkShowsWithoutTransfersAndDoesNotDuplicateTransferSummaries() {
-        val indexing = OperationStatusSnapshot(OperationKind.LocalIndexing, uiText(R.string.local_indexing_reindexing), running = true)
+        val indexing = OperationSummary(OperationKind.LocalIndexing, uiText(R.string.local_indexing_reindexing), state = OperationState.Active)
         val upload = indexing.copy(kind = OperationKind.Upload, title = uiText(R.string.transfer_to_cloud))
         val status = OperationStatus(emptyList(), mutableStateOf(listOf(indexing, upload)))
         rule.setContent {
@@ -119,13 +120,13 @@ class UploadsScreenSectionsTest {
     }
 
     @Test fun libraryAndFileResultsShareHeadingsAndOnlySuccessesAreCleared() {
-        val failed = OperationStatusSnapshot(
-            OperationKind.RemoveFromAlbum, uiText(R.string.album_contents_error), failed = true,
+        val failed = OperationSummary(
+            OperationKind.RemoveFromAlbum, uiText(R.string.album_contents_error), state = OperationState.Attention,
         )
-        val done = OperationStatusSnapshot(OperationKind.AddToAlbum, uiText(R.string.album_add_done, "Trip", 1))
+        val done = OperationSummary(OperationKind.AddToAlbum, uiText(R.string.album_add_done, "Trip", 1), OperationState.Done)
         val source = object : OperationStatusSource {
             override val operations = MutableStateFlow(listOf(failed, done))
-            override fun consumeSucceeded() { operations.value = operations.value.filter { it.failed } }
+            override fun consumeSucceeded() { operations.value = operations.value.filter { it.state == OperationState.Attention } }
             override fun consumeAll() = error("An error still needs attention")
         }
         val downloads = FakeMediaDownloadSource(

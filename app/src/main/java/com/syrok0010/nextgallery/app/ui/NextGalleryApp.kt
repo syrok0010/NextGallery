@@ -174,7 +174,7 @@ private fun AuthenticatedApp(navigator: AppNavigator, darkTheme: Boolean, onLogo
     var hubOpen by remember { mutableStateOf(false) }
     var refreshAction by remember { mutableStateOf<() -> Unit>({}) }
     val operations = rememberOperationStatus()
-    val operationSummary = operations.summary()
+    val operationIndicator = operations.indicator()
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     val showDock = !selectionMode &&
         page !is NextGalleryRoute.Album &&
@@ -327,7 +327,7 @@ private fun AuthenticatedApp(navigator: AppNavigator, darkTheme: Boolean, onLogo
                     }
                 },
                 logoutEnabled = !operations.running,
-                operationSummary = operationSummary,
+                operationIndicator = operationIndicator,
             )
             if (showDock) {
                 // Keep the dock above the hub scrim so the close toggle stays crisp and connected.

@@ -16,22 +16,22 @@ internal enum class OperationKind {
 
 internal data class OperationMediaActivity(val mediaId: MediaId, val progress: Float? = null)
 
-/** Presentation-neutral data published by one long-lived operation. */
-internal data class OperationStatusSnapshot(
+/** One summary for the status pill. The screen can display it directly or show its individual files. */
+internal data class OperationSummary(
     val kind: OperationKind,
     val title: UiText,
+    override val state: OperationState,
     val details: List<UiText> = emptyList(),
-    val running: Boolean = false,
-    val progress: Float? = null,
-    val failed: Boolean = false,
-    /** Whether an in-flight snapshot blocks logging out from the app menu. */
+    override val progress: Float? = null,
     val blocksLogout: Boolean = true,
     val media: List<OperationMediaActivity> = emptyList(),
-)
+) : Operation {
+    override val key = "summary:$kind"
+}
 
 /** A source owns its state machine; the app status surface only aggregates its snapshots. */
 internal interface OperationStatusSource {
-    val operations: StateFlow<List<OperationStatusSnapshot>>
+    val operations: StateFlow<List<OperationSummary>>
 
     fun consumeSucceeded()
 

@@ -85,7 +85,7 @@ class UploadSavingTest {
 
     private fun tileTransferProgress(progress: TransferProgress): Float? {
         val activity = uploadActivity(listOf(job), setOf("job"), progress)
-        val upload = uploadOperationSnapshots(activity, result = null).single()
+        val upload = uploadOperationSummaries(activity, result = null).single()
         return upload.media.single().progress
     }
 }

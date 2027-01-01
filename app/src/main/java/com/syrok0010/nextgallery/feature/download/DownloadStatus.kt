@@ -4,7 +4,8 @@ import com.syrok0010.nextgallery.R
 import com.syrok0010.nextgallery.core.media.MediaId
 import com.syrok0010.nextgallery.core.media.TransferProgress
 import com.syrok0010.nextgallery.core.operation.OperationKind
-import com.syrok0010.nextgallery.core.operation.OperationStatusSnapshot
+import com.syrok0010.nextgallery.core.operation.OperationState
+import com.syrok0010.nextgallery.core.operation.OperationSummary
 import com.syrok0010.nextgallery.core.transfer.TransferActivity
 import com.syrok0010.nextgallery.core.ui.UiText
 import com.syrok0010.nextgallery.core.ui.uiText
@@ -54,14 +55,14 @@ internal fun DownloadResult.title(): UiText =
 internal fun DownloadResult.details(): List<UiText> =
     if (hasErrors) mediaDownloadDetails(this) else emptyList()
 
-internal fun downloadOperationSnapshots(
+internal fun downloadOperationSummaries(
     activity: TransferActivity?,
     result: DownloadResult?,
-): List<OperationStatusSnapshot> =
+): List<OperationSummary> =
     buildList {
         activity?.let { running ->
             add(
-                running.toOperationSnapshot(
+                running.toOperationSummary(
                     kind = OperationKind.Download,
                     title = uiText(R.string.download_progress, running.currentItem, running.total),
                 ),
@@ -69,11 +70,11 @@ internal fun downloadOperationSnapshots(
         }
         result?.let { done ->
             add(
-                OperationStatusSnapshot(
+                OperationSummary(
                     kind = OperationKind.Download,
                     title = done.title(),
                     details = done.details(),
-                    failed = done.hasErrors,
+                    state = if (done.hasErrors) OperationState.Attention else OperationState.Done,
                 ),
             )
         }
