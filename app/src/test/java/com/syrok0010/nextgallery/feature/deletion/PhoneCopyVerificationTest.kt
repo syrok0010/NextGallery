@@ -24,12 +24,18 @@ class PhoneCopyVerificationTest {
     private val local = DeletionTarget(MediaIdentity(MediaId("local-only"), "local"), DeletionScope.PhoneOnly, isVideo = false)
 
     private val batch = targets(photos)
+    private fun assertChecked(result: VerificationResult, accepted: List<DeletionTarget>, rejected: List<DeletionTarget>, reason: CopyProblem) {
+        result as Completed
+        assertEquals(accepted, result.targets)
+        assertEquals(rejected, result.issues.map { it.target })
+        assertEquals(List(rejected.size) { reason }, result.issues.map { it.problem })
+    }
     private var modified = false
     private var second = "abc"
     private val redactedReads = mutableListOf<String>()
     private var redacted: String? = null
     private val phone = object : PhoneFiles {
-        override fun originalLength(uri: String): Long = error("Verification uses the queried size")
+        override fun originalLength(uri: String): Long = 3
         override fun version(uri: String) = PhoneVersion(3, 10, if (modified && uri == "first") 2 else 1)
 
         override fun openOriginal(uri: String) = (if (uri == "second") second else "abc").byteInputStream()
@@ -54,7 +60,7 @@ class PhoneCopyVerificationTest {
     @Test fun onlyTwoSearchesAndOneConditionalPatchPerFile() = runBlocking {
         server().use {
             val progress = mutableListOf<Int>()
-            assertEquals(Completed(batch), VerifyPhoneCopies(it.client, phone).verify(batch, progress::add))
+            assertEquals(batch, (VerifyPhoneCopies(it.client, phone).verify(batch, progress::add) as Completed).targets)
             assertEquals(listOf(1, 2, 3), progress)
             assertEquals(listOf("SEARCH", "PATCH", "PATCH", "PATCH", "SEARCH"), it.requests.map { r -> r.method })
             assertEquals(listOf("42", "43", "44"), it.requests.filter { r -> r.method == "PATCH" }.map { r -> r.target.substringAfterLast('/') })
@@ -66,7 +72,7 @@ class PhoneCopyVerificationTest {
         val ids = (1L..100L).toList()
         val hundred = targets(ids.associateBy { "photo-$it" })
         server(before = ids, after = ids.reversed()).use {
-            assertEquals(Completed(hundred), VerifyPhoneCopies(it.client, phone).verify(hundred) {})
+            assertEquals(hundred, (VerifyPhoneCopies(it.client, phone).verify(hundred) {} as Completed).targets)
             assertEquals(102, it.requests.size)
             assertEquals(2, it.requests.count { r -> r.method == "SEARCH" })
             assertEquals(100, it.requests.count { r -> r.method == "PATCH" })
@@ -78,7 +84,7 @@ class PhoneCopyVerificationTest {
         redacted = "abc"
         server().use {
             val result = VerifyPhoneCopies(it.client, phone).verify(batch) {}
-            assertEquals(Completed(targets(photos - "second"), SkippedCopies(1, redacted = 1)), result)
+            assertChecked(result, targets(photos - "second"), listOf(batch[1]), CopyProblem.Redacted)
             assertEquals(listOf("second"), redactedReads)
             assertEquals(listOf("SEARCH", "PATCH", "PATCH", "PATCH", "SEARCH"), it.requests.map { r -> r.method })
         }
@@ -90,7 +96,7 @@ class PhoneCopyVerificationTest {
             redacted = alternate
             server().use {
                 val result = VerifyPhoneCopies(it.client, phone).verify(batch) {}
-                assertEquals(Completed(targets(photos - "second"), SkippedCopies(1, different = 1)), result)
+                assertChecked(result, targets(photos - "second"), listOf(batch[1]), CopyProblem.Different)
             }
         }
     }
@@ -100,7 +106,7 @@ class PhoneCopyVerificationTest {
         redacted = "abc"
         server().use {
             val result = VerifyPhoneCopies(it.client, phone).verify(batch) {}
-            assertEquals(Completed(targets(photos - "second"), SkippedCopies(1, unreadable = 1)), result)
+            assertChecked(result, targets(photos - "second"), listOf(batch[1]), CopyProblem.Unreadable)
             assertEquals(emptyList<String>(), redactedReads)
             assertEquals(2, it.requests.count { r -> r.method == "PATCH" })
         }
@@ -113,7 +119,7 @@ class PhoneCopyVerificationTest {
         }
         server().use {
             val result = VerifyPhoneCopies(it.client, larger).verify(batch) {}
-            assertEquals(Completed(emptyList(), SkippedCopies(3, different = 3)), result)
+            assertChecked(result, emptyList(), batch, CopyProblem.Different)
             assertEquals(listOf("SEARCH"), it.requests.map { r -> r.method })
             assertEquals(emptyList<String>(), redactedReads)
         }
@@ -124,7 +130,7 @@ class PhoneCopyVerificationTest {
         val video = batch[1].copy(isVideo = true)
         server().use {
             val result = VerifyPhoneCopies(it.client, phone).verify(listOf(video)) {}
-            assertEquals(Completed(emptyList(), SkippedCopies(1, different = 1)), result)
+            assertChecked(result, emptyList(), listOf(video), CopyProblem.Different)
             assertEquals(emptyList<String>(), redactedReads)
         }
     }
@@ -132,7 +138,7 @@ class PhoneCopyVerificationTest {
     @Test fun perFileDenialOrReplacementDoesNotBlockLaterFiles() = runBlocking {
         for (status in listOf(403, 404, 412)) {
             server(secondPatch = status).use {
-                assertEquals(Completed(targets(photos - "second"), SkippedCopies(1)), VerifyPhoneCopies(it.client, phone).verify(batch) {})
+                assertChecked(VerifyPhoneCopies(it.client, phone).verify(batch) {}, targets(photos - "second"), listOf(batch[1]), CopyProblem.Unverified)
             }
         }
     }
@@ -147,17 +153,17 @@ class PhoneCopyVerificationTest {
 
     @Test fun finalSearchExcludesChangedOrMissingFilesAndLocalGenerationIsCheckedLast() = runBlocking {
         server(after = listOf(43L, 42L), changeCloud = true).use {
-            assertEquals(Completed(targets(mapOf("second" to 43L)), SkippedCopies(2)), VerifyPhoneCopies(it.client, phone).verify(batch) {})
+            assertChecked(VerifyPhoneCopies(it.client, phone).verify(batch) {}, targets(mapOf("second" to 43L)), listOf(batch[0], batch[2]), CopyProblem.Unverified)
         }
         server().use {
             val matches = VerifyPhoneCopies(it.client, phone).verify(batch) { index -> if (index == 3) modified = true }
-            assertEquals(Completed(targets(photos - "first"), SkippedCopies(1)), matches)
+            assertChecked(matches, targets(photos - "first"), listOf(batch[0]), CopyProblem.Unverified)
         }
     }
 
     @Test fun missingAmbiguousAndUnrequestedIdsNeverAuthorizeAPatch() = runBlocking {
         server(before = listOf(99L, 43L, 43L)).use {
-            assertEquals(Completed(targets(emptyMap()), SkippedCopies(3)), VerifyPhoneCopies(it.client, phone).verify(batch) {})
+            assertChecked(VerifyPhoneCopies(it.client, phone).verify(batch) {}, targets(emptyMap()), batch, CopyProblem.Unverified)
             assertEquals(listOf("SEARCH"), it.requests.map { r -> r.method })
         }
     }
@@ -169,7 +175,7 @@ class PhoneCopyVerificationTest {
         )
         val mixed = batch + unpaired
         server(before = emptyList()).use {
-            assertEquals(Completed(unpaired, SkippedCopies(3)), VerifyPhoneCopies(it.client, phone).verify(mixed) {})
+            assertChecked(VerifyPhoneCopies(it.client, phone).verify(mixed) {}, unpaired, batch, CopyProblem.Unverified)
             assertEquals(listOf("SEARCH"), it.requests.map { r -> r.method })
         }
     }
@@ -185,7 +191,7 @@ class PhoneCopyVerificationTest {
         second = "abd"
         server().use {
             val result = VerifyPhoneCopies(it.client, phone).verify(mixed) {} as Completed
-            assertEquals(SkippedCopies(1, different = 1), result.skipped)
+            assertEquals(CopyProblem.Different, result.issues.single().problem)
             assertEquals(listOf(cloud, video, local), result.targets)
             assertEquals(listOf("content://media/external/video/media/4", "local"), result.targets.requestUris)
             assertEquals(listOf(70L), result.targets.cloudDeleteIds)
@@ -199,6 +205,17 @@ class PhoneCopyVerificationTest {
             val result = VerifyPhoneCopies(it.client, phone).verify(localBatch) { error("Unexpected progress") }
             assertEquals(Completed(localBatch), result)
             assertEquals(0, it.requests.size)
+        }
+    }
+
+    @Test fun resumingUsesOneFreshSearchAndRejectsChangedPhoneVersions() = runBlocking {
+        server().use {
+            val verify = VerifyPhoneCopies(it.client, phone)
+            val result = verify.verify(batch) {} as Completed
+            modified = true
+            val resumed = verify.verify(batch, result.verified) { error("Repeated hashing") } as Completed
+            assertEquals(batch.drop(1), resumed.targets)
+            assertEquals(listOf("SEARCH", "PATCH", "PATCH", "PATCH", "SEARCH", "SEARCH"), it.requests.map { r -> r.method })
         }
     }
 

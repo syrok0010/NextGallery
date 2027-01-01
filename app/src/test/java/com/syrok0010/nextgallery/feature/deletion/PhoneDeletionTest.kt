@@ -114,7 +114,10 @@ class PhoneDeletionTest {
         assertEquals(DeletionStep.Verify, batch.step)
         deletion.onVerificationResult(
             batch,
-            VerificationResult.Completed(accepted, SkippedCopies(1, redacted = 1)),
+            VerificationResult.Completed(
+                accepted,
+                listOf(CopyIssue(paired(2), CopyProblem.Redacted)),
+            ),
         )
         val checked = checkNotNull(deletion.state.value)
         assertEquals(DeletionStep.RequestDeletion, checked.step)
@@ -148,7 +151,10 @@ class PhoneDeletionTest {
         val batch = checkNotNull(deletion.state.value)
         deletion.onVerificationResult(
             batch,
-            VerificationResult.Completed(listOf(cloud), SkippedCopies(1)),
+            VerificationResult.Completed(
+                listOf(cloud),
+                listOf(CopyIssue(paired(1), CopyProblem.Unverified)),
+            ),
         )
         assertEquals(listOf(cloud), confirmed.single())
         assertEquals(listOf(DeletionNotice.Skipped(SkippedCopies(1))), notices)
@@ -181,7 +187,10 @@ class PhoneDeletionTest {
         val accepted = first.current.drop(1)
         deletion.onVerificationResult(
             first,
-            VerificationResult.Completed(accepted, SkippedCopies(1, redacted = 1)),
+            VerificationResult.Completed(
+                accepted,
+                listOf(CopyIssue(first.current.first(), CopyProblem.Redacted)),
+            ),
         )
         deletion.requestDeletion(checkNotNull(deletion.state.value)) {}
         val saved = Json.encodeToString(checkNotNull(deletion.state.value))
@@ -193,7 +202,10 @@ class PhoneDeletionTest {
         assertEquals(targets.takeLast(1), last.current)
         restored.onVerificationResult(
             last,
-            VerificationResult.Completed(emptyList(), SkippedCopies(1)),
+            VerificationResult.Completed(
+                emptyList(),
+                listOf(CopyIssue(last.current.single(), CopyProblem.Unverified)),
+            ),
         )
         assertEquals(accepted, confirmed.single())
         assertEquals(listOf(DeletionNotice.Skipped(SkippedCopies(2, redacted = 1))), notices)
@@ -209,7 +221,12 @@ class PhoneDeletionTest {
         assertEquals(first, batch.current)
         deletion.onVerificationResult(
             batch,
-            VerificationResult.Completed(listOf(cloud), SkippedCopies(MAX_MEDIASTORE_REQUEST)),
+            VerificationResult.Completed(
+                listOf(cloud),
+                first.dropLast(1).map {
+                    CopyIssue(it, CopyProblem.Unverified)
+                },
+            ),
         )
         assertEquals(listOf(cloud), confirmed.single())
         val next = checkNotNull(deletion.state.value)
