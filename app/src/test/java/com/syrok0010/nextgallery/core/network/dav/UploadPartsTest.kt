@@ -24,6 +24,9 @@ class UploadPartsTest {
                 assertTrue(move.headers.getValue("destination").endsWith("/remote.php/dav/files/anna/Photos/a.jpg"))
                 val writes = uploads.server.requests.filter { it.method in setOf("MKCOL", "PUT", "MOVE") }
                 assertTrue(writes.all { it.headers["destination"] == move.headers["destination"] })
+                assertNull(writes.first().headers["oc-total-length"])
+                assertTrue(writes.filter { it.method == "PUT" }.all { it.headers["oc-total-length"] == "10" })
+                assertTrue(writes.dropLast(1).all { it.headers["overwrite"] == null && it.headers["if"] == null })
             }
         }
 
@@ -136,8 +139,8 @@ class UploadPartsTest {
             }.use { server ->
                 val failure = runCatching {
                     server.uploader.upload(
-                        target, UploadMode.Replace(etag), phone.size.toLong(), null,
-                        open = { error("Unexpected read") }, uploadId = "job",
+                        DavUpload("job", target, phone.size.toLong(), null, UploadMode.Replace(etag)),
+                        open = { error("Unexpected read") },
                     ) { _, _ -> }
                 }.exceptionOrNull()
                 assertTrue(if (etag == "version") failure is IOException else failure is IllegalArgumentException)
@@ -155,12 +158,8 @@ class UploadPartsTest {
         open: () -> InputStream = { phone.inputStream() },
         onProgress: (Long, Long) -> Unit = { _, _ -> },
     ) = server.uploader.upload(
-        target = target,
-        mode = UploadMode.Create,
-        length = phone.size.toLong(),
-        modifiedAtEpochSeconds = modifiedAtEpochSeconds,
+        upload = DavUpload("job", target, phone.size.toLong(), modifiedAtEpochSeconds),
         open = open,
-        uploadId = "job",
         onProgress = onProgress,
     )
 
