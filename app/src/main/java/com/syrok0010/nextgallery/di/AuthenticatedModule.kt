@@ -181,6 +181,7 @@ internal fun authenticatedModule() =
                 Operations(
                     uploads = get(),
                     downloads = get(),
+                    deletions = get<MediaDeletionRepository>(),
                     library = get(),
                     permissions = get(),
                     indexing = get<LocalIndexingOperations>().visible,

@@ -11,6 +11,9 @@ import com.syrok0010.nextgallery.feature.albums.AlbumRemovalState
 import com.syrok0010.nextgallery.feature.albums.albumAdditionMessage
 import com.syrok0010.nextgallery.feature.albums.albumRemovalMessage
 import com.syrok0010.nextgallery.feature.albums.operationState
+import com.syrok0010.nextgallery.feature.deletion.DeletionHistory
+import com.syrok0010.nextgallery.feature.deletion.DeletionItem
+import com.syrok0010.nextgallery.feature.deletion.DeletionStage
 import com.syrok0010.nextgallery.feature.download.MediaDownloadSource
 import com.syrok0010.nextgallery.feature.library.LocalLibraryStatus
 import com.syrok0010.nextgallery.feature.library.MediaLibraryIndex
@@ -42,10 +45,22 @@ internal data class AlbumOperation(
     val details = lines.drop(1)
 }
 
+internal data class DeletionOperation(val jobId: String, val item: DeletionItem) : Operation {
+    override val key = "delete:$jobId:${item.target.identity.mediaId.value}"
+    override val progress: Float? = null
+    override val state get() = when (item.stage) {
+        DeletionStage.Waiting -> OperationState.Waiting
+        DeletionStage.Deleting -> OperationState.Active
+        DeletionStage.Failed -> OperationState.Attention
+        DeletionStage.Done -> OperationState.Done
+    }
+}
+
 /** Detailed rows are collected only while the operations screen is visible. */
 internal class Operations(
     val uploads: UploadQueue,
     val downloads: MediaDownloadSource,
+    val deletions: DeletionHistory,
     library: MediaLibraryIndex,
     permissions: LocalMediaPermissionCoordinator,
     indexing: Flow<LocalLibraryStatus?>,
@@ -80,11 +95,18 @@ internal class Operations(
         }
     }
 
+    private val deleted = deletions.state.map { state ->
+        state.jobs.flatMap { job ->
+            job.items.mapNotNull { if (it.dismissed) null else DeletionOperation(job.id, it) }
+        }
+    }
+
     val rows: Flow<List<Operation>> = combine(
         libraryWork,
+        deleted,
         outgoing,
         incoming,
-    ) { work, sent, received ->
-        work + sent + received
+    ) { work, jobs, sent, received ->
+        work + jobs + sent + received
     }.flowOn(Dispatchers.Default)
 }

@@ -1,5 +1,12 @@
 package com.syrok0010.nextgallery.feature.upload
 
+import com.syrok0010.nextgallery.core.media.MediaIdentity
+import com.syrok0010.nextgallery.feature.deletion.DeletionItem
+import com.syrok0010.nextgallery.feature.deletion.DeletionJob
+import com.syrok0010.nextgallery.feature.deletion.DeletionScope
+import com.syrok0010.nextgallery.feature.deletion.DeletionStage
+import com.syrok0010.nextgallery.feature.deletion.DeletionState
+import com.syrok0010.nextgallery.feature.deletion.DeletionTarget
 import kotlinx.coroutines.flow.flowOf
 import com.syrok0010.nextgallery.feature.albums.AlbumAdditionState
 import com.syrok0010.nextgallery.feature.albums.AlbumAddResult
@@ -162,6 +169,23 @@ class UploadsScreenSectionsTest {
         assertEquals(listOf(failed), source.operations.value)
         assertEquals(listOf("b"), downloads.entries.value.map { it.id })
         rule.onNodeWithText(heading(R.string.uploads_section_attention)).assertIsDisplayed()
+    }
+
+    @Test fun queuedDeletionHasNoTransferActionsAndFailureDismissesOnlyItsOwnJob() {
+        val id = MediaId("lake")
+        val target = DeletionTarget(MediaIdentity(id, null, 1L), DeletionScope.CloudOnly, isVideo = false)
+        val waiting = DeletionItem(target, "Lake.jpg")
+        val history = TestDeletionHistory(DeletionState(jobs = listOf(
+            DeletionJob("first", listOf(waiting.copy(stage = DeletionStage.Failed)), finished = true),
+            DeletionJob("second", listOf(waiting)),
+        )))
+        rule.setContent {
+            MediaTestContext { MaterialTheme { TestOperationsScreen(queue, deletions = history) } }
+        }
+        rule.onNodeWithText(string(R.string.deletion_queued)).assertIsDisplayed()
+        rule.onNodeWithText(string(R.string.uploads_cancel_all)).assertDoesNotExist()
+        rule.onNodeWithText(context.getString(android.R.string.ok)).performClick()
+        assertEquals(listOf("first" to id), history.dismissed)
     }
 
     @Test fun simultaneousTransfersShowBothDirectionsAndDispatchDownloadActions() = runBlocking {

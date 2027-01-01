@@ -210,7 +210,7 @@ class MediaDeletionTest {
                 repository.delete(listOf(localTarget(8), localTarget(9), cloudTarget(1), cloudTarget(3)))
                 // Queued behind the first; its result adds to the one not shown yet.
                 repository.delete(listOf(cloudTarget(2)))
-                withTimeout(5_000) { repository.state.first { it.running == null } }
+                withTimeout(5_000) { repository.state.first { it.pending.isEmpty() } }
                 assertEquals(
                     DeletionResult(
                         phoneTrashed = 1,
@@ -219,7 +219,13 @@ class MediaDeletionTest {
                     ),
                     repository.state.value.unseen,
                 )
-                assertEquals("progress ends with the queue", null, repository.state.value.running)
+                assertEquals("progress ends with the queue", emptyList<DeletionJob>(), repository.state.value.pending)
+                val items = repository.state.value.jobs.flatMap { it.items }
+                assertEquals(listOf(DeletionStage.Failed, DeletionStage.Done, DeletionStage.Done,
+                    DeletionStage.Failed, DeletionStage.Done), items.map { it.stage })
+                repository.clearFinished()
+                assertEquals(listOf(MediaId("phone-8"), MediaId("m3")),
+                    repository.state.value.jobs.flatMap { it.items }.filterNot { it.dismissed }.map { it.target.identity.mediaId })
                 repository.consume()
                 assertEquals(null, repository.state.value.unseen)
                 repository.delete(listOf(cloudTarget(1)))
@@ -255,7 +261,7 @@ class MediaDeletionTest {
             )
             repository.delete(listOf(cloudTarget(1), cloudTarget(3)))
             repository.delete(listOf(localTarget(5), localTarget(7)))
-            withTimeout(5_000) { repository.state.first { it.running == null } }
+            withTimeout(5_000) { repository.state.first { it.pending.isEmpty() } }
 
             // The phone file uploaded again links to the new copy; a copy still on the server stays.
             assertEquals(true, identities.link(cloudDeleted, memories(11)))
@@ -312,17 +318,17 @@ class MediaDeletionTest {
                 repository.delete(
                     listOf(DeletionTarget(MediaIdentity(MediaId("m2"), phone(8).uri, 2), DeletionScope.Everywhere, isVideo = false)),
                 )
-                assertEquals(
-                    DeletionProgress(
-                        queued = listOf(MediaId("m1"), MediaId("m3"), MediaId("m2")),
-                        total = 3,
-                        processed = 0,
-                        requests = 2,
-                    ),
-                    repository.state.value.running,
-                )
+                val jobs = withTimeout(5_000) {
+                    repository.state.first { state ->
+                        state.pending.first().items.all { it.stage == DeletionStage.Deleting }
+                    }
+                }.pending
+                assertEquals(listOf(MediaId("m1"), MediaId("m3")), jobs.first().items.map { it.target.identity.mediaId })
+                assertEquals(MediaId("m2"), jobs.last().items.single().target.identity.mediaId)
+                assertEquals(DeletionStage.Waiting, jobs.last().items.single().stage)
+                assertTrue(jobs.first().id != jobs.last().id)
                 release.countDown()
-                withTimeout(5_000) { repository.state.first { it.running == null } }
+                withTimeout(5_000) { repository.state.first { it.pending.isEmpty() } }
                 assertEquals(
                     DeletionResult(phoneTrashed = 1, cloud = CloudDeleteResult(deleted = 2, failed = 1)),
                     repository.state.value.unseen,
@@ -355,12 +361,12 @@ class MediaDeletionTest {
             repository.delete(listOf(cloudTarget(1)))
             repository.delete(listOf(cloudTarget(1)))
             gates[0].countDown()
-            withTimeout(5_000) { repository.state.first { it.running?.requests == 1 } }
+            withTimeout(5_000) { repository.state.first { it.pending.size == 1 } }
 
-            assertEquals(setOf(MediaId("m1")), repository.state.value.running?.mediaIds)
+            assertEquals(setOf(MediaId("m1")), repository.state.value.pending.single().items.map { it.target.identity.mediaId }.toSet())
             gates[1].countDown()
-            withTimeout(5_000) { repository.state.first { it.running == null } }
-            assertEquals(null, repository.state.value.running)
+            withTimeout(5_000) { repository.state.first { it.pending.isEmpty() } }
+            assertEquals(emptyList<DeletionJob>(), repository.state.value.pending)
         } finally {
             gates.forEach { it.countDown() }
             scope.cancel()
@@ -394,8 +400,8 @@ class MediaDeletionTest {
             assertEquals("delete_progress_phone", resourceName(shown.title))
             assertEquals(listOf(MediaId("phone-5")), shown.media.map { it.mediaId })
             checked.countDown()
-            withTimeout(5_000) { repository.state.first { it.running == null } }
-            assertEquals(null, repository.state.value.running)
+            withTimeout(5_000) { repository.state.first { it.pending.isEmpty() } }
+            assertEquals(emptyList<DeletionJob>(), repository.state.value.pending)
         } finally {
             checked.countDown()
             scope.cancel()
@@ -422,8 +428,8 @@ class MediaDeletionTest {
             }
             assertEquals(1, result.phoneTrashed)
             assertEquals(setOf(phone(5).uri), updates.local)
-            withTimeout(5_000) { repository.state.first { it.running == null } }
-            assertEquals(null, repository.state.value.running)
+            withTimeout(5_000) { repository.state.first { it.pending.isEmpty() } }
+            assertEquals(emptyList<DeletionJob>(), repository.state.value.pending)
         } finally {
             scope.cancel()
         }
@@ -475,7 +481,7 @@ class MediaDeletionTest {
 
             repository.delete(listOf(cloudTarget(1), cloudTarget(2)))
 
-            withTimeout(5_000) { repository.state.first { it.running == null } }
+            withTimeout(5_000) { repository.state.first { it.pending.isEmpty() } }
             assertEquals(setOf(1L), updates.remote)
         } finally {
             scope.cancel()

@@ -1,5 +1,6 @@
 package com.syrok0010.nextgallery.feature.deletion
 
+import kotlinx.coroutines.flow.StateFlow
 import com.syrok0010.nextgallery.R
 import com.syrok0010.nextgallery.core.media.MediaId
 import com.syrok0010.nextgallery.core.media.MediaIdentity
@@ -16,7 +17,9 @@ import com.syrok0010.nextgallery.core.session.AccountCredentials
 import com.syrok0010.nextgallery.core.ui.UiText
 import com.syrok0010.nextgallery.core.ui.uiText
 import com.syrok0010.nextgallery.feature.library.MediaLibraryIndex
+import java.util.UUID
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -34,6 +37,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.yield
 import kotlinx.serialization.Serializable
 
 /** Which copies of objects that exist both on the phone and in the cloud go to the trash. */
@@ -122,19 +126,20 @@ internal fun mediaStoreItemUri(contentUri: String, isVideo: Boolean): String {
     return "$prefix${parts[0]}/$collection/media/${parts[2]}"
 }
 
-/**
- * [requests] still in the queue, phone-only ones included. [queued] holds their [MediaId]s,
- * once per request: two requests may name the same object, and the first one to finish must not
- * unmark it for the second. [total] and [processed] count cloud copies.
- */
-internal data class DeletionProgress(
-    val queued: List<MediaId>,
-    val total: Int,
-    val processed: Int,
-    val requests: Int = 1,
-) {
-    val mediaIds: Set<MediaId> get() = queued.toSet()
-}
+internal enum class DeletionStage { Waiting, Deleting, Done, Failed }
+
+internal data class DeletionItem(
+    val target: DeletionTarget,
+    val name: String,
+    val stage: DeletionStage = DeletionStage.Waiting,
+    val dismissed: Boolean = false,
+)
+
+internal data class DeletionJob(
+    val id: String,
+    val items: List<DeletionItem>,
+    val finished: Boolean = false,
+)
 
 internal data class CloudDeleteResult(val deleted: Int, val failed: Int)
 
@@ -159,9 +164,11 @@ internal data class DeletionResult(
 
 /** One atomic snapshot: a running deletion and an unshown result may coexist. */
 internal data class DeletionState(
-    val running: DeletionProgress? = null,
+    val jobs: List<DeletionJob> = emptyList(),
     val unseen: DeletionResult? = null,
-)
+) {
+    val pending get() = jobs.filterNot { it.finished }
+}
 
 /**
  * Returns the URIs that MediaStore really marks as trashed: the system dialog answers RESULT_OK
@@ -177,6 +184,13 @@ internal interface DeletionUpdates {
     fun refreshLocal()
 }
 
+/** The operations screen can dismiss results, but cannot start a deletion. */
+internal interface DeletionHistory {
+    val state: StateFlow<DeletionState>
+    fun clearFinished()
+    fun dismissFailure(id: String, mediaId: MediaId)
+}
+
 /**
  * Runs the cloud half of a deletion in a process-scoped coroutine: the phone half has already
  * been confirmed in the system trash dialog, so the result must survive the screen.
@@ -189,9 +203,9 @@ internal class MediaDeletionRepository(
     private val phoneTrash: PhoneTrashCheck,
     private val scope: CoroutineScope,
     private val updates: DeletionUpdates,
-) : OperationStatusSource {
+) : OperationStatusSource, DeletionHistory {
     private val mutableState = MutableStateFlow(DeletionState())
-    val state = mutableState.asStateFlow()
+    override val state = mutableState.asStateFlow()
     override val operations = state
         .map(::deletionOperationSummaries)
         .stateIn(scope, SharingStarted.Eagerly, emptyList())
@@ -209,93 +223,99 @@ internal class MediaDeletionRepository(
         return DeletionPreparation.of(mediaIds.distinct().mapNotNull { library[it] })
     }
 
-    /** Requests run one after another; a new one never cancels a deletion already started. */
-    fun delete(targets: List<DeletionTarget>) {
-        val fileIds = targets.cloudDeleteIds
-        val mediaIds = targets.mediaIds
-        // Every request counts, so even a phone-only one keeps logout from ending the process.
-        mutableState.update { state ->
-            DeletionProgress(
-                queued = state.running?.queued.orEmpty() + mediaIds,
-                total = (state.running?.total ?: 0) + fileIds.size,
-                processed = state.running?.processed ?: 0,
-                requests = (state.running?.requests ?: 0) + 1,
-            )
-                .let { running -> state.copy(running = running) }
-        }
-        scope.launch(operationParent) {
+    fun delete(targets: List<DeletionTarget>) = enqueue(targets, permanent = false)
+
+    fun deleteLocalCopies(targets: List<DeletionTarget>) =
+        enqueue(targets.filter { it.phoneSource != null }, permanent = true)
+
+    private fun enqueue(targets: List<DeletionTarget>, permanent: Boolean) {
+        if (targets.isEmpty()) return
+        val catalog = library.current.byId
+        val id = UUID.randomUUID().toString()
+        val job = DeletionJob(id, targets.map {
+            DeletionItem(it, catalog[it.identity.mediaId]?.displayName ?: it.identity.mediaId.value)
+        })
+        mutableState.update { it.copy(jobs = it.jobs + job) }
+        // Join the mutex in submission order, then yield before any I/O on the caller's thread.
+        scope.launch(operationParent, start = CoroutineStart.UNDISPATCHED) {
             deletionMutex.withLock {
-                val phoneTrashed = applyPhoneTrash(targets)
-                val (cloud, deletedCloudIds) = if (fileIds.isEmpty()) {
-                    CloudDeleteResult(deleted = 0, failed = 0) to emptySet()
-                } else {
-                    deleteCloud(credentials, fileIds)
+                yield()
+                updateItems(id) { item ->
+                    if (item.target.phoneSource != null) item.copy(stage = DeletionStage.Deleting) else item
                 }
-                if (deletedCloudIds.isNotEmpty()) updates.removeRemoteCopies(deletedCloudIds)
-                val done = DeletionResult(
-                    phoneTrashed = phoneTrashed,
-                    cloud = cloud,
-                    phoneFailed = targets.phoneCount - phoneTrashed,
-                )
+                val removed = if (permanent) forgetLocal(targets) else applyPhoneTrash(targets)
+                fun phoneFailed(target: DeletionTarget) = target.phoneSource?.let { it !in removed } == true
+                updateItems(id) { item ->
+                    when {
+                        !permanent && item.target.cloudDeleteId != null -> item.copy(stage = DeletionStage.Waiting)
+                        phoneFailed(item.target) -> item.copy(stage = DeletionStage.Failed)
+                        else -> item.copy(stage = DeletionStage.Done)
+                    }
+                }
+                val files = if (permanent) emptyList() else targets.cloudDeleteIds
+                val deleted = deleteCloud(files) { fileId, stage ->
+                    updateItems(id) { item ->
+                        when {
+                            item.target.cloudDeleteId != fileId -> item
+                            stage == DeletionStage.Done && phoneFailed(item.target) -> item.copy(stage = DeletionStage.Failed)
+                            else -> item.copy(stage = stage)
+                        }
+                    }
+                }
+                if (deleted.isNotEmpty()) updates.removeRemoteCopies(deleted)
+                val failed = targets.count(::phoneFailed)
+                val result = DeletionResult(targets.phoneCount - failed, CloudDeleteResult(deleted.size, files.size - deleted.size), failed)
                 mutableState.update { state ->
-                    // The ids leave only now: the tiles stay marked until the result is in.
                     state.copy(
-                        running = state.running
-                            ?.copy(
-                                queued = state.running.queued.withoutOnce(mediaIds),
-                                requests = state.running.requests - 1,
-                            )
-                            ?.takeIf { it.requests > 0 },
-                        unseen = state.unseen?.plus(done) ?: done,
+                        jobs = state.jobs.mapNotNull { job ->
+                            when {
+                                job.id != id -> job
+                                job.items.all { it.dismissed } -> null
+                                else -> job.copy(finished = true)
+                            }
+                        },
+                        unseen = state.unseen?.plus(result) ?: result,
                     )
                 }
             }
         }
     }
 
-    /** Records a completed permanent phone deletion and updates the local identity index. */
-    fun deleteLocalCopies(targets: List<DeletionTarget>) {
-        if (targets.phoneCount == 0) return
-        val mediaIds = targets.mediaIds
+    private fun updateItems(id: String, change: (DeletionItem) -> DeletionItem) {
         mutableState.update { state ->
-            DeletionProgress(
-                queued = state.running?.queued.orEmpty() + mediaIds,
-                total = state.running?.total ?: 0,
-                processed = state.running?.processed ?: 0,
-                requests = (state.running?.requests ?: 0) + 1,
-            ).let { state.copy(running = it) }
+            state.copy(jobs = state.jobs.map { job ->
+                if (job.id == id) job.copy(items = job.items.map(change)) else job
+            })
         }
-        scope.launch(operationParent) {
-            deletionMutex.withLock {
-                val sources = targets.mapNotNullTo(mutableSetOf(), DeletionTarget::phoneSource)
-                val result = try {
-                    updates.removeLocalCopies(sources)
-                    identities.forget(
-                        sources.map(MediaSourceIdentity::Local),
-                    )
-                    DeletionResult(phoneTrashed = sources.size, cloud = CloudDeleteResult(0, 0))
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (_: Exception) {
-                    updates.refreshLocal()
-                    DeletionResult(
-                        phoneTrashed = 0,
-                        cloud = CloudDeleteResult(0, 0),
-                        phoneFailed = sources.size,
-                    )
-                }
-                mutableState.update { state ->
-                    state.copy(
-                        running = state.running
-                            ?.copy(
-                                queued = state.running.queued.withoutOnce(mediaIds),
-                                requests = state.running.requests - 1,
-                            )
-                            ?.takeIf { it.requests > 0 },
-                        unseen = state.unseen?.plus(result) ?: result,
-                    )
-                }
-            }
+    }
+
+    override fun clearFinished() = dismiss { _, item -> item.stage == DeletionStage.Done }
+
+    override fun dismissFailure(id: String, mediaId: MediaId) = dismiss { job, item ->
+        job.id == id && item.target.identity.mediaId == mediaId && item.stage == DeletionStage.Failed
+    }
+
+    // Keep active jobs intact until their totals and tile markers have been published.
+    private fun dismiss(matches: (DeletionJob, DeletionItem) -> Boolean) {
+        mutableState.update { state ->
+            state.copy(jobs = state.jobs.mapNotNull { job ->
+                val items = job.items.map { if (matches(job, it)) it.copy(dismissed = true) else it }
+                if (job.finished && items.all { it.dismissed }) null else job.copy(items = items)
+            })
+        }
+    }
+
+    private suspend fun forgetLocal(targets: List<DeletionTarget>): Set<String> {
+        val sources = targets.mapNotNullTo(mutableSetOf(), DeletionTarget::phoneSource)
+        return try {
+            updates.removeLocalCopies(sources)
+            identities.forget(sources.map(MediaSourceIdentity::Local))
+            sources
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            updates.refreshLocal()
+            emptySet()
         }
     }
 
@@ -315,9 +335,9 @@ internal class MediaDeletionRepository(
     }
 
 
-    private suspend fun applyPhoneTrash(targets: List<DeletionTarget>): Int {
+    private suspend fun applyPhoneTrash(targets: List<DeletionTarget>): Set<String> {
         val uris = targets.requestUris
-        if (uris.isEmpty()) return 0
+        if (uris.isEmpty()) return emptySet()
         val trashed = try {
             phoneTrash.findTrashedUris(uris).toSet()
         } catch (cancelled: CancellationException) {
@@ -325,9 +345,9 @@ internal class MediaDeletionRepository(
         } catch (_: Exception) {
             // Preserve the system confirmation result, but never hide unverified URIs.
             updates.refreshLocal()
-            return uris.size
+            return targets.mapNotNull(DeletionTarget::phoneSource).toSet()
         }
-        if (trashed.isEmpty()) return 0
+        if (trashed.isEmpty()) return emptySet()
         val sources = targets.mapNotNullTo(mutableSetOf()) { target ->
             target.phoneSource?.takeIf { target.requestUri in trashed }
         }
@@ -340,50 +360,31 @@ internal class MediaDeletionRepository(
             // A cache write failure cannot change the confirmed count of a partial deletion.
             updates.refreshLocal()
         }
-        return sources.size
+        return sources
     }
 
     private suspend fun deleteCloud(
-        credentials: AccountCredentials,
         fileIds: List<Long>,
-    ): Pair<CloudDeleteResult, Set<Long>> {
+        report: (Long, DeletionStage) -> Unit,
+    ): Set<Long> = coroutineScope {
         val permits = Semaphore(PARALLEL_CLOUD_DELETES)
-        val outcomes = coroutineScope {
-            fileIds
-                .map { fileId ->
-                    async {
-                        permits.withPermit {
-                            val deleted = try {
-                                cloud.trash(credentials, fileId)
-                            } catch (cancelled: CancellationException) {
-                                throw cancelled
-                            } catch (_: Exception) {
-                                false
-                            }
-                            if (deleted) {
-                                // The copy is gone: its link goes with it, so uploading the phone
-                                // file again links the new copy.
-                                identities.forget(
-                                    listOf(MediaSourceIdentity.Remote(fileId)),
-                                )
-                            }
-                            mutableState.update { state ->
-                                state.copy(
-                                    running = state.running?.copy(
-                                        processed = state.running.processed + 1,
-                                    ),
-                                )
-                            }
-                            fileId to deleted
-                        }
+        fileIds.map { fileId ->
+            async {
+                permits.withPermit {
+                    report(fileId, DeletionStage.Deleting)
+                    val deleted = try {
+                        cloud.trash(credentials, fileId)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        false
                     }
-                }.awaitAll()
-        }
-        val deletedIds = outcomes.filter { it.second }.mapTo(mutableSetOf()) { it.first }
-        return CloudDeleteResult(
-            deleted = deletedIds.size,
-            failed = outcomes.size - deletedIds.size,
-        ) to deletedIds
+                    if (deleted) identities.forget(listOf(MediaSourceIdentity.Remote(fileId)))
+                    report(fileId, if (deleted) DeletionStage.Done else DeletionStage.Failed)
+                    fileId.takeIf { deleted }
+                }
+            }
+        }.awaitAll().filterNotNull().toSet()
     }
 
     private companion object {
@@ -391,29 +392,19 @@ internal class MediaDeletionRepository(
     }
 }
 
-/** Removes one occurrence of each of [ids]. */
-private fun <T> List<T>.withoutOnce(ids: List<T>): List<T> =
-    toMutableList().apply { ids.forEach { remove(it) } }
-
-private fun deletionOperationSummaries(
-    state: DeletionState,
-): List<OperationSummary> = buildList {
-    state.running?.let {
+private fun deletionOperationSummaries(state: DeletionState): List<OperationSummary> = buildList {
+    val items = state.pending.flatMap { it.items }
+    if (items.isNotEmpty()) {
+        val cloud = items.filter { it.target.cloudDeleteId != null }
+        val processed = cloud.count { it.stage == DeletionStage.Done || it.stage == DeletionStage.Failed }
         add(
             OperationSummary(
                 kind = OperationKind.Delete,
-                title = if (it.total == 0) {
-                    com.syrok0010.nextgallery.core.ui.uiText(R.string.delete_progress_phone)
-                } else {
-                    com.syrok0010.nextgallery.core.ui.uiText(
-                        R.string.delete_progress,
-                        it.processed,
-                        it.total,
-                    )
-                },
+                title = if (cloud.isEmpty()) uiText(R.string.delete_progress_phone)
+                    else uiText(R.string.delete_progress, processed, cloud.size),
                 state = OperationState.Active,
-                progress = if (it.total == 0) null else it.processed.toFloat() / it.total,
-                media = it.mediaIds.map { OperationMediaActivity(it) },
+                progress = if (cloud.isEmpty()) null else processed.toFloat() / cloud.size,
+                media = items.map { OperationMediaActivity(it.target.identity.mediaId) }.distinct(),
             ),
         )
     }

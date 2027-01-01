@@ -219,6 +219,9 @@
     <string name="delete_phone_failed">Couldn\'t move the phone files to the trash</string>
     <string name="delete_progress">Deleting from the cloud: %1$d of %2$d</string>
     <string name="delete_progress_phone">Moving to the phone trash</string>
+    <string name="deletion_queued">Waiting to delete</string>
+    <string name="deletion_active">Deleting…</string>
+    <string name="deletion_failed">Could not delete all selected copies</string>
     <string name="delete_done">Deletion finished</string>
     <string name="delete_done_with_errors">Not everything was deleted</string>
     <string name="delete_done_phone">In the phone trash: %1$d</string>
@@ -262,7 +265,7 @@
     <string name="operations_title">Operations</string>
     <string name="operations_open">Open operations</string>
     <string name="uploads_back">Back</string>
-    <string name="uploads_cancel_all">Cancel all</string>
+    <string name="uploads_cancel_all">Cancel transfers</string>
     <string name="uploads_retry_now">Retry now</string>
     <string name="uploads_cancel_file">Cancel</string>
     <string name="uploads_clear">Clear</string>
