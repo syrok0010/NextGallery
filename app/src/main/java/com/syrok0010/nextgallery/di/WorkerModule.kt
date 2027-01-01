@@ -15,8 +15,7 @@ internal fun workerModule() =
                 context = androidContext(),
                 params = params.get(),
                 queue = scope?.get(),
-                transport = scope?.get(),
-                memories = scope?.get(),
+                transfer = scope?.get(),
             )
         }
         worker { params ->

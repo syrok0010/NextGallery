@@ -187,6 +187,7 @@
     <string name="upload_error_unexpected">непредвиденная ошибка</string>
     <string name="upload_error_timeline">Memories не сообщил папку таймлайна</string>
     <string name="upload_error_source">оригинал %1$s недоступен или изменился</string>
+    <string name="upload_error_verification">Не удалось подтвердить совпадение SHA-256 для %1$s. При повторе проверим уже загруженный файл.</string>
     <string name="upload_error_link">файл загружен, но не связан с копией на телефоне</string>
     <string name="upload_error_album">файл загружен, но не добавлен в альбом</string>
     <string name="upload_error_http">HTTP %1$d при загрузке %2$s</string>
@@ -291,6 +292,7 @@
     <string name="uploads_section_count_size">%1$s · %2$d · %3$s</string>
     <string name="uploads_sent">%1$s / %2$s</string>
     <string name="uploads_saving">Сборка файла</string>
+    <string name="upload_verifying">Сверяем SHA-256</string>
     <string name="uploads_uploaded">Загружен</string>
     <string name="uploads_existing">Уже в облаке</string>
     <string name="uploads_conflict">Имя занято другим файлом</string>

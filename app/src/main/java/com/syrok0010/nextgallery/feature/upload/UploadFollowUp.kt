@@ -3,7 +3,7 @@ package com.syrok0010.nextgallery.feature.upload
 import com.syrok0010.nextgallery.core.session.AccountCredentials
 
 /** Work after the [UploadJob.receipt], run in this order. The journal tracks only each step's state. */
-internal enum class FollowUp { Link, Album }
+internal enum class FollowUp { Verify, Link, Album }
 
 internal enum class StepState { Pending, Done, Attention, Suppressed }
 
@@ -33,9 +33,11 @@ internal fun interface UploadFollowUp {
 internal class UploadFollowUps(
     private val link: UploadFollowUp,
     private val album: UploadFollowUp,
+    private val verify: UploadFollowUp,
 ) {
     operator fun get(step: FollowUp): UploadFollowUp =
         when (step) {
+            FollowUp.Verify -> verify
             FollowUp.Link -> link
             FollowUp.Album -> album
         }

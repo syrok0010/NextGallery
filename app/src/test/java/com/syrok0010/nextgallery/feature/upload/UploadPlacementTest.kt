@@ -411,7 +411,7 @@ class UploadPlacementTest {
             path = path,
             selection = SELECTION,
             length = phone.size.toLong(),
-            create = { server.client.createFile(it, phone.toRequestBody()) },
+            create = { server.client.putFile(it, phone.toRequestBody()) },
             openLocal = open,
         )
 

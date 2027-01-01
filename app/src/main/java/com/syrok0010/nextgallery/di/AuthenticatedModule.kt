@@ -12,8 +12,10 @@ import com.syrok0010.nextgallery.core.database.RoomMediaIdentityRegistry
 import com.syrok0010.nextgallery.core.media.MediaIdentityRegistry
 import com.syrok0010.nextgallery.core.network.NextcloudTransport
 import com.syrok0010.nextgallery.core.network.capabilities.NextcloudCapabilitiesClient
+import com.syrok0010.nextgallery.core.network.dav.DavUploader
 import com.syrok0010.nextgallery.core.network.dav.FilesDavClient
 import com.syrok0010.nextgallery.core.network.dav.PhotosAlbumsDavClient
+import com.syrok0010.nextgallery.core.network.dav.UploadsDavClient
 import com.syrok0010.nextgallery.core.network.memories.MemoriesApiClient
 import com.syrok0010.nextgallery.core.operation.OperationStatusSource
 import com.syrok0010.nextgallery.core.phone.MediaStoreFiles
@@ -69,8 +71,10 @@ import com.syrok0010.nextgallery.feature.upload.UploadFollowUps
 import com.syrok0010.nextgallery.feature.upload.UploadJournal
 import com.syrok0010.nextgallery.feature.upload.UploadQueue
 import com.syrok0010.nextgallery.feature.upload.UploadQueueDatabase
+import com.syrok0010.nextgallery.feature.upload.UploadTransfer
 import com.syrok0010.nextgallery.feature.upload.UploadWorker
 import com.syrok0010.nextgallery.feature.upload.UploadedCopiesFollowUp
+import com.syrok0010.nextgallery.feature.upload.VerifyUpload
 import com.syrok0010.nextgallery.feature.upload.snapshot
 import com.syrok0010.nextgallery.feature.viewer.VideoFramesFactory
 import com.syrok0010.nextgallery.feature.viewer.ViewerDetailsLoader
@@ -111,6 +115,10 @@ internal fun authenticatedModule() =
             scoped { create(::memoriesClient) }
             scoped { create(::albumsClient) }
             scoped { create(::filesClient) }
+            scoped { create(::uploadsClient) }
+            // Folder and chunk size are cached for one worker pass.
+            factory { DavUploader(get(), get(), get()) }
+            factory { UploadTransfer(get(), get(), get(), get(), get()) }
             scoped<ViewerDetailsLoader> {
                 ViewerMediaDetailsRepository(
                     get<Context>().contentResolver,
@@ -248,6 +256,8 @@ private fun albumsClient(transport: NextcloudTransport, credentials: AccountCred
     PhotosAlbumsDavClient(transport) { credentials }
 private fun filesClient(transport: NextcloudTransport, credentials: AccountCredentials) =
     FilesDavClient(transport) { credentials }
+private fun uploadsClient(transport: NextcloudTransport, credentials: AccountCredentials) =
+    UploadsDavClient(transport) { credentials }
 private fun capabilitiesClient(transport: NextcloudTransport, credentials: AccountCredentials) =
     NextcloudCapabilitiesClient(transport) { credentials }
 private fun uploadQueue(
@@ -256,6 +266,7 @@ private fun uploadQueue(
     scope: CoroutineScope,
     journal: UploadJournal,
     source: PhoneFiles,
+    dav: FilesDavClient,
     identities: MediaIdentityRegistry,
     albums: Albums,
     context: Context,
@@ -270,6 +281,7 @@ private fun uploadQueue(
         UploadFollowUps(
             UploadedCopiesFollowUp(identities, library::recordUpload),
             AlbumUploadFollowUp(albums),
+            VerifyUpload(dav, source),
         ),
         refreshLibrary = { scope.launch { coordinator.refreshRemote() } },
         schedule = { UploadWorker.schedule(context) },

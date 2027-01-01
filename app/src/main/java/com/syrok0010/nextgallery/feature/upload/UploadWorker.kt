@@ -5,9 +5,6 @@ import androidx.work.CoroutineWorker
 import androidx.work.ForegroundInfo
 import androidx.work.WorkerParameters
 import com.syrok0010.nextgallery.R
-import com.syrok0010.nextgallery.core.network.NextcloudTransport
-import com.syrok0010.nextgallery.core.network.memories.MemoriesApiClient
-import com.syrok0010.nextgallery.core.phone.MediaStoreFiles
 import com.syrok0010.nextgallery.core.transfer.TransferNotificationConfig
 import com.syrok0010.nextgallery.core.transfer.TransferNotifications
 import com.syrok0010.nextgallery.core.transfer.runTransferPass
@@ -22,22 +19,13 @@ internal class UploadWorker(
     context: Context,
     params: WorkerParameters,
     internal val queue: UploadQueue?,
-    private val transport: NextcloudTransport?,
-    private val memories: MemoriesApiClient?,
+    private val transfer: UploadTransfer?,
 ) : CoroutineWorker(context, params) {
     private val notifications = uploadNotifications(context)
 
     override suspend fun doWork(): Result {
         val queue = queue ?: return Result.success()
-        val transport = transport ?: return Result.success()
-        val memories = memories ?: return Result.success()
-        val transfer =
-            UploadTransfer(
-                MediaStoreFiles(applicationContext.contentResolver),
-                transport,
-                memories,
-                queue,
-            )
+        val transfer = transfer ?: return Result.success()
         return runTransferPass(
             tag = "UploadWorker",
             notifications = notifications,

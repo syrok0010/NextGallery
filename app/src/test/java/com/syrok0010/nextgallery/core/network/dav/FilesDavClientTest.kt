@@ -30,8 +30,8 @@ class FilesDavClientTest {
                 DavResponseStub(201, mapOf("OC-FileId" to "00000183ocmsigiy9k16"))
             }.use { fixture ->
                 assertEquals(
-                    CreateFileResult.Created(183),
-                    fixture.client.createFile(file, "x".toRequestBody()),
+                    WriteFileResult.Written(183),
+                    fixture.client.putFile(file, "x".toRequestBody()),
                 )
                 val request = fixture.requests.single()
                 assertEquals("PUT", request.method)
@@ -47,23 +47,23 @@ class FilesDavClientTest {
             DavFixtureServer {
                 DavResponseStub(201, mapOf("OC-FileId" to "00000183ocmsigiy9k16"))
             }.use { fixture ->
-                fixture.client.createFile(
+                fixture.client.putFile(
                     file,
                     "x".toRequestBody(),
                     modifiedAtEpochSeconds = 1_750_000_000L,
                 )
-                fixture.client.createFile(
+                fixture.client.putFile(
                     file,
                     "x".toRequestBody(),
                     modifiedAtEpochSeconds = 86_401L,
                 )
-                fixture.client.createFile(
+                fixture.client.putFile(
                     file,
                     "x".toRequestBody(),
                     modifiedAtEpochSeconds = 86_400L,
                 )
-                fixture.client.createFile(file, "x".toRequestBody(), modifiedAtEpochSeconds = 0L)
-                fixture.client.createFile(file, "x".toRequestBody(), modifiedAtEpochSeconds = -1L)
+                fixture.client.putFile(file, "x".toRequestBody(), modifiedAtEpochSeconds = 0L)
+                fixture.client.putFile(file, "x".toRequestBody(), modifiedAtEpochSeconds = -1L)
 
                 assertEquals(
                     listOf("1750000000", "86401", null, null, null),
@@ -77,12 +77,12 @@ class FilesDavClientTest {
             var code = 412
             DavFixtureServer { DavResponseStub(code) }.use { fixture ->
                 assertEquals(
-                    CreateFileResult.AlreadyExists,
-                    fixture.client.createFile(file, "x".toRequestBody()),
+                    WriteFileResult.Conflict,
+                    fixture.client.putFile(file, "x".toRequestBody()),
                 )
                 code = 507
                 val error = runCatching {
-                    fixture.client.createFile(
+                    fixture.client.putFile(
                         file,
                         "x".toRequestBody(),
                     )

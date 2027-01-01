@@ -177,6 +177,7 @@
     <string name="upload_error_unexpected">unexpected error</string>
     <string name="upload_error_timeline">Memories didn\'t report the timeline folder</string>
     <string name="upload_error_source">the original %1$s is unavailable or has changed</string>
+    <string name="upload_error_verification">Could not confirm the SHA-256 match for %1$s. Retry to check the uploaded file again.</string>
     <string name="upload_error_link">the file was uploaded but not linked to the copy on the phone</string>
     <string name="upload_error_album">the file was uploaded but not added to the album</string>
     <string name="upload_error_http">HTTP %1$d while uploading %2$s</string>
@@ -273,6 +274,7 @@
     <string name="uploads_section_count_size">%1$s · %2$d · %3$s</string>
     <string name="uploads_sent">%1$s / %2$s</string>
     <string name="uploads_saving">Assembling the file</string>
+    <string name="upload_verifying">Checking SHA-256</string>
     <string name="uploads_uploaded">Uploaded</string>
     <string name="uploads_existing">Already in the cloud</string>
     <string name="uploads_conflict">The name is taken by another file</string>

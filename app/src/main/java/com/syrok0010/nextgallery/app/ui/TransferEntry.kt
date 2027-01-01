@@ -60,6 +60,7 @@ internal data class TransferEntry(
     val bytes: Long? = null,
     val totalBytes: Long? = null,
     val saving: Boolean = false,
+    val verifying: Boolean = false,
     val cancellable: Boolean = false,
 ) {
     val key = "$direction:$id"
@@ -85,6 +86,7 @@ internal fun UploadEntry.asTransfer() = TransferEntry(
     bytes = sentBytes,
     totalBytes = totalBytes ?: selection.local.sizeBytes,
     saving = saving,
+    verifying = verifying,
     cancellable = cancellable,
 )
 

@@ -16,6 +16,7 @@ internal data class UploadEntry(
     val totalBytes: Long? = null,
     /** Every byte is sent and the server has not answered yet. */
     val saving: Boolean = false,
+    val verifying: Boolean = false,
     /** Set while the file needs the user, also after upload when a follow-up failed. */
     val problem: UiText? = null,
     /** Unfinished work blocks logout, so the user can always cancel it. */
@@ -29,12 +30,17 @@ internal fun uploadEntries(rows: List<UploadJob>, progress: TransferProgress?): 
         val phase = when (row.state) {
             TransferState.Pending, TransferState.Uncertain -> UploadPhase.Waiting
             TransferState.Running -> UploadPhase.Uploading
-            TransferState.Accepted -> if (row.receipt?.created == true) UploadPhase.Uploaded else UploadPhase.Existing
+            TransferState.Accepted -> when {
+                row.steps[FollowUp.Verify] == StepState.Pending -> if (row.waiting) UploadPhase.Waiting else UploadPhase.Uploading
+                row.steps[FollowUp.Verify] == StepState.Suppressed -> UploadPhase.Cancelled
+                row.receipt?.created == true -> UploadPhase.Uploaded
+                else -> UploadPhase.Existing
+            }
             TransferState.Conflict -> UploadPhase.NameConflict
             TransferState.Attention -> UploadPhase.NeedsAttention
             TransferState.Cancelled -> UploadPhase.Cancelled
         }
-        val current = progress?.takeIf { it.id == row.id && phase == UploadPhase.Uploading }
+        val current = progress?.takeIf { it.id == row.id && row.state == TransferState.Running }
         UploadEntry(
             id = row.id,
             selection = row.selection,
@@ -43,6 +49,7 @@ internal fun uploadEntries(rows: List<UploadJob>, progress: TransferProgress?): 
             sentBytes = current?.sentBytes,
             totalBytes = current?.totalBytes?.takeIf { it >= 0L },
             saving = current?.saving == true,
+            verifying = row.steps[FollowUp.Verify] == StepState.Pending,
             problem = row.takeIf { it.hasAttention }?.problemText(),
             cancellable = row.unfinished,
             retryable = row.hasAttention && row.unfinished,

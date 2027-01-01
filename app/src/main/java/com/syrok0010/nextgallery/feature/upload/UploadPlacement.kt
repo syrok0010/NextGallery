@@ -1,12 +1,12 @@
 package com.syrok0010.nextgallery.feature.upload
 
 import com.syrok0010.nextgallery.core.network.dav.ContentMatch
-import com.syrok0010.nextgallery.core.network.dav.CreateFileResult
 import com.syrok0010.nextgallery.core.network.dav.DavFile
 import com.syrok0010.nextgallery.core.network.dav.DavFilePath
 import com.syrok0010.nextgallery.core.network.dav.DavHttpException
 import com.syrok0010.nextgallery.core.network.dav.FilesDavClient
 import com.syrok0010.nextgallery.core.network.dav.ReadFileResult
+import com.syrok0010.nextgallery.core.network.dav.WriteFileResult
 import com.syrok0010.nextgallery.core.network.dav.compareSha256
 import java.io.InputStream
 import java.net.SocketTimeoutException
@@ -30,7 +30,7 @@ internal suspend fun placeUpload(
     path: DavFilePath,
     selection: UploadSelection,
     length: Long,
-    create: suspend (DavFilePath) -> CreateFileResult,
+    create: suspend (DavFilePath) -> WriteFileResult,
     openLocal: () -> InputStream,
 ): UploadedFile? {
     var index = 1
@@ -46,11 +46,11 @@ internal suspend fun placeUpload(
         val existing = dav.properties(candidate)
         val outcome = if (existing == null) {
             when (val created = create(candidate)) {
-                is CreateFileResult.Created ->
+                is WriteFileResult.Written ->
                     return UploadedFile(selection, candidate, created = true, created.fileId)
 
                 // Taken between the check and the upload.
-                CreateFileResult.AlreadyExists -> Existing.Changed
+                WriteFileResult.Conflict -> Existing.Changed
             }
         } else {
             compare(dav, DavFile(candidate, existing), length, openLocal)

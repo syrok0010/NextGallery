@@ -12,13 +12,6 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 
-sealed interface CreateFileResult {
-    /** [fileId] comes from `OC-FileId`; null when the server omits it. */
-    data class Created(val fileId: Long?) : CreateFileResult
-
-    data object AlreadyExists : CreateFileResult
-}
-
 /**
  * User files under `remote.php/dav/files/{user}`. Each call reads [credentials] once. Statuses
  * without a result here fail with [DavHttpException].
@@ -27,31 +20,27 @@ class FilesDavClient(
     private val transport: NextcloudTransport,
     private val credentials: () -> AccountCredentials,
 ) {
-    /**
-     * PUT with `If-None-Match: *`: an existing file is reported, never overwritten. Sends
-     * `X-OC-Mtime` when [modifiedAtEpochSeconds] is above [MIN_OC_MTIME_SECONDS].
-     */
-    suspend fun createFile(
+    internal suspend fun putFile(
         file: DavFilePath,
         body: RequestBody,
         modifiedAtEpochSeconds: Long? = null,
-    ): CreateFileResult {
+        mode: UploadMode = UploadMode.Create,
+    ): WriteFileResult {
         val headers = buildMap {
-            put("If-None-Match", "*")
+            when (mode) {
+                UploadMode.Create -> put("If-None-Match", "*")
+                is UploadMode.Replace -> put("If-Match", "\"${mode.expectedETag}\"")
+            }
             ocMtime(modifiedAtEpochSeconds)?.let { put("X-OC-Mtime", it) }
         }
-        val response = transport.dav(credentials(), PUT, headers, body) {
-            file.url(it)
-        }
-        return when {
-            response.isSuccessful -> CreateFileResult.Created(
-                ocFileId(response.header("OC-FileId")),
-            )
-
-            response.code == 412 -> CreateFileResult.AlreadyExists
-
-            else -> response.unexpected(PUT)
-        }
+        return transport
+            .dav(
+                credentials(),
+                PUT,
+                headers,
+                body,
+            ) { file.url(it) }
+            .writeResult(PUT, mode)
     }
 
     /** `PROPFIND Depth: 0` of the file; null when it is missing. */

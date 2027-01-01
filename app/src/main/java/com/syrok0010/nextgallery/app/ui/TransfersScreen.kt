@@ -460,10 +460,10 @@ private fun TransferProgress(entry: TransferEntry) {
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (entry.saving) {
+        if (entry.saving || entry.verifying) {
             // Every byte is sent; the server answers without progress.
             LoadingIndicator(Modifier.size(24.dp))
-            SizeText(stringResource(R.string.uploads_saving))
+            SizeText(stringResource(if (entry.verifying) R.string.upload_verifying else R.string.uploads_saving))
         } else {
             val progress = if (size == null || bytes == null) {
                 null

@@ -24,7 +24,7 @@ class UploadCancellationTest {
                 PATH,
                 SELECTION,
                 5L,
-                { dav.createFile(it, "bytes".toRequestBody()) },
+                { dav.putFile(it, "bytes".toRequestBody()) },
             ) { "bytes".byteInputStream() }
         }
 

@@ -69,7 +69,7 @@ class UploadsRetryUiTest {
         queue = UploadQueue(
             sessions.requireCredentials(), library, scope, UploadJournal(db),
             { PhoneVersion(10, 1, 1) },
-            UploadFollowUps(link = { _, _, _, _ -> linked }, album = { _, _, _, _ -> true }),
+            UploadFollowUps(verify = { _, _, _, _ -> true }, link = { _, _, _, _ -> linked }, album = { _, _, _, _ -> true }),
             {}, UUID.randomUUID().toString(),
         )
     }

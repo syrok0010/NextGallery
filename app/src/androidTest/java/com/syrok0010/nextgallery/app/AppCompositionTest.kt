@@ -12,6 +12,7 @@ import coil3.ImageLoader
 import com.syrok0010.nextgallery.app.library.LocalIndexingOperations
 import com.syrok0010.nextgallery.app.library.MediaLibraryStore
 import com.syrok0010.nextgallery.app.ui.SessionViewModel
+import com.syrok0010.nextgallery.core.network.dav.DavUploader
 import com.syrok0010.nextgallery.core.operation.OperationStatusSource
 import com.syrok0010.nextgallery.core.session.AccountCredentials
 import com.syrok0010.nextgallery.core.session.AuthenticatedSession
@@ -37,6 +38,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
@@ -116,6 +118,7 @@ class AppCompositionTest {
         ProductionGraph(account).use { graph ->
             val worker = buildUploadWorker(graph)
             assertSame(graph.scope.get<UploadQueue>(), worker.queue)
+            assertNotSame(graph.scope.get<DavUploader>(), graph.scope.get<DavUploader>())
             assertEquals(ListenableWorker.Result.success(), runBlocking { worker.doWork() })
         }
     }

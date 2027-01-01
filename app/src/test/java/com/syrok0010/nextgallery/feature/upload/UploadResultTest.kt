@@ -41,6 +41,23 @@ class UploadResultTest {
         assertTrue(result.failed)
     }
 
+    @Test fun verificationMustFinishBeforeUploadCountsAsSuccessful() {
+        val accepted = job("upload", TransferState.Accepted, receipt(created = true))
+        val checking = accepted.copy(
+            steps = mapOf(FollowUp.Verify to StepState.Pending),
+            executor = "worker",
+        )
+        val entry = uploadEntries(listOf(checking), null).single()
+        assertTrue(entry.verifying)
+        assertEquals(UploadPhase.Uploading, entry.phase)
+        assertNull(uploadResult(listOf(checking)))
+        val failed = accepted.copy(steps = mapOf(FollowUp.Verify to StepState.Attention))
+        assertEquals(0, uploadResult(listOf(failed))?.uploaded)
+        assertTrue(uploadEntries(listOf(failed), null).single().retryable)
+        val done = accepted.copy(steps = mapOf(FollowUp.Verify to StepState.Done))
+        assertEquals(1, uploadResult(listOf(done))?.uploaded)
+    }
+
     @Test fun `nothing unseen means no result`() {
         assertNull(
             uploadResult(

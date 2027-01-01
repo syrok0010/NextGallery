@@ -1,6 +1,7 @@
 package com.syrok0010.nextgallery.core.network.dav
 
 import com.syrok0010.nextgallery.core.network.NextcloudTransport
+import com.syrok0010.nextgallery.core.network.capabilities.NextcloudCapabilitiesClient
 import com.syrok0010.nextgallery.core.network.headerMap
 import com.syrok0010.nextgallery.core.network.loopbackServer
 import com.syrok0010.nextgallery.core.network.origin
@@ -47,7 +48,13 @@ internal class DavFixtureServer(private val respond: (DavRequest) -> DavResponse
             .build()
     }
     val credentials = AccountCredentials(server.origin, "fixture", "password", userId = "anna")
-    val client = FilesDavClient(NextcloudTransport(Json)) { credentials }
+    private val transport = NextcloudTransport(Json)
+    val client = FilesDavClient(transport) { credentials }
+    val uploader = DavUploader(
+        client,
+        UploadsDavClient(transport) { credentials },
+        NextcloudCapabilitiesClient(transport) { credentials },
+    )
 
     override fun close() {
         server.close()

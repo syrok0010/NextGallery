@@ -58,6 +58,7 @@ class UploadQueueRuntimeTest {
             sessions.requireCredentials(), library, scope, journal,
             { stamp ?: throw SecurityException() },
             UploadFollowUps(
+                verify = { _, _, _, _ -> true },
                 link = { _, _, _, _ -> links++; true },
                 album = { _, job, _, recovered -> albums += job.album!!.name; albumRecovered += recovered; albumAdds },
             ),
@@ -156,16 +157,17 @@ class UploadQueueRuntimeTest {
         assertTrue(phases().all { it == UploadPhase.Cancelled })
     }
 
-    @Test fun savedReceiptRunsOnlyTheStepsEvenWhenTheSourceDisappeared() = runBlocking {
+    @Test fun verifiedReceiptRunsOnlyTheRemainingStepsEvenWhenTheSourceDisappeared() = runBlocking {
         enqueue(listOf(ids.first()))
-        journal.accept(deadClaim(), UploadReceipt(listOf("Photos", "a.jpg"), true, 42))
+        val accepted = journal.accept(deadClaim(), UploadReceipt(listOf("Photos", "a.jpg"), true, 42))!!
+        journal.step(accepted, FollowUp.Verify, StepState.Done)
         stamp = null
         reopen()
         waitFor { waiting() > 0 }
         queue.drain { _, _, _ -> error("A receipt must not trigger PUT or source access") }
         assertEquals(0, transfers)
         assertEquals(1, links)
-        assertEquals(listOf(UploadPhase.Uploaded), phases())
+        waitFor { phases() == listOf(UploadPhase.Uploaded) }
     }
 
     @Test fun interruptedTransferReusesThePinnedNameAfterReopen() = runBlocking {
@@ -259,6 +261,7 @@ class UploadQueueRuntimeTest {
         queue = UploadQueue(
             sessions.requireCredentials(), library, scope, journal, { stamp!! },
             UploadFollowUps(
+                verify = { _, _, _, _ -> true },
                 link = { _, _, _, _ -> links++; true },
                 album = { _, _, _, recovered ->
                     albumRecovered += recovered

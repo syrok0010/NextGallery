@@ -26,10 +26,11 @@ class UploadsDavClient(
      * `MKCOL`. Object storage writes the parts straight into [target], so it has to be named
      * up front and on every part.
      */
-    suspend fun start(id: String, target: DavFilePath) {
+    internal suspend fun start(id: String, target: DavFilePath, mode: UploadMode) {
         val response = send(MKCOL, id, target)
-        // 405: the upload already exists.
-        if (!response.isSuccessful && response.code != 405) response.unexpected(MKCOL)
+        // An existing directory is reusable only for the corresponding journalled job.
+        if (response.code == 405 && mode == UploadMode.Create) return
+        if (!response.isSuccessful) response.unexpected(MKCOL)
     }
 
     /** Stores part [number] of a file of [total] bytes; false when the upload is gone. */
@@ -51,37 +52,24 @@ class UploadsDavClient(
         }
     }
 
-    /**
-     * Assembles the parts at [target] with `Overwrite: F`, so an existing file is reported, never
-     * replaced. Sends `X-OC-Mtime` when [modifiedAtEpochSeconds] is above [MIN_OC_MTIME_SECONDS].
-     * Null when the upload is gone.
-     */
-    suspend fun finish(
+    /** A missing upload must start over. A failed destination condition is a conflict. */
+    internal suspend fun finish(
         id: String,
         target: DavFilePath,
         total: Long,
-        modifiedAtEpochSeconds: Long? = null,
-    ): CreateFileResult? {
+        modifiedAtEpochSeconds: Long?,
+        mode: UploadMode,
+    ): WriteFileResult? {
         val response = send(
             MOVE,
             id,
             target,
             ".file",
             total,
-            overwrite = false,
+            mode = mode,
             modifiedAtEpochSeconds = modifiedAtEpochSeconds,
         )
-        return when {
-            response.isSuccessful -> CreateFileResult.Created(
-                ocFileId(response.header("OC-FileId")),
-            )
-
-            response.code == 412 -> CreateFileResult.AlreadyExists
-
-            response.code == 404 -> null
-
-            else -> response.unexpected(MOVE)
-        }
+        return if (response.code == 404) null else response.writeResult(MOVE, mode)
     }
 
     /** Drops the upload and its parts; a missing one is already dropped. */
@@ -98,14 +86,25 @@ class UploadsDavClient(
         child: String? = null,
         total: Long? = null,
         body: RequestBody? = null,
-        overwrite: Boolean? = null,
+        mode: UploadMode? = null,
         modifiedAtEpochSeconds: Long? = null,
     ): DavResponse {
         val credentials = credentials()
         val headers = buildMap {
-            put("Destination", target.url(credentials.serverUrl).toString())
+            val destination = target.url(credentials.serverUrl).toString()
+            put("Destination", destination)
             total?.let { put("OC-Total-Length", it.toString()) }
-            overwrite?.let { put("Overwrite", if (it) "T" else "F") }
+            when (mode) {
+                null -> Unit
+
+                UploadMode.Create -> put("Overwrite", "F")
+
+                is UploadMode.Replace -> {
+                    // If-Match would protect uploads/{id}/.file. Bind the ETag to Destination.
+                    put("If", "<$destination> ([\"${mode.expectedETag}\"])")
+                    put("Overwrite", "T")
+                }
+            }
             ocMtime(modifiedAtEpochSeconds)?.let { put("X-OC-Mtime", it) }
         }
         return transport.dav(credentials, method, headers, body) {
