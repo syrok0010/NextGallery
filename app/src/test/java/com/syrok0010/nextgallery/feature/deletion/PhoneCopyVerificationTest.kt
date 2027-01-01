@@ -59,9 +59,10 @@ class PhoneCopyVerificationTest {
 
     @Test fun onlyTwoSearchesAndOneConditionalPatchPerFile() = runBlocking {
         server().use {
-            val progress = mutableListOf<Int>()
+            val progress = mutableListOf<CopyCheck>()
             assertEquals(batch, (VerifyPhoneCopies(it.client, phone).verify(batch, progress::add) as Completed).targets)
-            assertEquals(listOf(1, 2, 3), progress)
+            assertEquals(batch.map { CopyCheck.Checking(it) }, progress.filterIsInstance<CopyCheck.Checking>())
+            assertEquals(batch, progress.filterIsInstance<CopyCheck.Match>().map { it.target })
             assertEquals(listOf("SEARCH", "PATCH", "PATCH", "PATCH", "SEARCH"), it.requests.map { r -> r.method })
             assertEquals(listOf("42", "43", "44"), it.requests.filter { r -> r.method == "PATCH" }.map { r -> r.target.substringAfterLast('/') })
             assertEquals("\"v1\"", it.requests[1].headers["if-match"])
@@ -156,7 +157,7 @@ class PhoneCopyVerificationTest {
             assertChecked(VerifyPhoneCopies(it.client, phone).verify(batch) {}, targets(mapOf("second" to 43L)), listOf(batch[0], batch[2]), CopyProblem.Unverified)
         }
         server().use {
-            val matches = VerifyPhoneCopies(it.client, phone).verify(batch) { index -> if (index == 3) modified = true }
+            val matches = VerifyPhoneCopies(it.client, phone).verify(batch) { if (it == CopyCheck.Checking(batch.last())) modified = true }
             assertChecked(matches, targets(photos - "first"), listOf(batch[0]), CopyProblem.Unverified)
         }
     }

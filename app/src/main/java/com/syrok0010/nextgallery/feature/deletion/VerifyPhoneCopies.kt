@@ -18,18 +18,18 @@ internal class VerifyPhoneCopies(private val dav: FilesDavClient, private val ph
     override suspend fun verify(
         targets: List<DeletionTarget>,
         verified: Map<DeletionTarget, CopyVersion>,
-        onProgress: (Int) -> Unit,
+        onCheck: (CopyCheck) -> Unit,
     ): VerificationResult = withContext(Dispatchers.IO) {
         try {
             val unchecked = targets.filter { it.requiresVerification && it !in verified }
             val files = dav.findFiles(unchecked.mapNotNull { it.identity.fileId })
-            val checks = unchecked.mapIndexed { index, target ->
+            val checks = unchecked.map { target ->
                 ensureActive()
-                onProgress(index + 1)
-                checkCopy(target, files[target.identity.fileId])
+                onCheck(CopyCheck.Checking(target))
+                checkCopy(target, files[target.identity.fileId]).also(onCheck)
             }
-            val matches = verified + checks.filterIsInstance<Match>().associate { it.target to it.version }
-            val issues = checks.filterIsInstance<Failed>().map { it.issue } + revalidate(matches)
+            val matches = verified + checks.filterIsInstance<CopyCheck.Match>().associate { it.target to it.version }
+            val issues = checks.filterIsInstance<CopyCheck.Failed>().map { it.issue } + revalidate(matches)
             val rejected = issues.associateBy { it.target }
             VerificationResult.Completed(
                 targets.filterNot(rejected::containsKey),
@@ -42,20 +42,16 @@ internal class VerifyPhoneCopies(private val dav: FilesDavClient, private val ph
         }
     }
 
-    private sealed interface Check
-    private data class Match(val target: DeletionTarget, val version: CopyVersion) : Check
-    private data class Failed(val issue: CopyIssue) : Check
-
-    private suspend fun checkCopy(target: DeletionTarget, file: DavFile?): Check {
+    private suspend fun checkCopy(target: DeletionTarget, file: DavFile?): CopyCheck {
         fun failed(problem: CopyProblem, version: CopyVersion? = null) =
-            Failed(CopyIssue(target, problem, version))
+            CopyCheck.Failed(CopyIssue(target, problem, version))
 
         if (file == null) return failed(CopyProblem.Unverified)
         val uri = checkNotNull(target.requestUri)
         val local = phone.localVersion(uri) ?: return failed(CopyProblem.Unreadable)
         val version = CopyVersion(local, file)
         return when (val result = dav.compareSha256(file, local.size) { phone.openOriginal(uri) }) {
-            ContentMatch.Same -> Match(target, version)
+            ContentMatch.Same -> CopyCheck.Match(target, version)
             ContentMatch.DifferentSize -> failed(CopyProblem.Different, version)
             ContentMatch.LocalReadFailed -> failed(CopyProblem.Unreadable)
             ContentMatch.Changed, ContentMatch.Unavailable -> failed(CopyProblem.Unverified)

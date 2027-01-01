@@ -36,6 +36,8 @@ import com.syrok0010.nextgallery.feature.deletion.MediaDeletionRepository
 import com.syrok0010.nextgallery.feature.deletion.MemoriesCloudTrash
 import com.syrok0010.nextgallery.feature.deletion.NextcloudTrashBin
 import com.syrok0010.nextgallery.feature.deletion.PhoneCopyVerification
+import com.syrok0010.nextgallery.feature.deletion.PhoneDeletion
+import com.syrok0010.nextgallery.feature.deletion.PhoneDeletionMode
 import com.syrok0010.nextgallery.feature.deletion.VerifyPhoneCopies
 import com.syrok0010.nextgallery.feature.download.AndroidPhoneMediaSaver
 import com.syrok0010.nextgallery.feature.download.DownloadJobDao
@@ -156,6 +158,18 @@ internal fun authenticatedModule() =
             scoped<PhoneCopyVerification> {
                 VerifyPhoneCopies(get(), get())
             }
+            scoped {
+                val repository = get<MediaDeletionRepository>()
+                PhoneDeletion(
+                    get(),
+                ) { mode, targets, id ->
+                    when (mode) {
+                        PhoneDeletionMode.Trash -> repository.delete(targets, id)
+                        PhoneDeletionMode.Permanent -> repository.deleteLocalCopies(targets, id)
+                    }
+                }
+            }
+            scoped<OperationStatusSource>(named<PhoneDeletion>()) { get<PhoneDeletion>() }
             scoped { create(::mediaDeletion) }
             scoped<PhoneMediaSaver> { AndroidPhoneMediaSaver(get<Context>().contentResolver) }
             scoped { create(::mediaDownload) } bind MediaDownloadSource::class
@@ -182,6 +196,7 @@ internal fun authenticatedModule() =
                     uploads = get(),
                     downloads = get(),
                     deletions = get<MediaDeletionRepository>(),
+                    verification = get(),
                     library = get(),
                     permissions = get(),
                     indexing = get<LocalIndexingOperations>().visible,

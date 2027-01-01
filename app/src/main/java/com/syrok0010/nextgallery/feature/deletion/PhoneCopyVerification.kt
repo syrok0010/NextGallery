@@ -6,7 +6,7 @@ import com.syrok0010.nextgallery.core.phone.PhoneVersion
 internal val DeletionTarget.requiresVerification: Boolean
     get() = scope == DeletionScope.PhoneOnly && identity.fileId != null
 
-internal enum class CopyProblem { Redacted, Different, Unreadable, Unverified }
+internal enum class CopyProblem { Redacted, Different, Unreadable, Unverified, Offline }
 
 internal data class CopyVersion(val phone: PhoneVersion, val cloud: DavFile)
 
@@ -15,6 +15,15 @@ internal data class CopyIssue(
     val problem: CopyProblem,
     val version: CopyVersion? = null,
 )
+
+internal sealed interface CopyCheck {
+    val target: DeletionTarget
+    data class Checking(override val target: DeletionTarget) : CopyCheck
+    data class Match(override val target: DeletionTarget, val version: CopyVersion) : CopyCheck
+    data class Failed(val issue: CopyIssue) : CopyCheck {
+        override val target get() = issue.target
+    }
+}
 
 internal sealed interface VerificationResult {
     data class Completed(
@@ -31,9 +40,9 @@ internal fun interface PhoneCopyVerification {
     suspend fun verify(
         targets: List<DeletionTarget>,
         verified: Map<DeletionTarget, CopyVersion>,
-        onProgress: (Int) -> Unit,
+        onCheck: (CopyCheck) -> Unit,
     ): VerificationResult
 
-    suspend fun verify(targets: List<DeletionTarget>, onProgress: (Int) -> Unit) =
-        verify(targets, emptyMap(), onProgress)
+    suspend fun verify(targets: List<DeletionTarget>, onCheck: (CopyCheck) -> Unit) =
+        verify(targets, emptyMap(), onCheck)
 }

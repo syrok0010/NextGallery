@@ -11,6 +11,8 @@ internal enum class OperationKind {
     AddToAlbum,
     RemoveFromAlbum,
     Delete,
+    VerifyCopies,
+    CopyIssues,
     LocalIndexing,
 }
 

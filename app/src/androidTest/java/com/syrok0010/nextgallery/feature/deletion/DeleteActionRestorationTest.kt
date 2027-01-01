@@ -1,5 +1,6 @@
 package com.syrok0010.nextgallery.feature.deletion
 
+import kotlinx.coroutines.flow.flowOf
 import android.app.Activity
 import android.content.ContentValues
 import android.content.Context
@@ -13,10 +14,19 @@ import androidx.activity.result.ActivityResultRegistry
 import androidx.activity.result.ActivityResultRegistryOwner
 import androidx.activity.result.contract.ActivityResultContract
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.core.app.ActivityOptionsCompat
@@ -24,11 +34,20 @@ import androidx.exifinterface.media.ExifInterface
 import androidx.test.platform.app.InstrumentationRegistry
 import com.syrok0010.nextgallery.R
 import com.syrok0010.nextgallery.app.ui.OperationStatus
+import com.syrok0010.nextgallery.app.ui.CopyOperationCard
+import androidx.compose.ui.Modifier
+import androidx.compose.foundation.lazy.items
+import com.syrok0010.nextgallery.app.ui.copyOperations
 import com.syrok0010.nextgallery.app.ui.rememberDeleteAction
 import com.syrok0010.nextgallery.app.ui.rememberOperationStatus
 import com.syrok0010.nextgallery.core.media.MediaId
 import com.syrok0010.nextgallery.core.media.MediaIdentity
+import com.syrok0010.nextgallery.core.network.dav.DavFile
+import com.syrok0010.nextgallery.core.network.dav.DavFilePath
+import com.syrok0010.nextgallery.core.network.dav.DavFileProperties
 import com.syrok0010.nextgallery.core.phone.MediaStoreFiles
+import com.syrok0010.nextgallery.core.operation.OperationKind
+import com.syrok0010.nextgallery.core.phone.PhoneVersion
 import com.syrok0010.nextgallery.feature.collection.MediaSelection
 import com.syrok0010.nextgallery.feature.collection.rememberMediaSelection
 import com.syrok0010.nextgallery.string
@@ -109,7 +128,7 @@ class DeleteActionRestorationTest {
             restoration.setContent {
                 CompositionLocalProvider(LocalActivityResultRegistryOwner provides owner) {
                     val currentSelection = rememberMediaSelection()
-                    val action = rememberDeleteAction(currentSelection, confirmed::add)
+                    val action = rememberDeleteAction(currentSelection, testHost(confirmed))
                     val operations = rememberOperationStatus(sources = emptyList())
                     SideEffect {
                         selection = currentSelection
@@ -190,7 +209,7 @@ class DeleteActionRestorationTest {
             restoration.setContent {
                 CompositionLocalProvider(LocalActivityResultRegistryOwner provides owner) {
                     val currentSelection = rememberMediaSelection()
-                    val action = rememberDeleteAction(currentSelection, confirmed::add)
+                    val action = rememberDeleteAction(currentSelection, testHost(confirmed))
                     SideEffect {
                         delete = action
                         selection = currentSelection
@@ -277,7 +296,7 @@ class DeleteActionRestorationTest {
         lateinit var delete: (List<DeletionTarget>) -> Unit
         rule.setContent {
             CompositionLocalProvider(LocalActivityResultRegistryOwner provides owner) {
-                val action = rememberDeleteAction(selection, confirmed::add)
+                val action = rememberDeleteAction(selection, testHost(confirmed))
                 SideEffect { delete = action }
             }
         }
@@ -303,7 +322,7 @@ class DeleteActionRestorationTest {
         restoration.setContent {
             CompositionLocalProvider(LocalActivityResultRegistryOwner provides owner) {
                 val current = rememberMediaSelection()
-                val action = rememberDeleteAction(current, confirmed::add)
+                val action = rememberDeleteAction(current, testHost(confirmed))
                 SideEffect {
                     selection = current
                     delete = action
@@ -344,7 +363,7 @@ class DeleteActionRestorationTest {
         val restoration = StateRestorationTester(rule)
         restoration.setContent {
             CompositionLocalProvider(LocalActivityResultRegistryOwner provides owner) {
-                val action = rememberPhoneDeletionAction(PhoneDeletionMode.Permanent, confirmed::add)
+                val action = rememberPhoneDeletionAction(PhoneDeletionMode.Permanent, testHost(confirmed)) {}
                 SideEffect { delete = action }
             }
         }
@@ -404,23 +423,57 @@ class DeleteActionRestorationTest {
         }
     }
 
-    @Test fun skippedCopiesExplainRedactionWithoutAttributingItToEveryMismatch() {
-        assertEquals(
-            context.getString(R.string.delete_verification_redacted, 1),
-            context.skippedCopiesMessage(SkippedCopies(1, redacted = 1)),
-        )
-        assertEquals(
-            context.getString(R.string.delete_verification_mixed, 3, 1),
-            context.skippedCopiesMessage(SkippedCopies(3, redacted = 1, different = 2)),
-        )
-        assertEquals(
-            context.getString(R.string.delete_verification_different, 1),
-            context.skippedCopiesMessage(SkippedCopies(1, different = 1)),
-        )
-        assertEquals(
-            context.getString(R.string.delete_verification_original_unavailable, 1),
-            context.skippedCopiesMessage(SkippedCopies(1, unreadable = 1)),
-        )
+    @Composable
+    private fun testHost(confirmed: MutableList<List<DeletionTarget>>): PhoneDeletion {
+        val scope = rememberCoroutineScope()
+        val deletion = remember {
+            PhoneDeletion(scope) { _, targets, _ -> confirmed.add(targets) }
+        }
+        PhoneDeletionHost(deletion)
+        return deletion
+    }
+
+    @Test fun leaveGalleryAndSkipRedactedCopy() {
+        setMediaAccess(true)
+        val targets = singleTarget("photo", "content://media/external/file/20", 20L, DeletionScope.PhoneOnly)
+        val cloud = DavFile(DavFilePath.of("test", "Photos/example.jpg"), DavFileProperties(20, 20, "v1"))
+        val issue = CopyIssue(targets.single(), CopyProblem.Redacted, CopyVersion(PhoneVersion(20, 1, 1), cloud))
+        val gate = CompletableDeferred<Unit>()
+        val verification = PhoneCopyVerification { _, _, progress ->
+            progress(CopyCheck.Checking(targets.single()))
+            gate.await()
+            VerificationResult.Completed(emptyList(), listOf(issue))
+        }
+        val app = koinApplication { modules(module { single<PhoneCopyVerification> { verification } }) }
+        val gallery = mutableStateOf(true)
+        lateinit var delete: (List<DeletionTarget>) -> Unit
+        try {
+            rule.setContent {
+                KoinIsolatedContext(app) {
+                    val scope = rememberCoroutineScope()
+                    val deletion = remember { PhoneDeletion(scope) { _, _, _ -> error("Never remove the phone original") } }
+                    PhoneDeletionHost(deletion)
+                    if (gallery.value) {
+                        val action = rememberDeleteAction(rememberMediaSelection(), deletion)
+                        SideEffect { delete = action }
+                    } else {
+                        val rows by remember(deletion) { deletion.copyOperations(flowOf(emptyMap())) }.collectAsState(emptyList())
+                        LazyColumn { items(rows, key = { it.key }) { CopyOperationCard(it, deletion, Modifier) } }
+                    }
+                }
+            }
+            rule.runOnIdle { delete(targets) }
+            rule.onNodeWithText(string(R.string.delete_verifying)).assertDoesNotExist()
+            rule.runOnIdle { gallery.value = false }
+            rule.onNodeWithText(string(R.string.delete_verifying)).assertExists()
+            gate.complete(Unit)
+            rule.onNodeWithText("example.jpg").assertExists()
+            rule.onNodeWithText(string(R.string.delete_verification_redacted)).assertExists()
+            rule.onNodeWithText(string(R.string.copy_skip)).performClick()
+            rule.onNodeWithText("example.jpg").assertDoesNotExist()
+        } finally {
+            app.close()
+        }
     }
 
     @Test fun noMatchesSkipTheSystemRequest() = checkVerification(matches = false)
@@ -458,7 +511,7 @@ class DeleteActionRestorationTest {
         val check = PhoneCopyVerification { batch, _, progress ->
             checks++
             assertEquals(targets, batch)
-            progress(2)
+            progress(CopyCheck.Checking(batch.last()))
             gate.await()
             when (matches) {
                 true -> VerificationResult.Completed(accepted, listOf(CopyIssue(skipped.single(), CopyProblem.Unverified)))
@@ -476,7 +529,10 @@ class DeleteActionRestorationTest {
                 KoinIsolatedContext(app) {
                     CompositionLocalProvider(LocalActivityResultRegistryOwner provides owner) {
                         val currentSelection = rememberMediaSelection()
-                        val action = rememberDeleteAction(currentSelection, confirmed::add)
+                        val deletion = testHost(confirmed)
+                        val action = rememberDeleteAction(currentSelection, deletion)
+                        val rows by remember(deletion) { deletion.copyOperations(flowOf(emptyMap())) }.collectAsState(emptyList())
+                        LazyColumn { items(rows, key = { it.key }) { CopyOperationCard(it, deletion, Modifier) } }
                         SideEffect {
                             selection = currentSelection
                             delete = action
@@ -491,7 +547,7 @@ class DeleteActionRestorationTest {
             }
             rule.onNodeWithText(string(R.string.delete_verifying)).assertExists()
             if (recreateDuringCheck) restoration.emulateSavedInstanceStateRestore()
-            rule.onNodeWithText(context.getString(R.string.delete_verifying_count, 2, 2)).assertExists()
+            rule.onNodeWithText("skip").assertExists()
             assertTrue(registry.requests.isEmpty())
             if (cancel) rule.onNodeWithText(context.getString(android.R.string.cancel)).performClick()
             gate.complete(Unit)
@@ -547,7 +603,7 @@ class DeleteActionRestorationTest {
             restoration.setContent {
                 KoinIsolatedContext(app) {
                     CompositionLocalProvider(LocalActivityResultRegistryOwner provides owner) {
-                        val action = rememberPhoneDeletionAction(PhoneDeletionMode.Permanent, confirmed::add)
+                        val action = rememberPhoneDeletionAction(PhoneDeletionMode.Permanent, testHost(confirmed)) {}
                         SideEffect { delete = action }
                     }
                 }

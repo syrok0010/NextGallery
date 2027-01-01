@@ -1,98 +1,133 @@
 package com.syrok0010.nextgallery.feature.deletion
 
+import com.syrok0010.nextgallery.R
+import com.syrok0010.nextgallery.core.operation.OperationKind
+import com.syrok0010.nextgallery.core.operation.OperationState
+import com.syrok0010.nextgallery.core.operation.OperationStatusSource
+import com.syrok0010.nextgallery.core.operation.OperationSummary
+import com.syrok0010.nextgallery.core.ui.uiText
+import java.util.UUID
+import kotlinx.collections.immutable.persistentHashMapOf
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
 
 /** Android 16 rejects larger MediaStore mutation requests outright. */
 internal const val MAX_MEDIASTORE_REQUEST = 2000
 
-@Serializable
-internal data class SkippedCopies(
-    val total: Int = 0,
-    val redacted: Int = 0,
-    val different: Int = 0,
-    val unreadable: Int = 0,
-) {
-    operator fun plus(other: SkippedCopies) =
-        SkippedCopies(
-            total + other.total,
-            redacted + other.redacted,
-            different + other.different,
-            unreadable + other.unreadable,
-        )
-}
+internal enum class PhoneDeletionMode { Trash, Permanent }
 
-private fun List<CopyIssue>.summary() = SkippedCopies(
-    total = size,
-    redacted = count { it.problem == CopyProblem.Redacted },
-    different = count { it.problem == CopyProblem.Different },
-    unreadable = count { it.problem == CopyProblem.Unreadable },
-)
-
-/** Only a pending operation is saved. Waiting for Android must never launch a second request. */
 @Serializable
 internal data class PendingDeletion(
     val current: List<DeletionTarget>,
     val remaining: List<DeletionTarget> = emptyList(),
-    val skipped: SkippedCopies = SkippedCopies(),
+    val mode: PhoneDeletionMode = PhoneDeletionMode.Trash,
+    val origin: String = "",
     val step: DeletionStep = current.firstStep(),
-)
+    val needsContinue: Boolean = current.any { it.requiresVerification },
+    // A fast cancel + restart with the same files must restart the effect as well.
+    val requestId: String = UUID.randomUUID().toString(),
+    // Evidence only lives through the current session. A restored request must verify again.
+    @Transient val verified: Map<DeletionTarget, CopyVersion> = emptyMap(),
+) {
+    // Reporting a file must never change the key of the effect running this batch.
+    @Transient val checks = MutableStateFlow(persistentHashMapOf<DeletionTarget, CopyCheck>())
 
-internal enum class DeletionStep { OfferAccess, WaitingForSettings, Verify, RequestDeletion, WaitingForDeletion }
+    fun report(check: CopyCheck) {
+        checks.update { it.put(check.target, check) }
+    }
+}
+
+internal enum class DeletionStep { OfferAccess, WaitingForSettings, Verify, AwaitConfirmation, RequestDeletion, WaitingForDeletion }
 
 private fun List<DeletionTarget>.firstStep() =
     if (any { it.requiresVerification }) DeletionStep.Verify else DeletionStep.RequestDeletion
 
-internal sealed interface DeletionNotice {
-    data object VerificationUnavailable : DeletionNotice
-    data class Skipped(val copies: SkippedCopies) : DeletionNotice
-}
-
-/** One operation at a time. Only confirmed batches reach the caller. */
+/** One session owns the queue. Screens only observe confirmations while they are mounted. */
 internal class PhoneDeletion(
-    restored: PendingDeletion? = null,
-    private val onNotice: (DeletionNotice) -> Unit,
-    private val onConfirmed: (List<DeletionTarget>) -> Unit,
-) {
-    // A check can go stale while the process is gone. Repeat it only before launch.
-    private val pending = MutableStateFlow(
-        if (restored?.step == DeletionStep.RequestDeletion) {
-            restored.copy(step = restored.current.firstStep())
-        } else {
-            restored
-        },
-    )
+    scope: CoroutineScope,
+    private val onConfirmed: (PhoneDeletionMode, List<DeletionTarget>, String) -> Unit,
+) : OperationStatusSource {
+    private val pending = MutableStateFlow<PendingDeletion?>(null)
     val state = pending.asStateFlow()
+    private val problems = MutableStateFlow<List<CopyIssue>>(emptyList())
+    val issues = problems.asStateFlow()
+    private val listeners = mutableMapOf<String, (List<DeletionTarget>) -> Unit>()
+    private var continued = false
 
-    fun start(targets: List<DeletionTarget>, offerAccess: () -> Boolean) {
-        if (pending.value != null || targets.isEmpty()) return
-        if (targets.none { it.phoneSource != null }) return onConfirmed(targets)
-        val batch = prepareBatch(targets)
-        pending.value = if (offerAccess()) batch.copy(step = DeletionStep.OfferAccess) else batch
+    override val operations = combine(state, issues) { batch, errors ->
+        buildList {
+            if (batch?.step == DeletionStep.Verify) {
+                add(OperationSummary(OperationKind.VerifyCopies, uiText(R.string.delete_verifying), state = OperationState.Active))
+            }
+            if (batch?.step == DeletionStep.AwaitConfirmation) {
+                val title = when (batch.mode) {
+                    PhoneDeletionMode.Permanent -> R.string.copy_permanent_pending
+                    PhoneDeletionMode.Trash -> R.string.copy_confirmation_pending
+                }
+                add(OperationSummary(OperationKind.VerifyCopies, uiText(title, batch.current.phoneCount), state = OperationState.Attention))
+            }
+            if (errors.isNotEmpty()) {
+                add(OperationSummary(OperationKind.CopyIssues, uiText(R.string.copy_attention, errors.size), state = OperationState.Attention))
+            }
+        }
+    }.stateIn(scope, SharingStarted.Eagerly, emptyList())
+
+    // Closing a status popup must not discard choices the user has yet to make.
+    override fun consumeSucceeded() = Unit
+    override fun consumeAll() = Unit
+
+    fun observe(origin: String, onApplied: (List<DeletionTarget>) -> Unit): () -> Unit {
+        listeners[origin] = onApplied
+        return { listeners.remove(origin) }
     }
 
-    /** Split before the next phone copy. Cloud-only targets keep their place without using a slot. */
-    private fun prepareBatch(targets: List<DeletionTarget>, skipped: SkippedCopies = SkippedCopies()): PendingDeletion {
+    fun restore(batch: PendingDeletion) {
+        if (pending.value != null) return
+        pending.value = if (batch.step == DeletionStep.RequestDeletion) batch.copy(step = batch.current.firstStep()) else batch
+    }
+
+    fun start(
+        targets: List<DeletionTarget>,
+        mode: PhoneDeletionMode = PhoneDeletionMode.Trash,
+        origin: String = "",
+        offerAccess: () -> Boolean,
+    ): Boolean {
+        if (pending.value != null || targets.isEmpty()) return false
+        if (targets.none { it.phoneSource != null }) {
+            confirm(mode, origin, targets)
+            return true
+        }
+        val selected = targets.mediaIds.toSet()
+        problems.value = problems.value.filterNot { it.target.identity.mediaId in selected }
+        val batch = prepareBatch(targets, mode, origin)
+        pending.value = if (offerAccess()) batch.copy(step = DeletionStep.OfferAccess) else batch
+        return true
+    }
+
+    private fun prepareBatch(targets: List<DeletionTarget>, mode: PhoneDeletionMode, origin: String): PendingDeletion {
         var phones = 0
         for ((index, target) in targets.withIndex()) {
             if (target.phoneSource == null) continue
             if (phones == MAX_MEDIASTORE_REQUEST) {
-                return PendingDeletion(targets.subList(0, index), targets.subList(index, targets.size), skipped)
+                return PendingDeletion(targets.subList(0, index), targets.subList(index, targets.size), mode, origin)
             }
             phones++
         }
-        return PendingDeletion(targets, skipped = skipped)
+        return PendingDeletion(targets, mode = mode, origin = origin)
     }
 
     fun openSettings() {
         val batch = pending.value ?: return
-        if (batch.step == DeletionStep.OfferAccess) {
-            pending.value = batch.copy(step = DeletionStep.WaitingForSettings)
-        }
+        if (batch.step == DeletionStep.OfferAccess) pending.value = batch.copy(step = DeletionStep.WaitingForSettings)
     }
 
-    /** Access is optional. Returning from Settings and declining the offer both resume deletion. */
     fun continueAfterAccess() {
         val batch = pending.value ?: return
         if (batch.step == DeletionStep.OfferAccess || batch.step == DeletionStep.WaitingForSettings) {
@@ -100,27 +135,59 @@ internal class PhoneDeletion(
         }
     }
 
+    fun exclude(batch: PendingDeletion, target: DeletionTarget) {
+        if (pending.value !== batch || batch.step !in listOf(DeletionStep.Verify, DeletionStep.AwaitConfirmation)) return
+        val current = batch.current - target
+        val remaining = batch.remaining - target
+        if (current.phoneCount == 0) {
+            finishBatch(batch.copy(current = current))
+            return
+        }
+        // A new effect can reuse earlier matches only after revalidating their versions.
+        val matches = batch.checks.value.values.filterIsInstance<CopyCheck.Match>().associate { it.target to it.version }
+        pending.value = batch.copy(current = current, remaining = remaining, verified = (batch.verified + matches) - target)
+    }
+
     fun onVerificationResult(batch: PendingDeletion, result: VerificationResult) {
         if (pending.value !== batch || batch.step != DeletionStep.Verify) return
+        val attempted = batch.current.mediaIds.toSet()
+        val previous = problems.value.filterNot { it.target.identity.mediaId in attempted }
         when (result) {
             VerificationResult.Unavailable -> {
+                problems.value = previous + batch.current.filter { it.requiresVerification }.map { CopyIssue(it, CopyProblem.Offline) }
                 cancel()
-                onNotice(DeletionNotice.VerificationUnavailable)
             }
-
             is VerificationResult.Completed -> {
-                val checked = batch.copy(
-                    current = result.targets,
-                    skipped = batch.skipped + result.issues.summary(),
-                    step = DeletionStep.RequestDeletion,
-                )
+                problems.value = previous + result.issues
+                val checked = batch.copy(current = result.targets, step = DeletionStep.RequestDeletion, verified = result.verified)
                 if (checked.current.phoneCount == 0) finishBatch(checked) else pending.value = checked
             }
         }
     }
 
-    fun requestDeletion(batch: PendingDeletion, launch: (List<DeletionTarget>) -> Unit) {
+    /** Permission to show Android's prompt is transient and scoped to the visible Operations screen. */
+    fun continueDeletion() {
+        val batch = pending.value ?: return
+        if (batch.step != DeletionStep.AwaitConfirmation) return
+        continued = true
+        pending.value = batch.copy(step = batch.current.firstStep())
+    }
+
+    fun leaveOperations() { continued = false }
+
+    fun requestDeletion(
+        batch: PendingDeletion,
+        foreground: Boolean = true,
+        canManage: Boolean = true,
+        launch: (List<DeletionTarget>) -> Unit,
+    ) {
         if (pending.value !== batch || batch.step != DeletionStep.RequestDeletion) return
+        val promptAllowed = continued
+        continued = false
+        if (!foreground || (batch.needsContinue && !canManage && !promptAllowed)) {
+            pending.value = batch.copy(step = DeletionStep.AwaitConfirmation)
+            return
+        }
         pending.value = batch.copy(step = DeletionStep.WaitingForDeletion)
         launch(batch.current)
     }
@@ -132,17 +199,31 @@ internal class PhoneDeletion(
         finishBatch(batch)
     }
 
+    private fun confirm(mode: PhoneDeletionMode, origin: String, targets: List<DeletionTarget>, id: String = UUID.randomUUID().toString()) {
+        onConfirmed(mode, targets, id)
+        listeners[origin]?.invoke(targets)
+        val ids = targets.mediaIds.toSet()
+        problems.value = problems.value.filterNot { it.target.identity.mediaId in ids }
+    }
+
     private fun finishBatch(batch: PendingDeletion) {
-        if (batch.current.isNotEmpty()) onConfirmed(batch.current)
-        if (batch.remaining.isNotEmpty()) {
-            pending.value = prepareBatch(batch.remaining, batch.skipped)
-            return
-        }
-        pending.value = null
-        if (batch.skipped.total > 0) onNotice(DeletionNotice.Skipped(batch.skipped))
+        continued = false
+        if (batch.current.isNotEmpty()) confirm(batch.mode, batch.origin, batch.current, batch.requestId)
+        pending.value = batch.remaining.takeIf { it.isNotEmpty() }?.let { prepareBatch(it, batch.mode, batch.origin) }
     }
 
     fun cancel() {
+        continued = false
         pending.value = null
+    }
+
+    fun skipAll() {
+        problems.value = emptyList()
+    }
+
+    fun skip(issue: CopyIssue) {
+        val batch = pending.value
+        if (batch?.checks?.value?.get(issue.target) == CopyCheck.Failed(issue)) exclude(batch, issue.target)
+        problems.value = problems.value - issue
     }
 }

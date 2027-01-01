@@ -46,6 +46,7 @@ import com.syrok0010.nextgallery.core.session.SessionUiState
 import com.syrok0010.nextgallery.core.ui.theme.NextGalleryTheme
 import com.syrok0010.nextgallery.di.AuthenticatedGraph
 import com.syrok0010.nextgallery.feature.auth.LoginScreen
+import com.syrok0010.nextgallery.feature.deletion.PhoneDeletionHost
 import com.syrok0010.nextgallery.feature.images.LocalThumbnailPrewarmer
 import com.syrok0010.nextgallery.feature.library.MediaLibraryIndex
 import com.syrok0010.nextgallery.feature.timeline.LocalMediaPermissionFlow
@@ -173,6 +174,7 @@ private fun AuthenticatedApp(navigator: AppNavigator, darkTheme: Boolean, onLogo
     var selectionMode by remember { mutableStateOf(false) }
     var hubOpen by remember { mutableStateOf(false) }
     var refreshAction by remember { mutableStateOf<() -> Unit>({}) }
+    PhoneDeletionHost()
     val operations = rememberOperationStatus()
     val operationIndicator = operations.indicator()
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE

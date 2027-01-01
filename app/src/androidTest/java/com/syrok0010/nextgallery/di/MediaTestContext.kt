@@ -11,6 +11,7 @@ import com.syrok0010.nextgallery.core.media.MediaItem
 import com.syrok0010.nextgallery.core.media.TransferProgress
 import com.syrok0010.nextgallery.core.network.NextcloudTransport
 import com.syrok0010.nextgallery.core.session.AccountCredentials
+import com.syrok0010.nextgallery.feature.deletion.PhoneDeletion
 import com.syrok0010.nextgallery.feature.download.DownloadJobEntity
 import com.syrok0010.nextgallery.feature.download.DownloadJobState
 import com.syrok0010.nextgallery.feature.download.MediaDownloadSource
@@ -73,9 +74,11 @@ internal fun MediaTestContext(
     val context = LocalContext.current
     val library = store ?: remember { MediaLibraryStore() }
     if (store == null) LaunchedEffect(library, items) { library.seed(items) }
+    val scope = rememberCoroutineScope()
     val application = remember(context, downloads, library) {
         koinApplication {
             modules(module {
+                single { PhoneDeletion(scope) { _, _, _ -> error("Unexpected deletion") } }
                 single<MediaDownloadSource> { downloads }
                 single<MediaLibraryIndex> { library }
                 single {
