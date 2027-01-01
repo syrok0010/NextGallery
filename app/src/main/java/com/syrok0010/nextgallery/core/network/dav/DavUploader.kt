@@ -86,8 +86,8 @@ internal class DavUploader(
         } catch (error: IOException) {
             try {
                 uploads.cancel(upload.id)
-            } catch (cleanup: IOException) {
-                error.addSuppressed(cleanup)
+            } catch (_: IOException) {
+                // Cleanup failure must not turn a changed original into a network retry.
             }
             throw error
         }
