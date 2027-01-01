@@ -9,18 +9,15 @@ import okhttp3.RequestBody
 /**
  * Nextcloud chunked upload under `remote.php/dav/uploads/{user}/{id}`. Parts stored there outlive
  * a dropped connection; [finish] assembles them into the target file. The server deletes an upload
- * nobody touched for a day. Each call reads [credentials] once; statuses without a result here
- * fail with [DavHttpException].
+ * nobody touched for a day. Unexpected statuses fail with [DavHttpException].
  */
 class UploadsDavClient(
     private val transport: NextcloudTransport,
-    private val credentials: () -> AccountCredentials,
+    private val credentials: AccountCredentials,
 ) {
     /** Sizes of the stored parts by number; null when the upload does not exist. */
-    suspend fun parts(id: String): Map<Int, Long>? {
-        val credentials = credentials()
-        return transport.propfind(credentials, upload(credentials, id), depth = 1, ::storedParts)
-    }
+    suspend fun parts(id: String): Map<Int, Long>? =
+        transport.propfind(credentials, uploadUrl(id), depth = 1, ::storedParts)
 
     /**
      * `MKCOL`. Object storage writes the parts straight into [target], so it has to be named
@@ -74,8 +71,7 @@ class UploadsDavClient(
 
     /** Drops the upload and its parts; a missing one is already dropped. */
     suspend fun cancel(id: String) {
-        val credentials = credentials()
-        val response = transport.dav(credentials, DELETE) { upload(credentials, id) }
+        val response = transport.dav(credentials, DELETE) { uploadUrl(id) }
         if (!response.isSuccessful && response.code != 404) response.unexpected(DELETE)
     }
 
@@ -89,7 +85,6 @@ class UploadsDavClient(
         mode: UploadMode? = null,
         modifiedAtEpochSeconds: Long? = null,
     ): DavResponse {
-        val credentials = credentials()
         val headers = buildMap {
             val destination = target.url(credentials.serverUrl).toString()
             put("Destination", destination)
@@ -108,11 +103,11 @@ class UploadsDavClient(
             ocMtime(modifiedAtEpochSeconds)?.let { put("X-OC-Mtime", it) }
         }
         return transport.dav(credentials, method, headers, body) {
-            upload(credentials, id).newBuilder().apply { child?.let(::addPathSegment) }.build()
+            uploadUrl(id).newBuilder().apply { child?.let(::addPathSegment) }.build()
         }
     }
 
-    private fun upload(credentials: AccountCredentials, id: String): HttpUrl =
+    private fun uploadUrl(id: String): HttpUrl =
         davRoot(credentials.serverUrl)
             .addPathSegment("uploads")
             .addPathSegment(credentials.userId)

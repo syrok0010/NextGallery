@@ -115,7 +115,7 @@ internal fun authenticatedModule() =
             scoped { create(::memoriesClient) }
             scoped { create(::albumsClient) }
             scoped { create(::filesClient) }
-            scoped { create(::uploadsClient) }
+            scoped<UploadsDavClient>()
             // Folder and chunk size are cached for one worker pass.
             factory { DavUploader(get(), get(), get()) }
             factory { UploadTransfer(get(), get(), get(), get(), get()) }
@@ -256,8 +256,6 @@ private fun albumsClient(transport: NextcloudTransport, credentials: AccountCred
     PhotosAlbumsDavClient(transport) { credentials }
 private fun filesClient(transport: NextcloudTransport, credentials: AccountCredentials) =
     FilesDavClient(transport) { credentials }
-private fun uploadsClient(transport: NextcloudTransport, credentials: AccountCredentials) =
-    UploadsDavClient(transport) { credentials }
 private fun capabilitiesClient(transport: NextcloudTransport, credentials: AccountCredentials) =
     NextcloudCapabilitiesClient(transport) { credentials }
 private fun uploadQueue(
