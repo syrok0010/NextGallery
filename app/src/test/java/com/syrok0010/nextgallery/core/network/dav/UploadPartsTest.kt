@@ -1,11 +1,9 @@
 package com.syrok0010.nextgallery.core.network.dav
 
-import com.syrok0010.nextgallery.core.network.NextcloudTransport
 import java.io.IOException
+import java.io.InputStream
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.runBlocking
-import kotlinx.serialization.json.Json
-import okhttp3.RequestBody.Companion.toRequestBody
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -51,7 +49,9 @@ class UploadPartsTest {
                 )
                 var callsWhenSent: List<String>? = null
 
-                uploadInParts(uploads = uploads.client, id = "job", target = target, length = phone.size.toLong(), partSize = 4L, part = { _, _ -> error("no part is sent again") }) {
+                uploads.create(open = { error("no part is sent again") }) { sent, total ->
+                    assertEquals(phone.size.toLong(), total)
+                    assertEquals(total, sent)
                     callsWhenSent = uploads.calls()
                 }
 
@@ -127,7 +127,7 @@ class UploadPartsTest {
         for (etag in listOf("version", "invalid]etag")) {
             DavFixtureServer { request ->
                 if (request.method == "GET") {
-                    DavResponseStub(200, body = """{"ocs":{"data":{"capabilities":{"files":{"chunked_upload":{"max_size":4}}}}}}""")
+                    capabilities()
                 } else if (request.method == "PROPFIND") {
                     DavResponseStub(404)
                 } else {
@@ -147,21 +147,25 @@ class UploadPartsTest {
         }
     }
 
-    private suspend fun Uploads.create(modifiedAtEpochSeconds: Long? = null): WriteFileResult =
-        uploadInParts(
-            client,
-            "job",
-            target,
-            phone.size.toLong(),
-            partSize = 4L,
-            part = { offset, size ->
-                phone.copyOfRange(offset.toInt(), (offset + size).toInt()).toRequestBody()
-            },
-            modifiedAtEpochSeconds = modifiedAtEpochSeconds,
-        )
+    private fun capabilities() =
+        DavResponseStub(200, body = """{"ocs":{"data":{"capabilities":{"files":{"chunked_upload":{"max_size":4}}}}}}""")
+
+    private suspend fun Uploads.create(
+        modifiedAtEpochSeconds: Long? = null,
+        open: () -> InputStream = { phone.inputStream() },
+        onProgress: (Long, Long) -> Unit = { _, _ -> },
+    ) = server.uploader.upload(
+        target = target,
+        mode = UploadMode.Create,
+        length = phone.size.toLong(),
+        modifiedAtEpochSeconds = modifiedAtEpochSeconds,
+        open = open,
+        uploadId = "job",
+        onProgress = onProgress,
+    )
 
     /** `uploads/anna/job` of a server that assembles the parts in order on `MOVE .file`. */
-    private class Uploads : AutoCloseable {
+    private inner class Uploads : AutoCloseable {
         /** Stored parts; null while the upload does not exist. */
         @Volatile var parts: MutableMap<Int, ByteArray>? = null
         var created: ByteArray? = null
@@ -169,11 +173,10 @@ class UploadPartsTest {
         var lost = false
         var beforePut: (Int) -> Unit = {}
         val server = DavFixtureServer(::respond)
-        val client = UploadsDavClient(NextcloudTransport(Json)) { server.credentials }
         private val lock = Any()
 
         fun calls(): List<String> =
-            server.requests.map { request ->
+            server.requests.filter { "/uploads/" in it.target }.map { request ->
                 val child = request.target.substringAfter("/uploads/anna/job").trim('/')
                 if (child.isEmpty()) request.method else "${request.method} $child"
             }
@@ -181,6 +184,8 @@ class UploadPartsTest {
         private fun respond(request: DavRequest): DavResponseStub = synchronized(lock) {
             val child = request.target.substringAfter("/uploads/anna/job").trim('/')
             when (request.method) {
+                "GET" -> capabilities()
+
                 "PROPFIND" -> {
                     parts?.let { DavResponseStub(207, body = listing(it)) } ?: DavResponseStub(404)
                 }
