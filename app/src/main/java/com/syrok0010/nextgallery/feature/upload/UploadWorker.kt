@@ -7,6 +7,7 @@ import androidx.work.WorkerParameters
 import com.syrok0010.nextgallery.R
 import com.syrok0010.nextgallery.core.network.NextcloudTransport
 import com.syrok0010.nextgallery.core.network.memories.MemoriesApiClient
+import com.syrok0010.nextgallery.core.phone.MediaStoreFiles
 import com.syrok0010.nextgallery.core.transfer.TransferNotificationConfig
 import com.syrok0010.nextgallery.core.transfer.TransferNotifications
 import com.syrok0010.nextgallery.core.transfer.runTransferPass
@@ -31,7 +32,12 @@ internal class UploadWorker(
         val transport = transport ?: return Result.success()
         val memories = memories ?: return Result.success()
         val transfer =
-            UploadTransfer(applicationContext.contentResolver, transport, memories, queue)
+            UploadTransfer(
+                MediaStoreFiles(applicationContext.contentResolver),
+                transport,
+                memories,
+                queue,
+            )
         return runTransferPass(
             tag = "UploadWorker",
             notifications = notifications,

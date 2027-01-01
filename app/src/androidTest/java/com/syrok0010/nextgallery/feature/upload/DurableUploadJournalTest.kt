@@ -2,6 +2,7 @@ package com.syrok0010.nextgallery.feature.upload
 
 import androidx.test.platform.app.InstrumentationRegistry
 import com.syrok0010.nextgallery.core.media.MediaAssetRef
+import com.syrok0010.nextgallery.core.phone.PhoneVersion
 import com.syrok0010.nextgallery.core.transfer.EnqueueResult
 import kotlinx.coroutines.runBlocking
 import org.junit.*
@@ -18,7 +19,7 @@ class DurableUploadJournalTest {
             MediaAssetRef.LocalContent("content://media/external_primary/images/media/42", 1, 123),
             "slice1.jpg",
             "image/jpeg",
-            stamp = SourceStamp(123, 1, 2),
+            stamp = PhoneVersion(123, 1, 2),
             takenAtEpochSeconds = 1_750_000_000L,
         )
     private val receipt =

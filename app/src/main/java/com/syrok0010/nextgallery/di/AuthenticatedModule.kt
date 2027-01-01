@@ -16,6 +16,8 @@ import com.syrok0010.nextgallery.core.network.dav.FilesDavClient
 import com.syrok0010.nextgallery.core.network.dav.PhotosAlbumsDavClient
 import com.syrok0010.nextgallery.core.network.memories.MemoriesApiClient
 import com.syrok0010.nextgallery.core.operation.OperationStatusSource
+import com.syrok0010.nextgallery.core.phone.MediaStoreFiles
+import com.syrok0010.nextgallery.core.phone.PhoneFiles
 import com.syrok0010.nextgallery.core.session.AccountCredentials
 import com.syrok0010.nextgallery.core.session.AuthenticatedSession
 import com.syrok0010.nextgallery.feature.albums.AlbumContentsViewModel
@@ -28,7 +30,6 @@ import com.syrok0010.nextgallery.feature.albums.RemoteAlbums
 import com.syrok0010.nextgallery.feature.deletion.AndroidPhoneTrash
 import com.syrok0010.nextgallery.feature.deletion.CloudTrash
 import com.syrok0010.nextgallery.feature.deletion.MediaDeletionRepository
-import com.syrok0010.nextgallery.feature.deletion.MediaStoreFiles
 import com.syrok0010.nextgallery.feature.deletion.MemoriesCloudTrash
 import com.syrok0010.nextgallery.feature.deletion.NextcloudTrashBin
 import com.syrok0010.nextgallery.feature.deletion.PhoneCopyVerification
@@ -68,9 +69,9 @@ import com.syrok0010.nextgallery.feature.upload.UploadFollowUps
 import com.syrok0010.nextgallery.feature.upload.UploadJournal
 import com.syrok0010.nextgallery.feature.upload.UploadQueue
 import com.syrok0010.nextgallery.feature.upload.UploadQueueDatabase
-import com.syrok0010.nextgallery.feature.upload.UploadSource
 import com.syrok0010.nextgallery.feature.upload.UploadWorker
 import com.syrok0010.nextgallery.feature.upload.UploadedCopiesFollowUp
+import com.syrok0010.nextgallery.feature.upload.snapshot
 import com.syrok0010.nextgallery.feature.viewer.VideoFramesFactory
 import com.syrok0010.nextgallery.feature.viewer.ViewerDetailsLoader
 import com.syrok0010.nextgallery.feature.viewer.ViewerMediaDetailsRepository
@@ -128,7 +129,7 @@ internal fun authenticatedModule() =
                     get<MediaLibraryStore>(),
                 )
             }
-            scoped { UploadSource(get<Context>().contentResolver) }
+            scoped<PhoneFiles> { MediaStoreFiles(get<Context>().contentResolver) }
             scoped {
                 Albums(
                     credentials = get(),
@@ -144,7 +145,7 @@ internal fun authenticatedModule() =
             scoped<MemoriesCloudTrash>() bind CloudTrash::class
             scoped<NextcloudTrashBin>()
             scoped<PhoneCopyVerification> {
-                VerifyPhoneCopies(get(), MediaStoreFiles(get<Context>().contentResolver))
+                VerifyPhoneCopies(get(), get())
             }
             scoped { create(::mediaDeletion) }
             scoped<PhoneMediaSaver> { AndroidPhoneMediaSaver(get<Context>().contentResolver) }
@@ -254,7 +255,7 @@ private fun uploadQueue(
     library: MediaLibraryStore,
     scope: CoroutineScope,
     journal: UploadJournal,
-    source: UploadSource,
+    source: PhoneFiles,
     identities: MediaIdentityRegistry,
     albums: Albums,
     context: Context,

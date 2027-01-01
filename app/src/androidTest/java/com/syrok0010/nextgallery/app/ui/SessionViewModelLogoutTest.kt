@@ -5,6 +5,7 @@ import com.syrok0010.nextgallery.app.library.MediaLibraryStore
 import com.syrok0010.nextgallery.core.media.MediaAssetRef
 import com.syrok0010.nextgallery.core.media.MediaId
 import com.syrok0010.nextgallery.core.media.MediaItem
+import com.syrok0010.nextgallery.core.phone.PhoneVersion
 import com.syrok0010.nextgallery.core.session.AccountCredentials
 import com.syrok0010.nextgallery.core.session.CredentialsStore
 import com.syrok0010.nextgallery.core.session.SessionStore
@@ -12,7 +13,6 @@ import com.syrok0010.nextgallery.core.session.SessionUiState
 import com.syrok0010.nextgallery.core.transfer.EnqueueResult
 import com.syrok0010.nextgallery.feature.library.seed
 import com.syrok0010.nextgallery.feature.upload.LogoutRefusal
-import com.syrok0010.nextgallery.feature.upload.SourceStamp
 import com.syrok0010.nextgallery.feature.upload.UploadFollowUps
 import com.syrok0010.nextgallery.feature.upload.UploadJournal
 import com.syrok0010.nextgallery.feature.upload.UploadQueue
@@ -68,7 +68,7 @@ class SessionViewModelLogoutTest {
             library = library,
             scope = scope,
             journal = UploadJournal(db),
-            snapshot = { SourceStamp(5, 10, 20) },
+            snapshot = { PhoneVersion(5, 10, 20) },
             followUps = UploadFollowUps(
                 link = { _, _, _, _ -> true },
                 album = { _, _, _, _ -> true },

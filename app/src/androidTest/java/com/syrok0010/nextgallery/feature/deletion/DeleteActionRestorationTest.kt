@@ -15,26 +15,24 @@ import androidx.activity.result.contract.ActivityResultContract
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
-import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.core.app.ActivityOptionsCompat
 import androidx.exifinterface.media.ExifInterface
 import androidx.test.platform.app.InstrumentationRegistry
 import com.syrok0010.nextgallery.R
-import com.syrok0010.nextgallery.string
 import com.syrok0010.nextgallery.app.ui.OperationStatus
 import com.syrok0010.nextgallery.app.ui.rememberDeleteAction
 import com.syrok0010.nextgallery.app.ui.rememberOperationStatus
 import com.syrok0010.nextgallery.core.media.MediaId
 import com.syrok0010.nextgallery.core.media.MediaIdentity
+import com.syrok0010.nextgallery.core.phone.MediaStoreFiles
 import com.syrok0010.nextgallery.feature.collection.MediaSelection
 import com.syrok0010.nextgallery.feature.collection.rememberMediaSelection
+import com.syrok0010.nextgallery.string
 import kotlinx.coroutines.CompletableDeferred
-import org.koin.compose.KoinIsolatedContext
-import org.koin.dsl.koinApplication
-import org.koin.dsl.module
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -43,6 +41,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
+import org.koin.compose.KoinIsolatedContext
+import org.koin.dsl.koinApplication
+import org.koin.dsl.module
 
 class DeleteActionRestorationTest {
     @get:Rule val rule = createComposeRule()

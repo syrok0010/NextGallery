@@ -1,17 +1,16 @@
 package com.syrok0010.nextgallery.feature.upload
 
-import com.syrok0010.nextgallery.app.library.MediaLibraryStore
-import com.syrok0010.nextgallery.core.transfer.EnqueueResult
-
-import com.syrok0010.nextgallery.core.media.TransferProgress
-
 import androidx.test.platform.app.InstrumentationRegistry
+import com.syrok0010.nextgallery.app.library.MediaLibraryStore
 import com.syrok0010.nextgallery.core.media.*
+import com.syrok0010.nextgallery.core.media.TransferProgress
 import com.syrok0010.nextgallery.core.network.dav.DavFilePath
 import com.syrok0010.nextgallery.core.network.dav.DavHttpException
-import java.io.IOException
+import com.syrok0010.nextgallery.core.phone.PhoneVersion
 import com.syrok0010.nextgallery.core.session.*
+import com.syrok0010.nextgallery.core.transfer.EnqueueResult
 import com.syrok0010.nextgallery.feature.library.seed
+import java.io.IOException
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.*
@@ -29,7 +28,7 @@ class UploadQueueRuntimeTest {
     private lateinit var sessions: SessionStore
     private lateinit var queue: UploadQueue
     private val library = MediaLibraryStore()
-    private var stamp: SourceStamp? = SourceStamp(5, 10, 20)
+    private var stamp: PhoneVersion? = PhoneVersion(5, 10, 20)
     private var links = 0
     private val albums = mutableListOf<String>()
     private val albumRecovered = mutableListOf<Boolean>()
