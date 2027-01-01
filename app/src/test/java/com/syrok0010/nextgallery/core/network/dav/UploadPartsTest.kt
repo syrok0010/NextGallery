@@ -52,13 +52,21 @@ class UploadPartsTest {
                 )
                 var callsWhenSent: List<String>? = null
 
-                uploads.create(open = { error("no part is sent again") }) { sent, total ->
+                val checks = mutableListOf<List<String>>()
+                val source = object : UploadSource {
+                    override fun open() = error("no part is sent again")
+                    override fun checkUnchanged() {
+                        checks += uploads.calls()
+                    }
+                }
+                uploads.create(source = source) { sent, total ->
                     assertEquals(phone.size.toLong(), total)
                     assertEquals(total, sent)
                     callsWhenSent = uploads.calls()
                 }
 
                 assertEquals(listOf("PROPFIND"), callsWhenSent)
+                assertEquals(listOf(listOf("PROPFIND")), checks)
                 assertEquals(listOf("PROPFIND", "MOVE .file"), uploads.calls())
             }
         }
@@ -140,7 +148,7 @@ class UploadPartsTest {
                 val failure = runCatching {
                     server.uploader.upload(
                         DavUpload("job", target, phone.size.toLong(), null, UploadMode.Replace(etag)),
-                        open = { error("Unexpected read") },
+                        source = original,
                     ) { _, _ -> }
                 }.exceptionOrNull()
                 assertTrue(if (etag == "version") failure is IOException else failure is IllegalArgumentException)
@@ -153,13 +161,18 @@ class UploadPartsTest {
     private fun capabilities() =
         DavResponseStub(200, body = """{"ocs":{"data":{"capabilities":{"files":{"chunked_upload":{"max_size":4}}}}}}""")
 
+    private val original = object : UploadSource {
+        override fun open(): InputStream = phone.inputStream()
+        override fun checkUnchanged() = Unit
+    }
+
     private suspend fun Uploads.create(
         modifiedAtEpochSeconds: Long? = null,
-        open: () -> InputStream = { phone.inputStream() },
+        source: UploadSource = original,
         onProgress: (Long, Long) -> Unit = { _, _ -> },
     ) = server.uploader.upload(
         upload = DavUpload("job", target, phone.size.toLong(), modifiedAtEpochSeconds),
-        open = open,
+        source = source,
         onProgress = onProgress,
     )
 

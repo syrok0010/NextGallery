@@ -55,12 +55,15 @@ class UploadTransferTest {
     private val dbName = "upload-transfer-test.db"
     private val photo = File(context.cacheDir, "upload-transfer-photo.jpg")
     private val requests = CopyOnWriteArrayList<String>()
+    private val versionReads = CopyOnWriteArrayList<String?>()
     private val recorded = CopyOnWriteArrayList<RecordedRequest>()
 
     /** What the server answers instead of the happy path; null falls through to it. */
     @Volatile private var override: (RecordedRequest) -> MockResponse? = { null }
 
     @Volatile private var stamp = PhoneVersion(PHOTO_SIZE.toLong(), 1, 1)
+
+    @Volatile private var versionAvailable = true
 
     @Volatile private var timelinePath = "/Photos"
 
@@ -500,6 +503,7 @@ class UploadTransferTest {
                 assertEquals("part size $size", listOf("PUT $PHOTO_PATH"), uploads())
             }
 
+            assertTrue(versionReads.isEmpty())
             partSize = 4
             transfer = newTransfer()
             requests.clear()
@@ -511,6 +515,7 @@ class UploadTransferTest {
             )
             val upload = uploads().first().substringAfter("MKCOL ")
             assertTrue(upload, upload.startsWith("/remote.php/dav/uploads/test/"))
+            assertEquals(listOf("PUT $upload/3"), versionReads.toList())
             assertEquals(
                 listOf(
                     "MKCOL $upload",
@@ -522,6 +527,38 @@ class UploadTransferTest {
                 uploads(),
             )
         }
+
+    @Test fun aChangedOriginalAfterTheLastPartBlocksAssemblyAndSkipsVerification() = runBlocking {
+        partSize = 4
+        override = { request ->
+            if (request.method == "PUT" && request.target.endsWith("/3")) {
+                stamp = stamp.copy(generation = 2)
+            }
+            null
+        }
+        enqueueNewFile()
+        assertFalse(queue.drain(transfer::upload))
+        val job = journal.jobs().single()
+        val root = "/remote.php/dav/uploads/test/${job.id}"
+        assertEquals(listOf("PUT $root/3", "DELETE $root"), requests.takeLast(2))
+        assertFalse(recorded.any { it.method == "MOVE" || it.method == "PATCH" })
+        assertEquals(UploadProblem.Source, job.problem)
+        assertNull(job.receipt)
+        assertTrue(actions.isEmpty())
+    }
+
+    @Test fun aMissingVersionStopsAssemblyEvenIfRemovingPartsFails() = runBlocking {
+        partSize = 4
+        versionAvailable = false
+        override = { if (it.method == "DELETE") MockResponse.Builder().code(503).build() else null }
+
+        val error = failure() as UploadException
+
+        assertEquals(UploadProblem.Source, error.problem)
+        assertFalse(error.temporary)
+        assertEquals("DELETE", recorded.last().method)
+        assertFalse(recorded.any { it.method == "MOVE" })
+    }
 
     @Test fun wholeAndChunkedUploadsSendOriginalTimestampAsMtime() =
         runBlocking {
@@ -577,6 +614,7 @@ class UploadTransferTest {
             ),
             "photo.jpg",
             "image/jpeg",
+            stamp = stamp,
             takenAtEpochSeconds = takenAtEpochSeconds,
         )
         journal.enqueue(listOf(selection), album = null)
@@ -594,6 +632,8 @@ class UploadTransferTest {
                 )
 
             request.method == "PROPFIND" -> MockResponse.Builder().code(404).build()
+
+            request.method == "DELETE" && "/dav/uploads/" in request.target -> MockResponse.Builder().code(204).build()
 
             request.method == "PUT" || request.method == "MKCOL" || request.method == "MOVE" ->
                 MockResponse.Builder().code(201).addHeader("OC-FileId", "00000042ocabcdef").build()
@@ -622,7 +662,8 @@ class UploadTransferTest {
             sortOrder: String?,
         ): Cursor =
             MatrixCursor(checkNotNull(projection)).apply {
-                addRow(arrayOf(stamp.size, stamp.modified, stamp.generation))
+                versionReads += requests.lastOrNull()
+                if (versionAvailable) addRow(arrayOf(stamp.size, stamp.modified, stamp.generation))
             }
 
         override fun getType(uri: Uri) = "image/jpeg"
