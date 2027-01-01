@@ -1,6 +1,7 @@
 package com.syrok0010.nextgallery.feature.deletion
 
 import com.syrok0010.nextgallery.core.network.dav.ContentMatch
+import com.syrok0010.nextgallery.core.network.dav.DavFile
 import com.syrok0010.nextgallery.core.network.dav.FilesDavClient
 import com.syrok0010.nextgallery.core.network.dav.compareSha256
 import com.syrok0010.nextgallery.core.phone.PhoneFiles
@@ -16,76 +17,72 @@ internal class VerifyPhoneCopies(private val dav: FilesDavClient, private val ph
     PhoneCopyVerification {
     override suspend fun verify(
         targets: List<DeletionTarget>,
+        verified: Map<DeletionTarget, CopyVersion>,
         onProgress: (Int) -> Unit,
-    ): VerificationResult =
-        withContext(Dispatchers.IO) {
-            try {
-                val backups = targets.filter { it.requiresVerification }
-                val before = dav.findFiles(backups.mapNotNull { it.identity.fileId })
-                val matches = mutableMapOf<DeletionTarget, PhoneVersion>()
-                var redacted = 0
-                var different = 0
-                var unreadable = 0
-                for ((index, target) in backups.withIndex()) {
-                    ensureActive()
-                    onProgress(index + 1)
-                    val file = before[target.identity.fileId] ?: continue
-                    val uri = checkNotNull(target.requestUri)
-                    val version = localVersion(uri)
-                    if (version == null) {
-                        unreadable++
-                        continue
-                    }
-                    val result = dav.compareSha256(file, version.size) { phone.openOriginal(uri) }
-                    when (result) {
-                        ContentMatch.Same -> matches[target] = version
+    ): VerificationResult = withContext(Dispatchers.IO) {
+        try {
+            val unchecked = targets.filter { it.requiresVerification && it !in verified }
+            val files = dav.findFiles(unchecked.mapNotNull { it.identity.fileId })
+            val checks = unchecked.mapIndexed { index, target ->
+                ensureActive()
+                onProgress(index + 1)
+                checkCopy(target, files[target.identity.fileId])
+            }
+            val matches = verified + checks.filterIsInstance<Match>().associate { it.target to it.version }
+            val issues = checks.filterIsInstance<Failed>().map { it.issue } + revalidate(matches)
+            val rejected = issues.associateBy { it.target }
+            VerificationResult.Completed(
+                targets.filterNot(rejected::containsKey),
+                targets.mapNotNull(rejected::get),
+                matches - rejected.keys,
+            )
+        } catch (_: IOException) {
+            currentCoroutineContext().ensureActive()
+            VerificationResult.Unavailable
+        }
+    }
 
-                        ContentMatch.DifferentSize -> different++
+    private sealed interface Check
+    private data class Match(val target: DeletionTarget, val version: CopyVersion) : Check
+    private data class Failed(val issue: CopyIssue) : Check
 
-                        ContentMatch.LocalReadFailed -> unreadable++
+    private suspend fun checkCopy(target: DeletionTarget, file: DavFile?): Check {
+        fun failed(problem: CopyProblem, version: CopyVersion? = null) =
+            Failed(CopyIssue(target, problem, version))
 
-                        ContentMatch.Changed, ContentMatch.Unavailable -> Unit
-
-                        is ContentMatch.DifferentDigest -> {
-                            val openRedacted = { phone.openRedacted(uri) }
-                            if (!target.isVideo && result.matches(openRedacted)) {
-                                redacted++
-                            } else {
-                                different++
-                            }
-                        }
-                    }
-                }
-
-                // If-Match covers the PATCH only. Early matches may change while later files are read.
-                val after = dav.findFiles(matches.keys.mapNotNull { it.identity.fileId })
-                val accepted = targets.filter { target ->
-                    ensureActive()
-                    if (!target.requiresVerification) return@filter true
-                    val version = matches[target] ?: return@filter false
-                    val fileId = target.identity.fileId
-                    val uri = checkNotNull(target.requestUri)
-                    before[fileId] == after[fileId] && localVersion(uri) == version
-                }
-                VerificationResult.Completed(
-                    accepted,
-                    SkippedCopies(targets.size - accepted.size, redacted, different, unreadable),
-                )
-            } catch (_: IOException) {
-                currentCoroutineContext().ensureActive()
-                VerificationResult.Unavailable
+        if (file == null) return failed(CopyProblem.Unverified)
+        val uri = checkNotNull(target.requestUri)
+        val local = phone.localVersion(uri) ?: return failed(CopyProblem.Unreadable)
+        val version = CopyVersion(local, file)
+        return when (val result = dav.compareSha256(file, local.size) { phone.openOriginal(uri) }) {
+            ContentMatch.Same -> Match(target, version)
+            ContentMatch.DifferentSize -> failed(CopyProblem.Different, version)
+            ContentMatch.LocalReadFailed -> failed(CopyProblem.Unreadable)
+            ContentMatch.Changed, ContentMatch.Unavailable -> failed(CopyProblem.Unverified)
+            is ContentMatch.DifferentDigest -> {
+                val redacted = !target.isVideo && result.matches { phone.openRedacted(uri) }
+                failed(if (redacted) CopyProblem.Redacted else CopyProblem.Different, version)
             }
         }
+    }
 
-    private fun localVersion(uri: String): PhoneVersion? =
-        try {
-            phone
-                .version(
-                    uri,
-                )?.takeIf { it.size >= 0 && it.modified != null && it.generation != null }
-        } catch (_: SecurityException) {
-            null
-        } catch (_: IOException) {
-            null
+    // If-Match covers the PATCH only. Early matches may change while later files are read.
+    private suspend fun revalidate(matches: Map<DeletionTarget, CopyVersion>): List<CopyIssue> {
+        val files = dav.findFiles(matches.keys.mapNotNull { it.identity.fileId })
+        return matches.mapNotNull { (target, version) ->
+            currentCoroutineContext().ensureActive()
+            val unchanged = version.cloud == files[target.identity.fileId] &&
+                version.phone == phone.localVersion(checkNotNull(target.requestUri))
+            if (unchanged) null else CopyIssue(target, CopyProblem.Unverified)
         }
+    }
 }
+
+internal fun PhoneFiles.localVersion(uri: String): PhoneVersion? =
+    try {
+        version(uri)?.takeIf { it.size >= 0 && it.modified != null && it.generation != null }
+    } catch (_: SecurityException) {
+        null
+    } catch (_: IOException) {
+        null
+    }

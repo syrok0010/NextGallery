@@ -7,6 +7,29 @@ import kotlinx.serialization.Serializable
 /** Android 16 rejects larger MediaStore mutation requests outright. */
 internal const val MAX_MEDIASTORE_REQUEST = 2000
 
+@Serializable
+internal data class SkippedCopies(
+    val total: Int = 0,
+    val redacted: Int = 0,
+    val different: Int = 0,
+    val unreadable: Int = 0,
+) {
+    operator fun plus(other: SkippedCopies) =
+        SkippedCopies(
+            total + other.total,
+            redacted + other.redacted,
+            different + other.different,
+            unreadable + other.unreadable,
+        )
+}
+
+private fun List<CopyIssue>.summary() = SkippedCopies(
+    total = size,
+    redacted = count { it.problem == CopyProblem.Redacted },
+    different = count { it.problem == CopyProblem.Different },
+    unreadable = count { it.problem == CopyProblem.Unreadable },
+)
+
 /** Only a pending operation is saved. Waiting for Android must never launch a second request. */
 @Serializable
 internal data class PendingDeletion(
@@ -88,7 +111,7 @@ internal class PhoneDeletion(
             is VerificationResult.Completed -> {
                 val checked = batch.copy(
                     current = result.targets,
-                    skipped = batch.skipped + result.skipped,
+                    skipped = batch.skipped + result.issues.summary(),
                     step = DeletionStep.RequestDeletion,
                 )
                 if (checked.current.phoneCount == 0) finishBatch(checked) else pending.value = checked

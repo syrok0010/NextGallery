@@ -455,14 +455,14 @@ class DeleteActionRestorationTest {
         val skipped = singleTarget("skip", other, 43, DeletionScope.PhoneOnly)
         val targets = accepted + skipped
         var checks = 0
-        val check = PhoneCopyVerification { batch, progress ->
+        val check = PhoneCopyVerification { batch, _, progress ->
             checks++
             assertEquals(targets, batch)
             progress(2)
             gate.await()
             when (matches) {
-                true -> VerificationResult.Completed(accepted, SkippedCopies(1))
-                false -> VerificationResult.Completed(emptyList(), SkippedCopies(2))
+                true -> VerificationResult.Completed(accepted, listOf(CopyIssue(skipped.single(), CopyProblem.Unverified)))
+                false -> VerificationResult.Completed(emptyList(), batch.map { CopyIssue(it, CopyProblem.Unverified) })
                 null -> VerificationResult.Unavailable
             }
         }
@@ -531,12 +531,12 @@ class DeleteActionRestorationTest {
         }
         val batches = targets.chunked(MAX_MEDIASTORE_REQUEST)
         val checked = mutableListOf<List<DeletionTarget>>()
-        val verification = PhoneCopyVerification { batch, _ ->
+        val verification = PhoneCopyVerification { batch, _, _ ->
             checked.add(batch)
             when {
-                checked.size != 2 -> VerificationResult.Completed(batch.take(1), SkippedCopies(batch.size - 1))
+                checked.size != 2 -> VerificationResult.Completed(batch.take(1), batch.drop(1).map { CopyIssue(it, CopyProblem.Unverified) })
                 offline -> VerificationResult.Unavailable
-                else -> VerificationResult.Completed(emptyList(), SkippedCopies(batch.size, redacted = batch.size))
+                else -> VerificationResult.Completed(emptyList(), batch.map { CopyIssue(it, CopyProblem.Redacted) })
             }
         }
         val app = koinApplication { modules(module { single<PhoneCopyVerification> { verification } }) }
