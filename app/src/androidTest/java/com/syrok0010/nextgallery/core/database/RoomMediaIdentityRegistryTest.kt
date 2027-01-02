@@ -11,27 +11,18 @@ import com.syrok0010.nextgallery.core.media.MediaAssetRef
 import com.syrok0010.nextgallery.core.media.MediaId
 import com.syrok0010.nextgallery.core.media.MediaIdentity
 import com.syrok0010.nextgallery.core.media.MediaIdentityCandidate
+import com.syrok0010.nextgallery.core.media.MediaIdentityChange
 import com.syrok0010.nextgallery.core.media.MediaItem
 import com.syrok0010.nextgallery.core.media.MediaSourceIdentity
 import com.syrok0010.nextgallery.core.media.localCopy
 import com.syrok0010.nextgallery.core.session.AccountCredentials
 import com.syrok0010.nextgallery.feature.library.MediaLibraryProjection
-import com.syrok0010.nextgallery.feature.library.local.LocalMediaBatch
-import com.syrok0010.nextgallery.feature.library.local.LocalMediaChangeObserver
-import com.syrok0010.nextgallery.feature.library.local.LocalMediaIndexProgress
-import com.syrok0010.nextgallery.feature.library.local.LocalMediaMetadata
 import com.syrok0010.nextgallery.feature.library.local.LocalMediaProjectionRepository
-import com.syrok0010.nextgallery.feature.library.local.LocalMediaReader
-import com.syrok0010.nextgallery.feature.library.local.LocalMediaSource
 import com.syrok0010.nextgallery.feature.library.projectMediaLibrary
 import com.syrok0010.nextgallery.feature.timeline.MemoriesConfig
 import com.syrok0010.nextgallery.feature.timeline.TimelineDay
 import com.syrok0010.nextgallery.feature.timeline.TimelineSnapshotAssembler
 import com.syrok0010.nextgallery.feature.timeline.persistence.TimelineCacheRepository
-import kotlinx.coroutines.flow.emptyFlow
-import kotlinx.coroutines.flow.flowOf
-import kotlinx.coroutines.flow.take
-import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -46,6 +37,7 @@ import org.junit.runner.RunWith
 class RoomMediaIdentityRegistryTest {
     private lateinit var context: Context
     private lateinit var database: NextGalleryDatabase
+    private lateinit var identityDatabase: MediaIdentityDatabase
     private lateinit var registry: RoomMediaIdentityRegistry
     private lateinit var cacheRepository: TimelineCacheRepository
 
@@ -53,13 +45,15 @@ class RoomMediaIdentityRegistryTest {
     fun setUp() {
         context = ApplicationProvider.getApplicationContext()
         context.deleteDatabase(DATABASE_NAME)
+        context.deleteDatabase(IDENTITY_DATABASE_NAME)
         openDatabase()
     }
 
     @After
     fun tearDown() {
-        database.close()
+        closeDatabases()
         context.deleteDatabase(DATABASE_NAME)
+        context.deleteDatabase(IDENTITY_DATABASE_NAME)
     }
 
     @Test
@@ -67,7 +61,7 @@ class RoomMediaIdentityRegistryTest {
         val local = MediaSourceIdentity.Local(LOCAL_CONTENT_URI)
         val first = registry.resolveId(local)
 
-        database.close()
+        closeDatabases()
         openDatabase(mediaIdFactory = { error("Existing local identity must not generate a new MediaId") })
 
         assertEquals(first, registry.resolveId(local))
@@ -75,9 +69,12 @@ class RoomMediaIdentityRegistryTest {
 
     @Test
     fun localDuplicatesKeepDistinctIdsAndExactCloudLinkAcrossBatchesAndReopen() = runBlocking {
-        database.close()
+        closeDatabases()
         openDatabase(mediaIdFactory = MediaId::generate)
-        val aliases = setOf(MediaAlias(MediaAliasKind.Auid, "shared-auid"), MediaAlias(MediaAliasKind.Buid, "shared-buid"))
+        val aliases = setOf(
+            MediaAlias(MediaAliasKind.Auid, "shared-auid"),
+            MediaAlias(MediaAliasKind.Buid, "shared-buid"),
+        )
         val first = MediaSourceIdentity.Local(LOCAL_CONTENT_URI)
         val second = MediaSourceIdentity.Local(OTHER_CONTENT_URI)
         val remote = MediaSourceIdentity.Remote(FILE_ID)
@@ -92,85 +89,56 @@ class RoomMediaIdentityRegistryTest {
         val secondItem = localMediaItem(secondId).copy(
             assetRef = (firstItem.assetRef as MediaAssetRef.LocalContent).copy(contentUri = OTHER_CONTENT_URI),
         )
-        LocalMediaProjectionRepository(database).saveLocalMediaBatch(listOf(firstItem, secondItem))
+        LocalMediaProjectionRepository(database, registry).saveLocalMediaBatch(listOf(firstItem, secondItem))
         cacheRepository.saveTimelineSnapshot(credentials, snapshot(mediaItem(secondId)))
 
-        database.close()
+        closeDatabases()
         openDatabase(mediaIdFactory = { error("Persisted identities must remain stable") })
         val reindexed = registry.resolve(listOf(secondCandidate, firstCandidate)).mediaIds
         assertEquals(firstId, reindexed.getValue(first))
         assertEquals(secondId, reindexed.getValue(second))
-        val locals = LocalMediaProjectionRepository(database).loadLocalMediaProjection()
+        val locals = LocalMediaProjectionRepository(database, registry).loadLocalMediaProjection()
         val cloud = requireNotNull(cacheRepository.loadTimelineSnapshot(credentials)).items
         val library = projectMediaLibrary(locals, cloud)
         assertEquals(2, library.timelineItems().size)
         assertEquals(firstItem.assetRef, library.timelineItems().single { it.mediaId == firstId }.assetRef)
-        assertEquals(secondItem.assetRef, (library.timelineItems().single { it.mediaId == secondId }.assetRef as MediaAssetRef.LocalFirst).local)
+        assertEquals(
+            secondItem.assetRef,
+            (library.timelineItems().single { it.mediaId == secondId }.assetRef as MediaAssetRef.LocalFirst).local,
+        )
     }
 
     @Test
-    fun oldMergedLocalIdentitiesAreResetBeforeUnchangedFilesAreIndexed() = runBlocking {
-        val sharedId = MediaId("old-merged-id")
-        val first = localMediaItem(sharedId)
-        val second = first.copy(
-            assetRef = (first.assetRef as MediaAssetRef.LocalContent).copy(contentUri = OTHER_CONTENT_URI),
-        )
-        database.mediaIdentityDao().insert(
-            listOf(MediaIdentityEntity(MediaIdentity(sharedId, LOCAL_CONTENT_URI, FILE_ID), localAuid = "shared-auid", remoteAuid = "shared-auid")),
-        )
-        LocalMediaProjectionRepository(database).saveLocalMediaBatch(listOf(first, second))
-        cacheRepository.saveTimelineSnapshot(credentials, snapshot(mediaItem(sharedId)))
-        // Build the legacy identity table: version 17 stored one row per source copy and
-        // could retain a MediaId shared by several local URIs. Other cache tables are unchanged.
-        database.openHelper.writableDatabase.apply {
-            execSQL("DROP TABLE media_identities")
-            execSQL("CREATE TABLE media_identifiers (source TEXT NOT NULL, sourceKey TEXT NOT NULL, mediaId TEXT NOT NULL, auid TEXT, buid TEXT, PRIMARY KEY(source, sourceKey))")
-            listOf(LOCAL_CONTENT_URI, OTHER_CONTENT_URI).forEach { uri ->
-                execSQL("INSERT INTO media_identifiers VALUES ('Local', ?, ?, 'shared-auid', NULL)", arrayOf(uri, sharedId.value))
-            }
-            execSQL("INSERT INTO media_identifiers VALUES ('Memories', ?, ?, 'shared-auid', NULL)", arrayOf(FILE_ID.toString(), sharedId.value))
-            version = 17
-        }
-        database.close()
+    fun cacheDatabaseRebuildPreservesExactIdentitiesAndLinks() = runBlocking {
+        closeDatabases()
         openDatabase(mediaIdFactory = MediaId::generate)
+        val local = MediaSourceIdentity.Local(LOCAL_CONTENT_URI)
+        val remote = MediaSourceIdentity.Remote(FILE_ID)
+        val id = registry.resolveId(local)
+        assertTrue(registry.link(local, remote))
 
-        assertTrue(LocalMediaProjectionRepository(database).loadLocalMediaProjection().isEmpty())
+        LocalMediaProjectionRepository(database, registry).saveLocalMediaBatch(listOf(localMediaItem(id)))
+        cacheRepository.saveTimelineSnapshot(credentials, snapshot(mediaItem(id)))
+
+        // Simulate a destructive schema reset of the cache database: projections are wiped,
+        // while the durable identity store retains exact IDs and links for active transfers.
+        database.openHelper.writableDatabase.version = 1
+        closeDatabases()
+        openDatabase(mediaIdFactory = { error("Cache rebuild must not lose exact identities") })
+
+        assertTrue(LocalMediaProjectionRepository(database, registry).loadLocalMediaProjection().isEmpty())
         assertNull(cacheRepository.loadTimelineSnapshot(credentials))
-        assertTrue(database.mediaIdentityDao().byMediaIds(listOf(sharedId.value)).isEmpty())
-
-        val source = LocalMediaSource(
-            reader = LocalMediaReader {
-                flowOf(LocalMediaBatch(listOf(LOCAL_CONTENT_URI, OTHER_CONTENT_URI).map { uri ->
-                    LocalMediaMetadata(
-                        contentUri = uri,
-                        displayName = first.displayName,
-                        mimeType = first.mimeType,
-                        width = first.width,
-                        height = first.height,
-                        sizeBytes = 1,
-                            dateTakenMillis = requireNotNull(first.takenAtEpochSeconds) * 1_000,
-                        dateModifiedSeconds = first.takenAtEpochSeconds,
-                        dateAddedSeconds = first.takenAtEpochSeconds,
-                        durationMillis = null,
-                        isVideo = false,
-                    )
-                }, LocalMediaIndexProgress(2, 2)))
-            },
-            projectionStore = LocalMediaProjectionRepository(database),
-            identityRegistry = registry,
-            changeObserver = LocalMediaChangeObserver { emptyFlow() },
+        assertEquals(
+            MediaIdentity(id, LOCAL_CONTENT_URI, FILE_ID),
+            identityDatabase.mediaIdentityDao().find(local)?.toIdentity(),
         )
-        val items = source.updates().take(2).toList().last().items
-        assertEquals(2, items.size)
-        assertEquals(1, items.map { it.auid }.toSet().size)
-        assertEquals(2, items.map { it.mediaId }.toSet().size)
-        assertTrue(items.none { it.mediaId == sharedId })
-        assertEquals(2, projectMediaLibrary(items, emptyList()).timeline.size)
+        assertEquals(id, registry.resolveId(local))
+        assertEquals(id, registry.resolveId(remote))
     }
 
     @Test
     fun sourceIdentityIsStableAndScopedBySource() = runBlocking {
-        database.close()
+        closeDatabases()
         val generatedIds = listOf(MediaId("remote-id"), MediaId("local-id")).iterator()
         openDatabase(mediaIdFactory = generatedIds::next)
         val remote = MediaSourceIdentity.Remote(42)
@@ -178,7 +146,7 @@ class RoomMediaIdentityRegistryTest {
 
         val first = registry.resolveIds(listOf(remote, local))
 
-        database.close()
+        closeDatabases()
         openDatabase(mediaIdFactory = { error("Existing identities must not generate new MediaIds") })
 
         assertEquals(first, registry.resolveIds(listOf(remote, local)))
@@ -191,7 +159,7 @@ class RoomMediaIdentityRegistryTest {
         val firstMediaId = registry.resolveId(remote)
         cacheRepository.saveTimelineSnapshot(credentials, snapshot(mediaItem(firstMediaId)))
 
-        database.close()
+        closeDatabases()
         openDatabase(mediaIdFactory = { error("Existing identity must not generate a new MediaId") })
 
         val refreshedMediaId = registry.resolveId(remote)
@@ -220,7 +188,7 @@ class RoomMediaIdentityRegistryTest {
             ),
         ).mediaIds.getValue(remoteSource)
         cacheRepository.saveTimelineSnapshot(credentials, snapshot(mediaItem(remoteId)))
-        database.close()
+        closeDatabases()
         openDatabase { error("The phone scan must keep the stored cloud ID") }
         val cached = requireNotNull(cacheRepository.loadTimelineSnapshot(credentials)).items.single()
         assertEquals(remoteId, cached.mediaId)
@@ -229,10 +197,12 @@ class RoomMediaIdentityRegistryTest {
         val resolved = registry.resolve(listOf(MediaIdentityCandidate(localSource, setOf(sharedAlias))))
         val local = localMediaItem(resolved.mediaIds.getValue(localSource))
         assertEquals(remoteId, local.mediaId)
-        val localRepository = LocalMediaProjectionRepository(database)
+        val localRepository = LocalMediaProjectionRepository(database, registry)
         localRepository.saveLocalMediaBatch(listOf(local))
         val projected = MediaLibraryProjection.project(
-            listOf(local), mapOf(FILE_ID to cached), listOf(FILE_ID), registry.bindings.value,
+            listOf(local),
+            mapOf(FILE_ID to cached),
+            listOf(FILE_ID),
         )
         val joined = projected.timelineItems().single()
         assertEquals(local.mediaId, joined.mediaId)
@@ -240,7 +210,7 @@ class RoomMediaIdentityRegistryTest {
         assertEquals(FILE_ID, joined.remoteFileId)
         assertEquals(
             MediaIdentity(local.mediaId, LOCAL_CONTENT_URI, FILE_ID),
-            database.mediaIdentityDao().find(localSource)?.identity,
+            identityDatabase.mediaIdentityDao().find(localSource)?.toIdentity(),
         )
         assertTrue(projected.findByRemoteFileId(FILE_ID)?.assetRef is MediaAssetRef.LocalFirst)
         assertEquals(joined, projected.byId[remoteId])
@@ -260,7 +230,7 @@ class RoomMediaIdentityRegistryTest {
         val first = MediaSourceIdentity.Remote(FILE_ID)
         val second = MediaSourceIdentity.Remote(FILE_ID + 1)
 
-        database.close()
+        closeDatabases()
         openDatabase(mediaIdFactory = generatedIds::next)
         val resolved = registry.resolve(
             listOf(
@@ -284,16 +254,18 @@ class RoomMediaIdentityRegistryTest {
         val phoneId = registry.resolve(listOf(MediaIdentityCandidate(phone, aliases = setOf(alias))))
             .mediaIds.getValue(phone)
         assertTrue(registry.link(phone, linked))
-        LocalMediaProjectionRepository(database).saveLocalMediaBatch(listOf(localMediaItem(phoneId)))
-        database.close()
+        LocalMediaProjectionRepository(database, registry).saveLocalMediaBatch(listOf(localMediaItem(phoneId)))
+        closeDatabases()
         openDatabase(mediaIdFactory = MediaId::generate)
 
-        val local = LocalMediaProjectionRepository(database).loadLocalMediaProjection()
+        val local = LocalMediaProjectionRepository(database, registry).loadLocalMediaProjection()
         val remoteId = registry.resolve(listOf(MediaIdentityCandidate(other, aliases = setOf(alias))))
             .mediaIds.getValue(other)
         val remote = mediaItem(remoteId).copy(auid = alias.value)
         val library = MediaLibraryProjection.project(
-            local, mapOf(FILE_ID to remote), listOf(FILE_ID), registry.bindings.value,
+            local,
+            mapOf(FILE_ID to remote),
+            listOf(FILE_ID),
         )
         assertEquals(2, library.timelineItems().size)
         assertNull(library.byId.getValue(phoneId).remoteFileId)
@@ -302,13 +274,13 @@ class RoomMediaIdentityRegistryTest {
 
     @Test
     fun dayRefreshUsesCommittedLinkBeforeTheLibraryCollectsIt() = runBlocking {
-        database.close()
+        closeDatabases()
         openDatabase(mediaIdFactory = MediaId::generate)
         val phone = MediaSourceIdentity.Local(LOCAL_CONTENT_URI)
         val remote = MediaSourceIdentity.Remote(FILE_ID)
         val local = localMediaItem(registry.resolveId(phone))
         val cloud = mediaItem(registry.resolveId(remote))
-        val store = MediaLibraryStore(registry.bindings)
+        val store = MediaLibraryStore(registry)
         store.replaceLocal(listOf(local))
         store.refreshTimeline(snapshot(cloud))
         val before = store.current
@@ -333,7 +305,7 @@ class RoomMediaIdentityRegistryTest {
 
     @Test
     fun linkedServerFileKeepsLocalMediaIdAcrossReopenAndCache() = runBlocking {
-        database.close()
+        closeDatabases()
         val generatedIds = listOf(MediaId("local-id"), MediaId("remote-id")).iterator()
         openDatabase(mediaIdFactory = generatedIds::next)
         val local = MediaSourceIdentity.Local(LOCAL_CONTENT_URI)
@@ -350,7 +322,7 @@ class RoomMediaIdentityRegistryTest {
             localId,
             cacheRepository.loadTimelineSnapshot(credentials)?.items?.single()?.mediaId,
         )
-        database.close()
+        closeDatabases()
         openDatabase(mediaIdFactory = { error("Linked identities must not generate new MediaIds") })
         assertEquals(localId, registry.resolveId(remote))
         assertEquals(localId, registry.resolveId(local))
@@ -358,7 +330,7 @@ class RoomMediaIdentityRegistryTest {
 
     @Test
     fun linkDoesNotReplaceExistingServerCopy() = runBlocking {
-        database.close()
+        closeDatabases()
         val generatedIds = listOf("local-id", "early-remote-id", "first-copy-id").map(::MediaId).iterator()
         openDatabase(mediaIdFactory = generatedIds::next)
         val local = MediaSourceIdentity.Local(LOCAL_CONTENT_URI)
@@ -383,7 +355,7 @@ class RoomMediaIdentityRegistryTest {
 
     @Test
     fun linkedServerCopyStaysWithThePhoneFileWhenItsAliasesComeBack() = runBlocking {
-        database.close()
+        closeDatabases()
         val generatedIds = listOf("local-id", "early-remote-id").map(::MediaId).iterator()
         openDatabase(mediaIdFactory = generatedIds::next)
         val local = MediaSourceIdentity.Local(LOCAL_CONTENT_URI)
@@ -397,8 +369,6 @@ class RoomMediaIdentityRegistryTest {
 
         assertEquals(true, registry.link(existing = local, linked = remote))
 
-        val earlyCopy = mediaItem(earlyRemote.mediaIds.getValue(remote))
-        assertEquals(localId, registry.bindings.value.current(earlyCopy)?.mediaId)
         assertEquals(MediaId("early-remote-id"), earlyRemote.mediaIds.getValue(remote))
         assertEquals(
             localId,
@@ -411,7 +381,7 @@ class RoomMediaIdentityRegistryTest {
 
     @Test
     fun linkDoesNotTakeAServerCopyFromAnotherPhoneFile() = runBlocking {
-        database.close()
+        closeDatabases()
         val generatedIds = listOf("other-local-id", "local-id").map(::MediaId).iterator()
         openDatabase(mediaIdFactory = generatedIds::next)
         val other = MediaSourceIdentity.Local(OTHER_CONTENT_URI)
@@ -430,7 +400,7 @@ class RoomMediaIdentityRegistryTest {
 
     @Test
     fun forgottenServerCopyLetsTheFileLinkAgain() = runBlocking {
-        database.close()
+        closeDatabases()
         val generatedIds = listOf("local-id", "restored-id").map(::MediaId).iterator()
         openDatabase(mediaIdFactory = generatedIds::next)
         val local = MediaSourceIdentity.Local(LOCAL_CONTENT_URI)
@@ -448,24 +418,34 @@ class RoomMediaIdentityRegistryTest {
         assertEquals(MediaId("restored-id"), registry.resolveId(deleted))
     }
 
-
     @Test
     fun downloadAndForgetUpdateCopiesHeldAcrossSubscriptions() = runBlocking {
-        database.close()
+        closeDatabases()
         openDatabase(mediaIdFactory = MediaId::generate)
         val phone = MediaSourceIdentity.Local(LOCAL_CONTENT_URI)
         val remote = MediaSourceIdentity.Remote(FILE_ID)
         val original = localMediaItem(registry.resolveId(phone))
         val cloudId = registry.resolveId(remote)
-        val before = registry.bindings.value
-        assertTrue(registry.link(remote, phone))
-        assertEquals(cloudId, registry.bindings.value.current(original)?.mediaId)
-        assertEquals(original, before.current(original))
-        registry.forget(listOf(phone))
-        assertNull(registry.bindings.value.current(original))
-        val restored = registry.resolveId(phone)
-        assertNotEquals(cloudId, restored)
-        assertEquals(restored, registry.bindings.value.current(original)?.mediaId)
+        val events = mutableListOf<MediaIdentityChange>()
+        val unsubscribe = registry.addChangeListener { events += it }
+        try {
+            assertTrue(registry.link(remote, phone))
+            assertEquals(
+                listOf(MediaIdentityChange.Linked(phone, cloudId)),
+                events,
+            )
+            assertEquals(cloudId, registry.resolveId(phone))
+            registry.forget(listOf(phone))
+            assertEquals(
+                MediaIdentityChange.Forgotten(setOf(phone)),
+                events.last(),
+            )
+            val restored = registry.resolveId(phone)
+            assertNotEquals(cloudId, restored)
+            assertNotEquals(original.mediaId, restored)
+        } finally {
+            unsubscribe()
+        }
     }
 
     @Test
@@ -477,6 +457,11 @@ class RoomMediaIdentityRegistryTest {
         assertEquals(MediaId("first-persistent-id"), registry.resolveId(remote))
     }
 
+    private fun closeDatabases() {
+        database.close()
+        identityDatabase.close()
+    }
+
     private fun openDatabase(
         mediaIdFactory: () -> MediaId = { MediaId("first-persistent-id") },
     ) {
@@ -485,7 +470,12 @@ class RoomMediaIdentityRegistryTest {
             NextGalleryDatabase::class.java,
             DATABASE_NAME,
         ).fallbackToDestructiveMigration(true).build()
-        registry = RoomMediaIdentityRegistry(database, mediaIdFactory)
+        identityDatabase = Room.databaseBuilder(
+            context,
+            MediaIdentityDatabase::class.java,
+            IDENTITY_DATABASE_NAME,
+        ).fallbackToDestructiveMigration(true).build()
+        registry = RoomMediaIdentityRegistry(identityDatabase, mediaIdFactory)
         cacheRepository = TimelineCacheRepository(
             database = database,
             identityRegistry = registry,
@@ -550,6 +540,7 @@ class RoomMediaIdentityRegistryTest {
         const val LOCAL_CONTENT_URI = "content://media/external/images/media/42"
         const val OTHER_CONTENT_URI = "content://media/external/images/media/43"
         const val DATABASE_NAME = "room-media-identity-registry-test.db"
+        const val IDENTITY_DATABASE_NAME = "room-media-identity-registry-identities-test.db"
         const val DAY_ID = 19_870
         const val FILE_ID = 42L
 

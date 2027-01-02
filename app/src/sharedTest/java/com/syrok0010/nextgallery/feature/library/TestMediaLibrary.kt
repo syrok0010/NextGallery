@@ -1,7 +1,6 @@
 package com.syrok0010.nextgallery.feature.library
 
 import com.syrok0010.nextgallery.app.library.MediaLibraryStore
-import com.syrok0010.nextgallery.core.media.MediaIdentityBindings
 import com.syrok0010.nextgallery.core.media.MediaItem
 import com.syrok0010.nextgallery.core.media.localCopy
 import com.syrok0010.nextgallery.core.media.remoteCopy
@@ -26,6 +25,5 @@ internal fun projectMediaLibrary(
         localItems,
         files,
         files.keys.toList(),
-        MediaIdentityBindings(),
     )
 }

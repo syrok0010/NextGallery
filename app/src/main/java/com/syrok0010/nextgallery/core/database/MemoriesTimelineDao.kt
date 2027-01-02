@@ -16,16 +16,8 @@ interface MemoriesTimelineDao {
     @Query("SELECT dayId, count FROM memories_timeline_days")
     suspend fun timelineDayCounts(): List<TimelineDayCount>
 
-    @Query(
-        """
-        SELECT media.*, identifier.mediaId
-        FROM memories_media AS media
-        INNER JOIN media_identities AS identifier
-            ON identifier.fileId = media.fileId
-        ORDER BY media.takenAtEpochSeconds DESC, media.fileId DESC
-        """,
-    )
-    suspend fun mediaItems(): List<IdentifiedMemoriesMedia>
+    @Query("SELECT * FROM memories_media ORDER BY takenAtEpochSeconds DESC, fileId DESC")
+    suspend fun mediaItems(): List<MemoriesMediaEntity>
 
     @Query("SELECT dayId FROM memories_loaded_days")
     suspend fun loadedDayIds(): List<Int>

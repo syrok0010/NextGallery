@@ -7,16 +7,8 @@ import androidx.room.Query
 
 @Dao
 interface LocalMediaDao {
-    @Query(
-        """
-        SELECT media.*, identifier.mediaId
-        FROM local_media_projection AS media
-        INNER JOIN media_identities AS identifier
-            ON identifier.localUri = media.contentUri
-        ORDER BY media.takenAtEpochSeconds DESC, identifier.mediaId DESC
-        """,
-    )
-    suspend fun projection(): List<IdentifiedLocalMedia>
+    @Query("SELECT * FROM local_media_projection ORDER BY takenAtEpochSeconds DESC")
+    suspend fun projection(): List<LocalMediaEntity>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(entities: List<LocalMediaEntity>)

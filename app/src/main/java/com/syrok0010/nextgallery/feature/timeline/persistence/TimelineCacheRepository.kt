@@ -5,6 +5,7 @@ import com.syrok0010.nextgallery.core.database.LoadedDayEntity
 import com.syrok0010.nextgallery.core.database.NextGalleryDatabase
 import com.syrok0010.nextgallery.core.media.MediaIdentityRegistry
 import com.syrok0010.nextgallery.core.media.MediaItem
+import com.syrok0010.nextgallery.core.media.MediaSourceIdentity
 import com.syrok0010.nextgallery.core.network.NextcloudTransport
 import com.syrok0010.nextgallery.core.session.AccountCredentials
 import com.syrok0010.nextgallery.feature.timeline.TimelineSnapshot
@@ -16,30 +17,39 @@ class TimelineCacheRepository(
 ) {
     private val timelineDao = database.memoriesTimelineDao()
 
-    suspend fun loadTimelineSnapshot(credentials: AccountCredentials): TimelineSnapshot? =
-        database.withTransaction {
+    suspend fun loadTimelineSnapshot(credentials: AccountCredentials): TimelineSnapshot? {
+        val (metadata, loadedDayIds, cachedEntities) = database.withTransaction {
             val metadata = timelineDao.metadata() ?: return@withTransaction null
             if (metadata.serverUrl != credentials.normalizedServerUrl()) {
                 return@withTransaction null
             }
-
             val loadedDayIds = timelineDao.loadedDayIds().toSet()
-            val mediaItems = timelineDao
-                .mediaItems()
-                .filter { it.media.dayId in loadedDayIds }
-                .map { it.toMediaItem() }
+            val entities = timelineDao.mediaItems().filter { it.dayId in loadedDayIds }
+            Triple(metadata, loadedDayIds, entities)
+        } ?: return null
 
-            TimelineSnapshotAssembler.assembleMaterialized(
-                config = metadata.toMemoriesConfig(),
-                mediaItems = mediaItems,
-                loadedDayIds = loadedDayIds,
-            )
+        val mediaIds = identityRegistry.findMediaIds(
+            cachedEntities.map { MediaSourceIdentity.Remote(it.fileId) },
+        )
+        val mediaItems = cachedEntities.mapNotNull { entity ->
+            mediaIds[
+                MediaSourceIdentity.Remote(
+                    entity.fileId,
+                ),
+            ]?.let { id -> entity.toMediaItem(id) }
         }
+        return TimelineSnapshotAssembler.assembleMaterialized(
+            config = metadata.toMemoriesConfig(),
+            mediaItems = mediaItems,
+            loadedDayIds = loadedDayIds,
+        )
+    }
 
     suspend fun saveTimelineSnapshot(credentials: AccountCredentials, snapshot: TimelineSnapshot) {
         val normalizedServerUrl = credentials.normalizedServerUrl()
         val newCounts = snapshot.days.associate { it.dayId to it.count }
         val now = System.currentTimeMillis()
+        var staleFileIds: List<Long> = emptyList()
 
         database.withTransaction {
             val oldCounts = timelineDao.timelineDayCounts().associate { it.dayId to it.count }
@@ -71,12 +81,18 @@ class TimelineCacheRepository(
                 day.dayId in snapshot.loadedDayIds && fileCount == day.count
             }
             if (completeTimeline) {
-                retireMissingAliasesInTransaction(snapshot.items)
+                val currentFileIds = snapshot.items.mapNotNullTo(mutableSetOf()) { it.remoteFileId }
+                // A day alone cannot prove disappearance: the same fileId may have moved to an unloaded day.
+                staleFileIds = timelineDao.fileIds().filterNot { it in currentFileIds }
                 timelineDao.deleteAllMediaItems()
             } else {
                 deleteCompletedDaysInTransaction(snapshot.loadedDayIds)
             }
             saveSnapshotDetailsInTransaction(snapshot, now)
+        }
+
+        if (staleFileIds.isNotEmpty()) {
+            identityRegistry.retireRemoteAliases(staleFileIds)
         }
     }
 
@@ -95,13 +111,10 @@ class TimelineCacheRepository(
         }
     }
 
-    private suspend fun retireMissingAliasesInTransaction(items: List<MediaItem>) {
-        val currentFileIds = items.map { it.remoteFileId }.toSet()
-        // A day alone cannot prove disappearance: the same fileId may have moved to an unloaded day.
-        timelineDao.fileIds().filterNot { it in currentFileIds }.chunked(500).forEach { fileIds ->
-            database
-                .mediaIdentityDao()
-                .clearRemoteAliases(fileIds)
+    suspend fun deleteFiles(fileIds: Collection<Long>) {
+        if (fileIds.isEmpty()) return
+        database.withTransaction {
+            fileIds.distinct().chunked(500).forEach { timelineDao.deleteFiles(it) }
         }
     }
 

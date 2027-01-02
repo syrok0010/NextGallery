@@ -4,39 +4,44 @@ import androidx.room.withTransaction
 import com.syrok0010.nextgallery.core.media.MediaAlias
 import com.syrok0010.nextgallery.core.media.MediaAliasKind
 import com.syrok0010.nextgallery.core.media.MediaId
-import com.syrok0010.nextgallery.core.media.MediaIdentityBindings
 import com.syrok0010.nextgallery.core.media.MediaIdentityCandidate
-import com.syrok0010.nextgallery.core.media.MediaIdentityConflict
+import com.syrok0010.nextgallery.core.media.MediaIdentityChange
+import com.syrok0010.nextgallery.core.media.MediaIdentityChangeListener
 import com.syrok0010.nextgallery.core.media.MediaIdentityRecord
 import com.syrok0010.nextgallery.core.media.MediaIdentityRegistry
 import com.syrok0010.nextgallery.core.media.MediaIdentityResolution
 import com.syrok0010.nextgallery.core.media.MediaSourceIdentity
 import com.syrok0010.nextgallery.core.media.mediaAliases
 import com.syrok0010.nextgallery.core.media.reconcileMediaIdentities
+import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 class RoomMediaIdentityRegistry(
-    private val database: NextGalleryDatabase,
+    private val database: MediaIdentityDatabase,
     private val mediaIdFactory: () -> MediaId = MediaId::generate,
 ) : MediaIdentityRegistry {
     private val dao = database.mediaIdentityDao()
     private val writes = Mutex()
-    private val mutableBindings = MutableStateFlow(MediaIdentityBindings())
-    override val bindings = mutableBindings.asStateFlow()
+    private val listeners = CopyOnWriteArrayList<MediaIdentityChangeListener>()
 
-    // Keep commits and publications in the same order, including cancellation after a commit.
-    private suspend fun <T> commit(
-        write: suspend (MediaIdentityBindings) -> Pair<T, MediaIdentityBindings>,
-    ): T =
+    override fun addChangeListener(listener: MediaIdentityChangeListener): () -> Unit {
+        listeners.add(listener)
+        return { listeners.remove(listener) }
+    }
+
+    private fun notifyChanged(change: MediaIdentityChange) {
+        listeners.forEach { it.onIdentityChanged(change) }
+    }
+
+    // Keep commits and listener notifications in the same order, including cancellation after a commit.
+    private suspend fun <T> commit(write: suspend () -> Pair<T, MediaIdentityChange?>): T =
         writes.withLock {
             withContext(NonCancellable) {
-                val (result, next) = database.withTransaction { write(bindings.value) }
-                mutableBindings.value = next
+                val (result, change) = database.withTransaction { write() }
+                if (change != null) notifyChanged(change)
                 result
             }
         }
@@ -46,16 +51,50 @@ class RoomMediaIdentityRegistry(
     ): MediaIdentityResolution {
         if (candidates.isEmpty()) return MediaIdentityResolution(emptyMap(), emptyMap())
 
-        return commit { current ->
+        return commit {
             val rows = lookup(candidates)
             val reconciliation =
                 reconcileMediaIdentities(candidates, rows.map { it.record() }, mediaIdFactory)
             persist(rows, reconciliation.records.values)
-            val resolution = reconciliation.resolution
-            val conflicts = resolution.conflicts
-            deleteConflicts(resolution.mediaIds.keys - conflicts.keys)
-            if (conflicts.isNotEmpty()) dao.upsertConflicts(conflicts.values.map { it.toEntity() })
-            resolution to current.resolved(resolution)
+            reconciliation.resolution to null
+        }
+    }
+
+    override suspend fun findMediaIds(
+        sources: Collection<MediaSourceIdentity>,
+    ): Map<MediaSourceIdentity, MediaId> {
+        if (sources.isEmpty()) return emptyMap()
+        val uris = mutableSetOf<String>()
+        val ids = mutableSetOf<Long>()
+        for (source in sources) {
+            when (source) {
+                is MediaSourceIdentity.Local -> uris += source.uri
+                is MediaSourceIdentity.Remote -> ids += source.fileId
+            }
+        }
+        return buildMap(sources.size) {
+            if (uris.size > QUERY_CHUNK_SIZE) {
+                for (row in dao.allLocalMediaIds()) {
+                    if (row.localUri in uris) {
+                        put(MediaSourceIdentity.Local(row.localUri), MediaId(row.mediaId))
+                    }
+                }
+            } else if (uris.isNotEmpty()) {
+                for (row in dao.byLocalUris(uris)) {
+                    row.localUri?.let { put(MediaSourceIdentity.Local(it), MediaId(row.mediaId)) }
+                }
+            }
+            if (ids.size > QUERY_CHUNK_SIZE) {
+                for (row in dao.allRemoteMediaIds()) {
+                    if (row.fileId in ids) {
+                        put(MediaSourceIdentity.Remote(row.fileId), MediaId(row.mediaId))
+                    }
+                }
+            } else if (ids.isNotEmpty()) {
+                for (row in dao.byFileIds(ids)) {
+                    row.fileId?.let { put(MediaSourceIdentity.Remote(it), MediaId(row.mediaId)) }
+                }
+            }
         }
     }
 
@@ -63,13 +102,13 @@ class RoomMediaIdentityRegistry(
         rows: List<MediaIdentityEntity>,
         records: Collection<MediaIdentityRecord>,
     ) {
-        val previous = rows.associateBy { it.identity.mediaId }
-        val next = records.associate { it.mediaId to it.toEntity() }
+        val previous = rows.associateBy { it.mediaId }
+        val next = records.associate { it.mediaId.value to it.toEntity() }
         // Release moved keys before inserting or updating the surviving row in this transaction.
-        val removed = (previous.keys - next.keys).map { it.value }
+        val removed = (previous.keys - next.keys).toList()
         removed.chunked(QUERY_CHUNK_SIZE).forEach { dao.delete(it) }
         val changed = next.filter { (id, row) -> previous[id] != row }
-        val (updates, inserts) = changed.values.partition { it.identity.mediaId in previous }
+        val (updates, inserts) = changed.values.partition { it.mediaId in previous }
         if (updates.isNotEmpty()) dao.update(updates)
         if (inserts.isNotEmpty()) dao.insert(inserts)
     }
@@ -94,7 +133,7 @@ class RoomMediaIdentityRegistry(
                     }
                 }
             }
-        return (exact + aliased).distinctBy { it.identity.mediaId }
+        return (exact + aliased).distinctBy { it.mediaId }
     }
 
     private suspend fun forEachChunk(
@@ -116,95 +155,77 @@ class RoomMediaIdentityRegistry(
 
     override suspend fun forget(sources: Collection<MediaSourceIdentity>) {
         if (sources.isEmpty()) return
-        commit { current ->
+        commit {
             forEachChunk(
                 sources,
                 local = { uris ->
                     dao.deleteLocalOnly(uris)
                     dao.detachLocal(uris)
-                    dao.deleteConflicts(MediaSourceKind.Local, uris)
                 },
                 remote = { ids ->
-                    database.memoriesTimelineDao().deleteFiles(ids)
                     dao.deleteRemoteOnly(ids)
                     dao.detachRemote(ids)
-                    dao.deleteConflicts(MediaSourceKind.Memories, ids.map(Long::toString))
                 },
             )
-            Unit to current.forgotten(sources)
+            Unit to MediaIdentityChange.Forgotten(sources.toSet())
         }
     }
-
-    private suspend fun deleteConflicts(sources: Collection<MediaSourceIdentity>) =
-        forEachChunk(
-            sources,
-            local = { dao.deleteConflicts(MediaSourceKind.Local, it) },
-            remote = { dao.deleteConflicts(MediaSourceKind.Memories, it.map(Long::toString)) },
-        )
 
     override suspend fun link(
         existing: MediaSourceIdentity,
         linked: MediaSourceIdentity,
     ): Boolean =
-        commit { current ->
-            val row = dao.find(existing) ?: return@commit false to current
+        commit {
+            val row = dao.find(existing) ?: return@commit false to null
             val previous = dao.find(linked)
             val joined = row.record().link(linked, previous?.record())
-                ?: return@commit false to current
+                ?: return@commit false to null
             persist(listOfNotNull(row, previous), listOf(joined))
-            deleteConflicts(listOf(linked))
-            true to current.linked(linked, joined.mediaId)
-        }
-
-    suspend fun conflicts(): List<MediaIdentityConflict> =
-        dao.conflicts().map { entity ->
-            val source = when (entity.source) {
-                MediaSourceKind.Local -> MediaSourceIdentity.Local(entity.sourceKey)
-                MediaSourceKind.Memories -> MediaSourceIdentity.Remote(entity.sourceKey.toLong())
+            val change = if (previous?.mediaId == joined.mediaId.value) {
+                null
+            } else {
+                MediaIdentityChange.Linked(linked, joined.mediaId)
             }
-            val ids = entity.conflictingMediaIds
-                .split(
-                    CONFLICT_SEPARATOR,
-                ).filter(String::isNotBlank)
-            MediaIdentityConflict(
-                source = source,
-                aliases = mediaAliases(entity.auid, entity.buid),
-                conflictingMediaIds = ids.mapTo(mutableSetOf(), ::MediaId),
-            )
+            true to change
         }
 
-    private fun MediaIdentityConflict.toEntity(): MediaIdentityConflictEntity {
-        val (kind, key) = when (val copy = source) {
-            is MediaSourceIdentity.Local -> MediaSourceKind.Local to copy.uri
-            is MediaSourceIdentity.Remote -> MediaSourceKind.Memories to copy.fileId.toString()
+    override suspend fun retireLocalAliases(presentUris: Set<String>) {
+        commit {
+            dao
+                .localUrisWithAliases()
+                .filterNot { it in presentUris }
+                .chunked(QUERY_CHUNK_SIZE)
+                .forEach { dao.clearLocalAliases(it) }
+            Unit to null
         }
-        val ids = conflictingMediaIds.map { it.value }.sorted()
-        return MediaIdentityConflictEntity(
-            source = kind,
-            sourceKey = key,
-            auid = aliases.valueOf(MediaAliasKind.Auid),
-            buid = aliases.valueOf(MediaAliasKind.Buid),
-            conflictingMediaIds = ids.joinToString(CONFLICT_SEPARATOR),
-        )
+    }
+
+    override suspend fun retireRemoteAliases(staleFileIds: Collection<Long>) {
+        if (staleFileIds.isEmpty()) return
+        commit {
+            staleFileIds.distinct().chunked(QUERY_CHUNK_SIZE).forEach { dao.clearRemoteAliases(it) }
+            Unit to null
+        }
     }
 
     private companion object {
         // An alias query binds every value twice, once for each side of the identity row.
         const val QUERY_CHUNK_SIZE = 400
-        const val CONFLICT_SEPARATOR = "\n"
     }
 }
 
 internal fun MediaIdentityEntity.record() =
     MediaIdentityRecord(
-        identity,
+        toIdentity(),
         localAliases = mediaAliases(localAuid, localBuid),
         remoteAliases = mediaAliases(remoteAuid, remoteBuid),
     )
 
 private fun MediaIdentityRecord.toEntity() =
     MediaIdentityEntity(
-        identity = identity,
+        mediaId = identity.mediaId.value,
+        localUri = identity.localUri,
+        fileId = identity.fileId,
         localAuid = localAliases.valueOf(MediaAliasKind.Auid),
         localBuid = localAliases.valueOf(MediaAliasKind.Buid),
         remoteAuid = remoteAliases.valueOf(MediaAliasKind.Auid),

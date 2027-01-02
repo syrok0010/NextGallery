@@ -10,18 +10,15 @@ import androidx.room.RoomDatabase
         MemoriesCacheMetadataEntity::class,
         TimelineDayEntity::class,
         MemoriesMediaEntity::class,
-        MediaIdentityEntity::class,
-        MediaIdentityConflictEntity::class,
         LocalMediaEntity::class,
         LocalMediaMetadataEntity::class,
         LoadedDayEntity::class,
     ],
-    version = 18,
+    version = 19,
     exportSchema = false,
 )
 abstract class NextGalleryDatabase : RoomDatabase() {
     abstract fun memoriesTimelineDao(): MemoriesTimelineDao
-    abstract fun mediaIdentityDao(): MediaIdentityDao
     abstract fun localMediaMetadataDao(): LocalMediaMetadataDao
     abstract fun localMediaDao(): LocalMediaDao
 

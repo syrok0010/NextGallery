@@ -1,7 +1,5 @@
 package com.syrok0010.nextgallery.core.media
 
-import kotlinx.coroutines.flow.StateFlow
-
 enum class MediaAliasKind {
     Auid,
     Buid,
@@ -34,15 +32,26 @@ data class MediaIdentityResolution(
     val conflicts: Map<MediaSourceIdentity, MediaIdentityConflict>,
 )
 
-interface MediaIdentityRegistry {
-    /** Current assignments for copies already returned by resolve or read from the cache. */
-    val bindings: StateFlow<MediaIdentityBindings>
+sealed interface MediaIdentityChange {
+    data class Linked(val source: MediaSourceIdentity, val mediaId: MediaId) : MediaIdentityChange
+    data class Forgotten(val sources: Set<MediaSourceIdentity>) : MediaIdentityChange
+}
 
+fun interface MediaIdentityChangeListener {
+    fun onIdentityChanged(change: MediaIdentityChange)
+}
+
+interface MediaIdentityRegistry {
     suspend fun resolve(candidates: List<MediaIdentityCandidate>): MediaIdentityResolution
+
+    /** Looks up current MediaIds for known copies without creating or mutating rows. */
+    suspend fun findMediaIds(
+        sources: Collection<MediaSourceIdentity>,
+    ): Map<MediaSourceIdentity, MediaId> = emptyMap()
 
     /**
      * Drops copies that no longer exist, such as cloud files the app moved to the trash, with
-     * their links and conflicts. The objects keep their other copies.
+     * their links. The objects keep their other copies.
      */
     suspend fun forget(sources: Collection<MediaSourceIdentity>)
 
@@ -54,6 +63,15 @@ interface MediaIdentityRegistry {
      * replace another source identity.
      */
     suspend fun link(existing: MediaSourceIdentity, linked: MediaSourceIdentity): Boolean
+
+    /** Clears aliases of local copies absent from a complete scan while keeping exact identities. */
+    suspend fun retireLocalAliases(presentUris: Set<String>) = Unit
+
+    /** Clears aliases of remote copies absent from a complete timeline snapshot. */
+    suspend fun retireRemoteAliases(staleFileIds: Collection<Long>) = Unit
+
+    /** Registers an observer notified synchronously after a committed link or forget. */
+    fun addChangeListener(listener: MediaIdentityChangeListener): () -> Unit = {}
 }
 
 data class MediaIdentityReconciliation(
@@ -84,22 +102,32 @@ private class IdentityBatch(
     private val owners = mutableMapOf<MediaAlias, MutableSet<MediaSourceIdentity>>()
 
     fun resolve(candidates: List<MediaIdentityCandidate>): MediaIdentityReconciliation {
-        val observations = candidates.associate { it.source to it.aliases }
+        val observationsBySource =
+            LinkedHashMap<MediaSourceIdentity, MutableList<Set<MediaAlias>>>()
+        for (candidate in candidates) {
+            observationsBySource.getOrPut(candidate.source, ::mutableListOf).add(candidate.aliases)
+        }
         for (record in records.values) {
             for (source in record.identity.sources()) {
                 ids[source] = record.mediaId
                 val stored = record.aliasesFor(source)
-                val current = observations[source]
-                if (current == null || current == stored) {
+                val current = observationsBySource[source]
+                if (current == null || current.all { it == stored }) {
                     for (alias in stored) index(source, alias)
                 }
             }
         }
 
-        val (known, discovered) = candidates.partition { it.source in ids }
+        val (known, rawDiscovered) = candidates.partition { it.source in ids }
         refreshKnown(known)
-        discovered.forEach(::reconcile)
-        val resolved = observations.keys.associateWith(ids::getValue)
+        // A newly discovered source reconciles once using its latest aliases in this batch.
+        val discovered =
+            LinkedHashMap<MediaSourceIdentity, MediaIdentityCandidate>(rawDiscovered.size)
+        for (candidate in rawDiscovered) {
+            discovered[candidate.source] = candidate
+        }
+        discovered.values.forEach(::reconcile)
+        val resolved = observationsBySource.keys.associateWith(ids::getValue)
         return MediaIdentityReconciliation(MediaIdentityResolution(resolved, conflicts), records)
     }
 

@@ -82,7 +82,7 @@ class MediaLibraryCoordinatorTest {
     private val permissions =
         MutableStateFlow<LocalMediaPermissionMode?>(LocalMediaPermissionMode.Full)
     private val identities = InMemoryMediaIdentityRegistry { MediaId(phoneIds.removeFirst()) }
-    private val index = MediaLibraryStore(identities.bindings)
+    private val index = MediaLibraryStore(identities)
     private val projection = InMemoryProjection()
     private lateinit var cloud: CloudCatalog
     private lateinit var coordinator: MediaLibraryCoordinator
@@ -616,6 +616,20 @@ class MediaLibraryCoordinatorTest {
         waitFor { index[server.mediaId] == server }
         assertEquals(null, index[MediaId(PHONE_FILE)])
         assertEquals(1, reads.get())
+    }
+
+    @Test fun metadataUpdateAfterLinkKeepsFastPathStructureIdentity() = running {
+        waitFor { PHONE_FILE in shown() && CLOUD_PHOTO in shown() }
+        val server = ingest(cloudItem("cloud:8"))
+        index.observeAlbum(listOf(server))
+        waitFor { index.findByRemoteFileId(8L) != null }
+        assertTrue(identities.link(MediaSourceIdentity.Local(PHONE_FILE), MediaSourceIdentity.Remote(8)))
+        waitFor { index[MediaId(PHONE_FILE)]?.remoteFileId == 8L }
+        val before = index.current
+        index.observeAlbum(listOf(server.copy(etag = "v2", isFavorite = true)))
+        waitFor { index.findByRemoteFileId(8L)?.etag == "v2" }
+        assertSame(before.structure, index.current.structure)
+        assertEquals(true, index.findByRemoteFileId(8L)?.isFavorite)
     }
 
     private fun running(block: suspend CoroutineScope.() -> Unit) =

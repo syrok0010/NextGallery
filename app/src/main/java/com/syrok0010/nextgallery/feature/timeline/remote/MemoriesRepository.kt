@@ -71,6 +71,10 @@ class MemoriesRepository(
         return items
     }
 
+    override suspend fun removeCachedFiles(fileIds: Set<Long>) {
+        bestEffort { cacheRepository.deleteFiles(fileIds) }
+    }
+
     private suspend fun List<MemoriesPhotoDto>.toIdentifiedMediaItems(): List<MediaItem> =
         ingestRemotePhotos(this, identityRegistry)
 }

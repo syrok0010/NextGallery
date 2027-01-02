@@ -1,9 +1,6 @@
 package com.syrok0010.nextgallery.core.media
 
-import kotlinx.serialization.Serializable
-
 /** Exact copies known for one media object. A local URI is the original MediaStore URI. */
-@Serializable
 data class MediaIdentity(
     val mediaId: MediaId,
     val localUri: String? = null,

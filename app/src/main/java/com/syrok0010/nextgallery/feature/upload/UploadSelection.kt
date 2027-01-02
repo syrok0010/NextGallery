@@ -74,11 +74,12 @@ internal fun uploadSelection(item: MediaItem): UploadSelection? =
         )
     }
 
+private val MEDIA_STORE_URI_REGEX =
+    Regex("content://media/([^/]+)/(images|video)/media/([0-9]+)")
+
 /** Exact-volume reads and aggregate device-index identities have different URI roles. */
 internal fun uploadedLocalIdentityUri(uri: String): String {
-    val match = Regex(
-        "content://media/([^/]+)/(images|video)/media/([0-9]+)",
-    ).matchEntire(uri) ?: return uri
+    val match = MEDIA_STORE_URI_REGEX.matchEntire(uri) ?: return uri
     if (match.groupValues[1] == "internal") return uri
     return "content://media/external/${match.groupValues[2]}/media/${match.groupValues[3]}"
 }

@@ -8,6 +8,7 @@ import com.syrok0010.nextgallery.core.media.MediaAlias
 import com.syrok0010.nextgallery.core.media.MediaAliasKind
 import com.syrok0010.nextgallery.core.media.MediaId
 import com.syrok0010.nextgallery.core.media.MediaIdentityCandidate
+import com.syrok0010.nextgallery.core.media.MediaIdentityResolution
 import com.syrok0010.nextgallery.core.media.MediaSourceIdentity
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -21,7 +22,7 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class RoomMediaAliasTest {
     private val context = ApplicationProvider.getApplicationContext<Context>()
-    private lateinit var database: NextGalleryDatabase
+    private lateinit var database: MediaIdentityDatabase
     private lateinit var registry: RoomMediaIdentityRegistry
     private val remote = MediaSourceIdentity.Remote(42)
     private val local = MediaSourceIdentity.Local("content://media/1")
@@ -48,19 +49,21 @@ class RoomMediaAliasTest {
         val cloud = MediaSourceIdentity.Remote(Long.MAX_VALUE)
         resolve(local, oldAuid)
         resolve(remote, oldBuid)
-        val phoneId = resolve(phone, oldAuid)
-        val cloudId = resolve(cloud, oldBuid)
+        val phoneResult = resolveResult(phone, oldAuid)
+        val cloudResult = resolveResult(cloud, oldBuid)
+        val phoneId = phoneResult.mediaIds.getValue(phone)
+        val cloudId = cloudResult.mediaIds.getValue(cloud)
         assertNotEquals(phoneId, cloudId)
+        assertEquals(setOf(phone), phoneResult.conflicts.keys)
+        assertEquals(setOf(cloud), cloudResult.conflicts.keys)
 
         database.close()
         openDatabase()
-        assertEquals(setOf(phone, cloud), registry.conflicts().map { it.source }.toSet())
-        assertEquals(cloudId, database.mediaIdentityDao().find(cloud)?.identity?.mediaId)
+        assertEquals(cloudId.value, database.mediaIdentityDao().find(cloud)?.mediaId)
         assertEquals(phoneId, resolve(phone))
-        assertEquals(cloud, registry.conflicts().single().source)
         registry.forget(listOf(cloud))
-        assertTrue(registry.conflicts().isEmpty())
-        assertEquals(phoneId, database.mediaIdentityDao().find(phone)?.identity?.mediaId)
+        assertEquals(null, database.mediaIdentityDao().find(cloud))
+        assertEquals(phoneId.value, database.mediaIdentityDao().find(phone)?.mediaId)
     }
 
     @Test
@@ -72,9 +75,9 @@ class RoomMediaAliasTest {
             assertEquals(remoteId, resolve(remote, newAuid))
 
             val freshLocal = local.copy(uri = "content://media/2")
-            val matchedId = resolve(freshLocal, newAuid)
-            assertEquals(matchedId, resolve(remote, newAuid))
-            assertTrue(registry.conflicts().isEmpty())
+            val matched = resolveResult(freshLocal, newAuid)
+            assertEquals(matched.mediaIds.getValue(freshLocal), resolve(remote, newAuid))
+            assertTrue(matched.conflicts.isEmpty())
         }
 
     @Test
@@ -115,14 +118,14 @@ class RoomMediaAliasTest {
             assertEquals(secondId, resolved.mediaIds[next])
             assertEquals(
                 setOf(firstId, existingId),
-                registry.conflicts().single().conflictingMediaIds,
+                resolved.conflicts.values.single().conflictingMediaIds,
             )
 
             database.close()
             openDatabase()
             assertEquals(
-                secondId,
-                database.mediaIdentityDao().byAuid(listOf(oldAuid.value)).single().identity.mediaId,
+                secondId.value,
+                database.mediaIdentityDao().byAuid(listOf(oldAuid.value)).single().mediaId,
             )
             assertEquals(resolved.mediaIds, registry.resolve(page.reversed()).mediaIds)
         }
@@ -149,7 +152,7 @@ class RoomMediaAliasTest {
         database.close()
         openDatabase()
         assertEquals(result.mediaIds, registry.resolve(page.reversed()).mediaIds)
-        assertEquals(firstId, database.mediaIdentityDao().byAuid(listOf("A")).single().identity.mediaId)
+        assertEquals(firstId.value, database.mediaIdentityDao().byAuid(listOf("A")).single().mediaId)
     }
 
     @Test
@@ -165,7 +168,7 @@ class RoomMediaAliasTest {
                     local.uri,
                 ),
                 database.mediaIdentityDao().byAuid(listOf(oldAuid.value)).map {
-                    it.identity.localUri
+                    it.localUri
                 },
             )
             assertEquals(
@@ -173,7 +176,7 @@ class RoomMediaAliasTest {
                     local.uri,
                 ),
                 database.mediaIdentityDao().byBuid(listOf(oldBuid.value)).map {
-                    it.identity.localUri
+                    it.localUri
                 },
             )
             assertEquals(localId, resolve(local, newAuid, newBuid))
@@ -214,8 +217,9 @@ class RoomMediaAliasTest {
             val otherLocal = local.copy(uri = "content://media/2")
             val otherId = resolve(otherLocal, newAuid)
 
-            assertEquals(localId, resolve(remote, newAuid))
-            assertEquals(setOf(localId, otherId), registry.conflicts().single().conflictingMediaIds)
+            val conflict = resolveResult(remote, newAuid)
+            assertEquals(localId, conflict.mediaIds.getValue(remote))
+            assertEquals(setOf(localId, otherId), conflict.conflicts.values.single().conflictingMediaIds)
             assertNotEquals(localId, resolve(local.copy(uri = "content://media/3"), oldAuid))
             assertEquals(localId, resolve(local))
             assertEquals(localId, resolve(remote, newAuid))
@@ -232,7 +236,9 @@ class RoomMediaAliasTest {
             openDatabase()
 
             repeat(3) {
-                assertEquals(localId, resolve(remote, newAuid, newBuid))
+                val repeated = resolveResult(remote, newAuid, newBuid)
+                assertEquals(localId, repeated.mediaIds.getValue(remote))
+                assertTrue(repeated.conflicts.isEmpty())
             }
             database.close()
             openDatabase()
@@ -245,7 +251,7 @@ class RoomMediaAliasTest {
                     remote.fileId,
                 ),
                 database.mediaIdentityDao().byAuid(listOf(newAuid.value)).map {
-                    it.identity.fileId
+                    it.fileId
                 },
             )
             assertEquals(
@@ -253,12 +259,13 @@ class RoomMediaAliasTest {
                     remote.fileId,
                 ),
                 database.mediaIdentityDao().byBuid(listOf(newBuid.value)).map {
-                    it.identity.fileId
+                    it.fileId
                 },
             )
             assertEquals(localId, resolve(local))
-            assertEquals(localId, resolve(remote, newAuid, newBuid))
-            assertTrue(registry.conflicts().isEmpty())
+            val finalResult = resolveResult(remote, newAuid, newBuid)
+            assertEquals(localId, finalResult.mediaIds.getValue(remote))
+            assertTrue(finalResult.conflicts.isEmpty())
         }
 
     @Test
@@ -274,7 +281,7 @@ class RoomMediaAliasTest {
                     localId.value,
                 ),
                 database.mediaIdentityDao().byAuid(listOf(oldAuid.value)).map {
-                    it.identity.mediaId.value
+                    it.mediaId
                 },
             )
             assertEquals(
@@ -282,7 +289,7 @@ class RoomMediaAliasTest {
                     localId.value,
                 ),
                 database.mediaIdentityDao().byBuid(listOf(oldBuid.value)).map {
-                    it.identity.mediaId.value
+                    it.mediaId
                 },
             )
             resolve(remote, newAuid, newBuid)
@@ -304,7 +311,7 @@ class RoomMediaAliasTest {
         database = Room
             .databaseBuilder(
                 context,
-                NextGalleryDatabase::class.java,
+                MediaIdentityDatabase::class.java,
                 DATABASE_NAME,
             ).build()
         registry = RoomMediaIdentityRegistry(database)
@@ -313,8 +320,13 @@ class RoomMediaAliasTest {
     private fun candidate(source: MediaSourceIdentity, vararg aliases: MediaAlias) =
         MediaIdentityCandidate(source, aliases = aliases.toSet())
 
+    private suspend fun resolveResult(
+        source: MediaSourceIdentity,
+        vararg aliases: MediaAlias,
+    ): MediaIdentityResolution = registry.resolve(listOf(candidate(source, *aliases)))
+
     private suspend fun resolve(source: MediaSourceIdentity, vararg aliases: MediaAlias): MediaId =
-        registry.resolve(listOf(candidate(source, *aliases))).mediaIds.getValue(source)
+        resolveResult(source, *aliases).mediaIds.getValue(source)
 
     private companion object {
         const val DATABASE_NAME = "room-media-alias-test.db"

@@ -33,10 +33,7 @@ class TimelineCacheMappersTest {
         )
 
         val entity = item.toMemoriesMediaEntity()
-        val restored = IdentifiedMemoriesMedia(
-            media = entity,
-            mediaId = item.mediaId.value,
-        ).toMediaItem()
+        val restored = entity.toMediaItem(item.mediaId)
 
         assertEquals(42L, entity.fileId)
         assertEquals(item, restored)

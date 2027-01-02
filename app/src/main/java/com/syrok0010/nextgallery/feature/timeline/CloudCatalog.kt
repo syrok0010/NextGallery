@@ -70,6 +70,7 @@ internal class CloudCatalog(
             refreshJob?.cancel()
             cancelHydration()
             library.removeCloudFiles(fileIds)
+            source.removeCachedFiles(fileIds)
             startRefresh()
         }
 

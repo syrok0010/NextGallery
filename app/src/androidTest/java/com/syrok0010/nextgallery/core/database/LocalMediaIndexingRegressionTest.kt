@@ -35,29 +35,39 @@ import org.junit.runner.RunWith
 class LocalMediaIndexingRegressionTest {
     private lateinit var context: Context
     private lateinit var database: NextGalleryDatabase
+    private lateinit var identityDatabase: MediaIdentityDatabase
 
     @Before
     fun setUp() {
         context = ApplicationProvider.getApplicationContext()
         context.deleteDatabase(DATABASE_NAME)
+        context.deleteDatabase(IDENTITY_DATABASE_NAME)
         database = Room
             .databaseBuilder(
                 context,
                 NextGalleryDatabase::class.java,
                 DATABASE_NAME,
             ).build()
+        identityDatabase = Room
+            .databaseBuilder(
+                context,
+                MediaIdentityDatabase::class.java,
+                IDENTITY_DATABASE_NAME,
+            ).build()
     }
 
     @After
     fun tearDown() {
         database.close()
+        identityDatabase.close()
         context.deleteDatabase(DATABASE_NAME)
+        context.deleteDatabase(IDENTITY_DATABASE_NAME)
     }
 
     @Test
     fun unchangedRescanFromRoomPublishesOnceAndResolvesNothingAgain() =
         runBlocking {
-            val registry = CountingMediaIdentityRegistry(RoomMediaIdentityRegistry(database))
+            val registry = CountingMediaIdentityRegistry(RoomMediaIdentityRegistry(identityDatabase))
             val source = LocalMediaSource(
                 reader = LocalMediaReader {
                     flowOf(
@@ -75,7 +85,7 @@ class LocalMediaIndexingRegressionTest {
                         },
                     )
                 },
-                projectionStore = LocalMediaProjectionRepository(database),
+                projectionStore = LocalMediaProjectionRepository(database, registry),
                 identityRegistry = registry,
                 changeObserver = LocalMediaChangeObserver { emptyFlow() },
                 batchSize = BATCH_SIZE,
@@ -100,6 +110,7 @@ class LocalMediaIndexingRegressionTest {
     fun captureInstantAndExifCalendarDaySurviveDatabaseReopen() = runBlocking {
         val epoch = Instant.parse("2026-11-07T22:02:00Z").epochSecond
         val dayId = LocalDate.parse("2026-11-08").toEpochDay().toInt()
+        val registry = RoomMediaIdentityRegistry(identityDatabase)
         val source = LocalMediaSource(
             reader = LocalMediaReader {
                 flowOf(LocalMediaBatch(listOf(metadata(1).copy(
@@ -108,26 +119,31 @@ class LocalMediaIndexingRegressionTest {
                     captureDayId = dayId,
                 )), LocalMediaIndexProgress(1, 1)))
             },
-            projectionStore = LocalMediaProjectionRepository(database),
-            identityRegistry = RoomMediaIdentityRegistry(database),
+            projectionStore = LocalMediaProjectionRepository(database, registry),
+            identityRegistry = registry,
             changeObserver = LocalMediaChangeObserver { emptyFlow() },
         )
         val indexed = source.updates().take(2).toList().last().items.single()
         assertEquals(epoch, indexed.takenAtEpochSeconds)
         assertEquals(dayId, indexed.dayId)
         database.close()
+        identityDatabase.close()
         database = Room.databaseBuilder(context, NextGalleryDatabase::class.java, DATABASE_NAME).build()
-        val restored = LocalMediaProjectionRepository(database).loadLocalMediaProjection().single()
+        identityDatabase = Room.databaseBuilder(context, MediaIdentityDatabase::class.java, IDENTITY_DATABASE_NAME).build()
+        val restored = LocalMediaProjectionRepository(database, RoomMediaIdentityRegistry(identityDatabase))
+            .loadLocalMediaProjection()
+            .single()
         assertEquals(indexed, restored)
     }
 
     @Test fun trashedCopyIsGoneFromRoomBeforeAnotherScan() = runBlocking {
+        val registry = RoomMediaIdentityRegistry(identityDatabase)
         val source = LocalMediaSource(
             reader = LocalMediaReader {
                 flowOf(LocalMediaBatch(listOf(metadata(1), metadata(2)), LocalMediaIndexProgress(2, 2)))
             },
-            projectionStore = LocalMediaProjectionRepository(database),
-            identityRegistry = RoomMediaIdentityRegistry(database),
+            projectionStore = LocalMediaProjectionRepository(database, registry),
+            identityRegistry = registry,
             changeObserver = LocalMediaChangeObserver { emptyFlow() },
         )
         source.updates().take(2).toList()
@@ -155,8 +171,7 @@ class LocalMediaIndexingRegressionTest {
         )
 
     private class CountingMediaIdentityRegistry(private val delegate: MediaIdentityRegistry) :
-        MediaIdentityRegistry {
-        override val bindings get() = delegate.bindings
+        MediaIdentityRegistry by delegate {
         var resolvedCandidateCount = 0
 
         override suspend fun resolve(
@@ -165,17 +180,11 @@ class LocalMediaIndexingRegressionTest {
             resolvedCandidateCount += candidates.size
             return delegate.resolve(candidates)
         }
-
-        override suspend fun forget(sources: Collection<MediaSourceIdentity>) {
-            delegate.forget(sources)
-        }
-
-        override suspend fun link(existing: MediaSourceIdentity, linked: MediaSourceIdentity) =
-            delegate.link(existing, linked)
     }
 
     private companion object {
         const val DATABASE_NAME = "local-media-indexing-regression.db"
+        const val IDENTITY_DATABASE_NAME = "local-media-indexing-regression-identities.db"
         const val BATCH_COUNT = 100
         const val BATCH_SIZE = 200
     }
