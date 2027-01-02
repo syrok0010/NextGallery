@@ -464,7 +464,7 @@ class AlbumsTest {
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)
-    @Test fun `viewModel tracks departed items and allows actions on folders and owned albums only`() = scenario { harness, scope ->
+    @Test fun `viewModel tracks departed items and marks only owned remote albums modifiable`() = scenario { harness, scope ->
         Dispatchers.setMain(Dispatchers.Unconfined)
         try {
             val reads = AtomicInteger()
@@ -484,11 +484,8 @@ class AlbumsTest {
             val foreignVm = AlbumContentsViewModel(AlbumLocation.Remote("bob/shared"), albums)
                 .also { store.put("foreign", it) }
             assertTrue(ownedVm.canModify)
-            assertTrue(ownedVm.supportsActions)
             assertFalse(folderVm.canModify)
-            assertTrue(folderVm.supportsActions)
             assertFalse(foreignVm.canModify)
-            assertFalse(foreignVm.supportsActions)
             // Constructing the ViewModel must not keep an eager subscription to album contents.
             assertEquals(0, reads.get())
             val departedCollector = scope.launch { ownedVm.departedIds.collect {} }
@@ -498,9 +495,9 @@ class AlbumsTest {
                 val departed = ownedVm.departedIds.first { first.mediaId in it }
                 assertEquals(setOf(first.mediaId), departed)
                 assertTrue(
-                    ownedVm.addToAlbum(
+                    albums.add(
                         AlbumTarget.Existing(album, "album"),
-                        requireNotNull(ownedVm.prepareAddition(listOf(first.mediaId))),
+                        requireNotNull(albums.prepareAddition(listOf(first.mediaId))),
                     ),
                 )
                 val restored = ownedVm.departedIds.first { first.mediaId !in it }

@@ -5,19 +5,15 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.syrok0010.nextgallery.feature.albums.AlbumOrigin
+import com.syrok0010.nextgallery.feature.albums.Albums
 import com.syrok0010.nextgallery.feature.albums.AlbumsPanel
-import com.syrok0010.nextgallery.feature.albums.AlbumsViewModel
 import com.syrok0010.nextgallery.router.AppNavigator
 import com.syrok0010.nextgallery.router.NextGalleryRoute
-import org.koin.androidx.compose.koinViewModel
 import org.koin.compose.koinInject
 
 @Composable
-internal fun AlbumsScreen(
-    navigator: AppNavigator = koinInject(),
-    viewModel: AlbumsViewModel = koinViewModel(),
-) {
-    val state by viewModel.state.collectAsStateWithLifecycle()
+internal fun AlbumsScreen(navigator: AppNavigator = koinInject(), albums: Albums = koinInject()) {
+    val state by albums.state.collectAsStateWithLifecycle()
     val listState = rememberLazyListState()
     var filter by rememberSaveable { mutableStateOf<AlbumOrigin?>(null) }
     val scrolled by remember {
@@ -27,12 +23,12 @@ internal fun AlbumsScreen(
     }
     LibraryScreenScaffold(
         TopLevelDestination.Albums,
-        onRefresh = viewModel::refresh,
+        onRefresh = albums::refreshCatalog,
         scrolled = scrolled,
     ) {
         AlbumsPanel(state, listState, filter, {
             filter = it
-        }, viewModel::refresh, { album ->
+        }, albums::refreshCatalog, { album ->
             album.location?.let {
                 navigator.open(NextGalleryRoute.Album(it, album.name))
             }

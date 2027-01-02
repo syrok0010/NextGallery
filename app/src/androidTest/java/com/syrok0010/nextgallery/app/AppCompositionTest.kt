@@ -21,7 +21,6 @@ import com.syrok0010.nextgallery.core.session.SessionStore
 import com.syrok0010.nextgallery.di.AuthenticatedGraph
 import com.syrok0010.nextgallery.di.ProductionGraph
 import com.syrok0010.nextgallery.feature.albums.Albums
-import com.syrok0010.nextgallery.feature.albums.AlbumsViewModel
 import com.syrok0010.nextgallery.feature.auth.LoginViewModel
 import com.syrok0010.nextgallery.feature.deletion.MediaDeletionRepository
 import com.syrok0010.nextgallery.feature.download.MediaDownloadRepository
@@ -100,7 +99,6 @@ class AppCompositionTest {
 
                     assertNull(graph.koin.getOrNull<UploadJournal>())
                     assertNotNull(scope.get<UploadJournal>())
-                    store.put("albums", scope.get<AlbumsViewModel>())
                     assertNotNull(scope.get<Albums>())
                     assertNotNull(scope.get<ThumbnailBatchLoader>())
                     assertNotNull(scope.get<MediaImageRequestFactory>())

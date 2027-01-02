@@ -26,7 +26,6 @@ import com.syrok0010.nextgallery.feature.albums.AlbumContentsViewModel
 import com.syrok0010.nextgallery.feature.albums.AlbumLocation
 import com.syrok0010.nextgallery.feature.albums.AlbumUploadFollowUp
 import com.syrok0010.nextgallery.feature.albums.Albums
-import com.syrok0010.nextgallery.feature.albums.AlbumsViewModel
 import com.syrok0010.nextgallery.feature.albums.MemoriesAlbums
 import com.syrok0010.nextgallery.feature.albums.RemoteAlbums
 import com.syrok0010.nextgallery.feature.deletion.AndroidPhoneTrash
@@ -221,7 +220,6 @@ internal fun authenticatedModule() =
                 )
             }
             scoped<MemoriesRepository>()
-            viewModel { AlbumsViewModel(get()) }
             viewModel { (location: AlbumLocation) -> AlbumContentsViewModel(location, get()) }
             scoped(named<ThumbnailBatchLoader>()) {
                 CoroutineScope(SupervisorJob() + Dispatchers.IO)

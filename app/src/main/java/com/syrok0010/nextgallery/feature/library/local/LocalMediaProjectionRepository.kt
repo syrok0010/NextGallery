@@ -4,8 +4,6 @@ import androidx.room.withTransaction
 import com.syrok0010.nextgallery.core.database.IdentifiedLocalMedia
 import com.syrok0010.nextgallery.core.database.NextGalleryDatabase
 import com.syrok0010.nextgallery.core.media.MediaItem
-import com.syrok0010.nextgallery.feature.timeline.persistence.toLocalMediaEntity
-import com.syrok0010.nextgallery.feature.timeline.persistence.toMediaItem
 
 class LocalMediaProjectionRepository(private val database: NextGalleryDatabase) :
     LocalMediaProjectionStore {

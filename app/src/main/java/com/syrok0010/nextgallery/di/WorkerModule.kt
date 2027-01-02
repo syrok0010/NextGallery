@@ -16,6 +16,7 @@ internal fun workerModule() =
                 params = params.get(),
                 queue = scope?.get(),
                 transfer = scope?.get(),
+                contentIntent = get(),
             )
         }
         worker { params ->
@@ -24,6 +25,7 @@ internal fun workerModule() =
                 context = androidContext(),
                 params = params.get(),
                 repository = scope?.get(),
+                contentIntent = get(),
             )
         }
     }
