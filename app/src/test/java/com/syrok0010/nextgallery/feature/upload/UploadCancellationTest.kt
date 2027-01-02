@@ -95,7 +95,7 @@ class UploadCancellationTest {
     private fun dav(server: HttpServer): FilesDavClient {
         val credentials =
             AccountCredentials("http://127.0.0.1:${server.address.port}", "test", "test", "test")
-        return FilesDavClient(NextcloudTransport(Json)) { credentials }
+        return FilesDavClient(NextcloudTransport(Json), credentials)
     }
 
     private companion object {

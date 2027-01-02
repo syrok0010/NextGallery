@@ -49,16 +49,22 @@ internal class DavUploader(
     private val uploads: UploadsDavClient,
     private val capabilities: NextcloudCapabilitiesClient,
 ) {
-    private var partSize: Long? = null
+    suspend fun serverPartSize(): Long =
+        try {
+            capabilities.capabilities().files?.chunkedUpload?.maxSize ?: DEFAULT_PART_SIZE
+        } catch (e: SerializationException) {
+            throw IOException("Invalid upload capabilities", e)
+        }
 
     suspend fun upload(
         upload: DavUpload,
         source: UploadSource,
+        partSize: Long? = null,
         onProgress: (Long, Long) -> Unit,
     ): WriteFileResult {
         val length = upload.length
         val mode = upload.mode
-        val size = if (length > 0) serverPartSize() else 0L
+        val size = if (length > 0) partSize ?: serverPartSize() else 0L
         fun body(offset: Long, count: Long) =
             UploadRequestBody(
                 count,
@@ -136,17 +142,6 @@ internal class DavUploader(
 
     // With object storage a lost upload can leave its directory behind. Drop it before retry.
     private fun lostUpload(): Nothing = throw IOException("The server lost the upload")
-
-    private suspend fun serverPartSize(): Long {
-        partSize?.let { return it }
-        val size = try {
-            capabilities.capabilities().files?.chunkedUpload?.maxSize ?: DEFAULT_PART_SIZE
-        } catch (e: SerializationException) {
-            throw IOException("Invalid upload capabilities", e)
-        }
-        partSize = size
-        return size
-    }
 }
 
 private const val DEFAULT_PART_SIZE = 100L * 1024 * 1024

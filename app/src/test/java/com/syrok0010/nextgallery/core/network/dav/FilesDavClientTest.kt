@@ -270,9 +270,10 @@ class FilesDavClientTest {
                     body = searchResult(295, "Photos/a.jpg", root = "/cloud/remote.php/dav"),
                 )
             }.use { fixture ->
-                val client = FilesDavClient(NextcloudTransport(Json)) {
-                    fixture.credentials.copy(serverUrl = fixture.credentials.serverUrl + "/cloud/")
-                }
+                val client = FilesDavClient(
+                    NextcloudTransport(Json),
+                    fixture.credentials.copy(serverUrl = fixture.credentials.serverUrl + "/cloud/"),
+                )
                 assertEquals(DavFilePath.of("anna", "/Photos/a.jpg"), client.findFile(295))
                 assertEquals("/cloud/remote.php/dav/", fixture.requests.single().target)
             }
@@ -383,7 +384,7 @@ class FilesDavClientTest {
             server.use {
                 val credentials =
                     AccountCredentials(server.origin, "fixture", "password", userId = "anna")
-                val client = FilesDavClient(NextcloudTransport(Json)) { credentials }
+                val client = FilesDavClient(NextcloudTransport(Json), credentials)
                 val started = CompletableDeferred<Unit>()
                 val read = launch(Dispatchers.Default) {
                     client.readFile(file, "6543abcd") { body ->

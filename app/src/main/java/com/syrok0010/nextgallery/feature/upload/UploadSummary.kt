@@ -30,12 +30,18 @@ internal fun uploadActivity(
     val active = rows.filter { it.active }
     if (active.isEmpty()) return null
     val total = maxOf(pass.size, active.size)
-    val current = progress?.let { p ->
-        active.firstOrNull {
-            it.id == p.id && it.state == TransferState.Running
-        }
+    val verifyingJob = active.firstOrNull {
+        it.state == TransferState.Verifying && it.executor != null
     }
-    val matchingProgress = progress?.takeIf { current != null }
+    val runningJob = if (verifyingJob == null) {
+        progress?.let { p ->
+            active.firstOrNull { it.id == p.id && it.state == TransferState.Running }
+        }
+    } else {
+        null
+    }
+    val current = verifyingJob ?: runningJob
+    val matchingProgress = progress?.takeIf { runningJob != null }
     return TransferActivity(
         processed = (total - active.size).coerceAtLeast(0),
         total = total,
@@ -43,6 +49,7 @@ internal fun uploadActivity(
         currentMediaId = current?.selection?.mediaId?.let(::MediaId),
         currentProgress = matchingProgress,
         saving = matchingProgress?.saving == true,
+        verifying = verifyingJob != null,
     )
 }
 
@@ -51,22 +58,15 @@ internal fun uploadResult(rows: List<UploadJob>): UploadResult? {
     if (shown.isEmpty()) return null
     return UploadResult(
         files = shown.size,
-        uploaded = shown.count { it.receipt != null && it.verificationComplete },
-        existing = shown.count { it.receipt?.created == false },
-        cancelled = shown.count {
-            it.state == TransferState.Cancelled || it.steps[FollowUp.Verify] == StepState.Suppressed
+        uploaded = shown.count { it.state == TransferState.Accepted },
+        existing = shown.count {
+            it.state == TransferState.Accepted && it.receipt?.created == false
         },
+        cancelled = shown.count { it.state == TransferState.Cancelled },
         conflicts = shown.count { it.state == TransferState.Conflict },
         problems = shown.filter { it.hasAttention }.map { it.problemText() }.distinct(),
     )
 }
-
-/** Existing identical copies were checked before the receipt. */
-private val UploadJob.verificationComplete: Boolean
-    get() = when (steps[FollowUp.Verify]) {
-        null, StepState.Done -> true
-        else -> false
-    }
 
 /** Title and lines shared by the status pill and the result notification. */
 internal fun UploadResult.title(): UiText =

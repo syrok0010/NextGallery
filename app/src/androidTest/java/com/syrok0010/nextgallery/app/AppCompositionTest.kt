@@ -39,7 +39,6 @@ import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
-import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
@@ -120,7 +119,7 @@ class AppCompositionTest {
             val worker = buildUploadWorker(graph)
             assertSame(graph.scope.get<UploadQueue>(), worker.queue)
             assertSame(graph.scope.get<UploadsDavClient>(), graph.scope.get<UploadsDavClient>())
-            assertNotSame(graph.scope.get<DavUploader>(), graph.scope.get<DavUploader>())
+            assertSame(graph.scope.get<DavUploader>(), graph.scope.get<DavUploader>())
             assertEquals(ListenableWorker.Result.success(), runBlocking { worker.doWork() })
         }
     }

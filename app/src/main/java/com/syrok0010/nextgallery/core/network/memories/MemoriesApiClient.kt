@@ -22,36 +22,44 @@ import retrofit2.http.Path
 import retrofit2.http.Query
 
 /**
- * Endpoint-level access to the authenticated Memories JSON and binary APIs. Each request reads
- * [credentials] once, so its URL and Authorization header belong to the same session.
+ * Endpoint-level access to the authenticated Memories JSON and binary APIs for the signed-in
+ * session.
  */
 class MemoriesApiClient(
     private val transport: NextcloudTransport,
-    private val credentials: () -> AccountCredentials,
+    private val credentials: AccountCredentials,
 ) {
+    private val api: MemoriesApi by lazy {
+        transport
+            .retrofit(
+                transport.normalizeBaseUrl(credentials.serverUrl),
+                transport.authenticatedClient(credentials),
+            ).create(MemoriesApi::class.java)
+    }
+
     /** Null when Memories is not installed or disabled: Nextcloud answers its routes with 404 or 410. */
     suspend fun describe(): MemoriesDescribeDto? =
         try {
-            api().describe()
+            api.describe()
         } catch (error: HttpException) {
             if (error.code() == 404 || error.code() == 410) null else throw error
         }
 
-    suspend fun config(): MemoriesConfigDto = api().config()
+    suspend fun config(): MemoriesConfigDto = api.config()
 
-    suspend fun days(): List<MemoriesDayDto> = api().days()
+    suspend fun days(): List<MemoriesDayDto> = api.days()
 
-    suspend fun dayDetails(ids: String): List<MemoriesPhotoDto> = api().dayDetails(ids)
+    suspend fun dayDetails(ids: String): List<MemoriesPhotoDto> = api.dayDetails(ids)
 
-    suspend fun albumDays(album: String): List<MemoriesDayDto> = api().albumDays(album)
+    suspend fun albumDays(album: String): List<MemoriesDayDto> = api.albumDays(album)
 
     suspend fun albumPhotos(ids: String, album: String): List<MemoriesPhotoDto> =
-        api().albumPhotos(ids, album)
+        api.albumPhotos(ids, album)
 
-    suspend fun albums(): List<MemoriesAlbumDto> = api().albums()
+    suspend fun albums(): List<MemoriesAlbumDto> = api.albums()
 
     suspend fun imageInfo(fileId: Long, clusters: String? = null): MemoriesImageInfoDto =
-        api().imageInfo(fileId, clusters)
+        api.imageInfo(fileId, clusters)
 
     /**
      * Streams previews of [fileIds] at [width]×[height], aspect ratio kept, in server order as
@@ -67,15 +75,14 @@ class MemoriesApiClient(
             },
         )
         return flow {
-            val account = credentials()
             val body = transport.json
                 .encodeToString(request)
                 .toRequestBody("application/json".toMediaType())
             val httpRequest = transport
                 .authenticatedRequestBuilder(
-                    account,
+                    credentials,
                     "${transport.normalizeBaseUrl(
-                        account.serverUrl,
+                        credentials.serverUrl,
                     )}apps/memories/api/image/multipreview",
                     accept = "application/octet-stream",
                 ).post(body)
@@ -99,7 +106,7 @@ class MemoriesApiClient(
      * server generates a missing preview, so a just uploaded file gets one.
      */
     suspend fun preview(fileId: Long, width: Int, height: Int): MemoriesPreviewDto =
-        api().preview(fileId, width, height, keepAspectRatio = 1).use { body ->
+        api.preview(fileId, width, height, keepAspectRatio = 1).use { body ->
             MemoriesPreviewDto(fileId, body.contentType()?.toString().orEmpty(), body.bytes())
         }
 
@@ -108,12 +115,11 @@ class MemoriesApiClient(
      */
     suspend fun <T> stream(fileId: Long, read: suspend (MediaStreamBody) -> T): T =
         withContext(Dispatchers.IO) {
-            val account = credentials()
             val httpRequest = transport
                 .authenticatedRequestBuilder(
-                    account,
+                    credentials,
                     "${transport.normalizeBaseUrl(
-                        account.serverUrl,
+                        credentials.serverUrl,
                     )}apps/memories/api/stream/$fileId",
                     accept = "*/*",
                 ).get()
@@ -134,15 +140,6 @@ class MemoriesApiClient(
                 }
             }
         }
-
-    private fun api(): MemoriesApi {
-        val account = credentials()
-        return transport
-            .retrofit(
-                transport.normalizeBaseUrl(account.serverUrl),
-                transport.authenticatedClient(account),
-            ).create(MemoriesApi::class.java)
-    }
 }
 
 class MemoriesStreamHttpException(val code: Int) : IOException("Stream failed with HTTP $code")

@@ -13,12 +13,12 @@ import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 
 /**
- * User files under `remote.php/dav/files/{user}`. Each call reads [credentials] once. Statuses
- * without a result here fail with [DavHttpException].
+ * User files under `remote.php/dav/files/{user}`. Statuses without a result here fail with
+ * [DavHttpException].
  */
 class FilesDavClient(
     private val transport: NextcloudTransport,
-    private val credentials: () -> AccountCredentials,
+    private val credentials: AccountCredentials,
 ) {
     internal suspend fun putFile(
         file: DavFilePath,
@@ -35,7 +35,7 @@ class FilesDavClient(
         }
         return transport
             .dav(
-                credentials(),
+                credentials,
                 PUT,
                 headers,
                 body,
@@ -44,15 +44,13 @@ class FilesDavClient(
     }
 
     /** `PROPFIND Depth: 0` of the file; null when it is missing. */
-    suspend fun properties(file: DavFilePath): DavFileProperties? {
-        val credentials = credentials()
-        return transport.propfind(
+    suspend fun properties(file: DavFilePath): DavFileProperties? =
+        transport.propfind(
             credentials,
             file.url(credentials.serverUrl),
             depth = 0,
             ::fileProperties,
         )
-    }
 
     /** A path may now point to a different file, even with the same size and ETag. */
     internal suspend fun fileAt(path: DavFilePath, expectedId: Long): DavFile? {
@@ -66,7 +64,7 @@ class FilesDavClient(
         etag: String,
     ): ReadFileResult<String?> {
         val response = transport.dav(
-            credentials(),
+            credentials,
             "PATCH",
             mapOf("X-Recalculate-Hash" to "sha256", "If-Match" to "\"$etag\""),
             ByteArray(0).toRequestBody(),
@@ -99,7 +97,6 @@ class FilesDavClient(
 
     private suspend fun search(ids: Set<Long>): Map<Long, DavFile> =
         withContext(Dispatchers.IO) {
-            val credentials = credentials()
             val user = credentials.userId
             val request = transport
                 .authenticatedRequestBuilder(
@@ -132,7 +129,6 @@ class FilesDavClient(
         read: suspend (InputStream) -> T,
     ): ReadFileResult<T> =
         withContext(Dispatchers.IO) {
-            val credentials = credentials()
             val request = transport
                 .authenticatedRequestBuilder(
                     credentials,
@@ -161,7 +157,7 @@ class FilesDavClient(
     /** Moves a file to the Nextcloud trash, pinning the path to the looked-up ETag when present. */
     suspend fun deleteFile(file: DavFilePath, etag: String? = null): DeleteFileResult {
         val headers = etag?.let { mapOf("If-Match" to "\"$it\"") }.orEmpty()
-        val response = transport.dav(credentials(), DELETE, headers) { file.url(it) }
+        val response = transport.dav(credentials, DELETE, headers) { file.url(it) }
         return when {
             response.isSuccessful -> DeleteFileResult.Deleted
             response.code == 404 -> DeleteFileResult.Missing

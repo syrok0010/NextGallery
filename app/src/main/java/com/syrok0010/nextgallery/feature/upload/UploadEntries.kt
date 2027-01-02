@@ -29,15 +29,19 @@ internal fun uploadEntries(rows: List<UploadJob>, progress: TransferProgress?): 
     rows.map { row ->
         val phase = when (row.state) {
             TransferState.Pending, TransferState.Uncertain -> UploadPhase.Waiting
+
             TransferState.Running -> UploadPhase.Uploading
-            TransferState.Accepted -> when {
-                row.steps[FollowUp.Verify] == StepState.Pending -> if (row.waiting) UploadPhase.Waiting else UploadPhase.Uploading
-                row.steps[FollowUp.Verify] == StepState.Suppressed -> UploadPhase.Cancelled
-                row.receipt?.created == true -> UploadPhase.Uploaded
-                else -> UploadPhase.Existing
-            }
+
+            TransferState.Verifying ->
+                if (row.waiting) UploadPhase.Waiting else UploadPhase.Uploading
+
+            TransferState.Accepted ->
+                if (row.receipt?.created == true) UploadPhase.Uploaded else UploadPhase.Existing
+
             TransferState.Conflict -> UploadPhase.NameConflict
+
             TransferState.Attention -> UploadPhase.NeedsAttention
+
             TransferState.Cancelled -> UploadPhase.Cancelled
         }
         val current = progress?.takeIf { it.id == row.id && row.state == TransferState.Running }
@@ -49,7 +53,7 @@ internal fun uploadEntries(rows: List<UploadJob>, progress: TransferProgress?): 
             sentBytes = current?.sentBytes,
             totalBytes = current?.totalBytes?.takeIf { it >= 0L },
             saving = current?.saving == true,
-            verifying = row.steps[FollowUp.Verify] == StepState.Pending,
+            verifying = row.state == TransferState.Verifying && !row.waiting,
             problem = row.takeIf { it.hasAttention }?.problemText(),
             cancellable = row.unfinished,
             retryable = row.hasAttention && row.unfinished,

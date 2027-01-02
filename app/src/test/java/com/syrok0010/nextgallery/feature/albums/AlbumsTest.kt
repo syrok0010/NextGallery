@@ -235,7 +235,7 @@ class AlbumsTest {
         val job = UploadJob("upload", selection, UploadAlbum("anna", "album"))
         val uploaded = UploadedFile(selection, DavFilePath.of("anna", "/Photos/1.jpg"), true, 1)
         val accepted = withContext(Dispatchers.Default) {
-            AlbumUploadFollowUp(albums).run(harness.credentials, job, uploaded, false)
+            AlbumUploadFollowUp(albums).run(job, uploaded, false)
         }
         assertTrue(accepted)
         val after = contents.first { it.slots.size == 2 }
@@ -265,7 +265,7 @@ class AlbumsTest {
         val uploaded = UploadedFile(selection, DavFilePath.of("anna", "/Photos/1.jpg"), true, 1)
         assertTrue(
             withContext(Dispatchers.Default) {
-                AlbumUploadFollowUp(albums).run(harness.credentials, job, uploaded, false)
+                AlbumUploadFollowUp(albums).run(job, uploaded, false)
             },
         )
         // Album was closed, so upload does not fetch contents in the background.

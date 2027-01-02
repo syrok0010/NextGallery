@@ -57,10 +57,10 @@ class UploadQueueRuntimeTest {
         queue = UploadQueue(
             sessions.requireCredentials(), library, scope, journal,
             { stamp ?: throw SecurityException() },
-            UploadFollowUps(
-                verify = { _, _, _, _ -> true },
-                link = { _, _, _, _ -> links++; true },
-                album = { _, job, _, recovered -> albums += job.album!!.name; albumRecovered += recovered; albumAdds },
+            verify = { _, _ -> true },
+            followUps = UploadFollowUps(
+                link = { _, _, _ -> links++; true },
+                album = { job, _, recovered -> albums += job.album!!.name; albumRecovered += recovered; albumAdds },
             ),
             {}, processId, { schedules++ }, { restarts.incrementAndGet() },
         )
@@ -84,10 +84,11 @@ class UploadQueueRuntimeTest {
         return journal.jobs().takeLast(ids.size).map { it.id }
     }
 
-    private suspend fun transfer(account: AccountCredentials, job: UploadJob, onProgress: (Long, Long) -> Unit): UploadedFile {
+    private suspend fun transfer(job: UploadJob, onProgress: (Long, Long) -> Unit): UploadedFile {
         transfers++
-        val path = queue.pin(job, DavFilePath(account.userId, listOf("Photos", job.selection.displayName)))
-        return UploadedFile(job.selection, path, true, 42)
+        val segments = journal.pin(job, listOf("Photos", job.selection.displayName))?.destination
+            ?: throw IOException("Upload no longer claimed")
+        return UploadedFile(job.selection, DavFilePath(credentials.userId, segments), true, 42)
     }
 
     private suspend fun waitFor(predicate: suspend () -> Boolean) = withTimeout(5_000) { while (!predicate()) delay(10) }
@@ -135,8 +136,8 @@ class UploadQueueRuntimeTest {
         val response = CompletableDeferred<Unit>()
         val sending = CompletableDeferred<Unit>()
         val runner = async {
-            queue.drain { account, job, progress ->
-                val file = transfer(account, job, progress)
+            queue.drain { job, progress ->
+                val file = transfer(job, progress)
                 sending.complete(Unit)
                 // The response arrives although the user cancelled meanwhile.
                 withContext(NonCancellable) { response.await() }
@@ -159,12 +160,12 @@ class UploadQueueRuntimeTest {
 
     @Test fun verifiedReceiptRunsOnlyTheRemainingStepsEvenWhenTheSourceDisappeared() = runBlocking {
         enqueue(listOf(ids.first()))
-        val accepted = journal.accept(deadClaim(), UploadReceipt(listOf("Photos", "a.jpg"), true, 42))!!
-        journal.step(accepted, FollowUp.Verify, StepState.Done)
+        val verifying = journal.accept(deadClaim(), UploadReceipt(listOf("Photos", "a.jpg"), true, 42))!!
+        journal.verified(verifying)
         stamp = null
         reopen()
         waitFor { waiting() > 0 }
-        queue.drain { _, _, _ -> error("A receipt must not trigger PUT or source access") }
+        queue.drain { _, _ -> error("A receipt must not trigger PUT or source access") }
         assertEquals(0, transfers)
         assertEquals(1, links)
         waitFor { phases() == listOf(UploadPhase.Uploaded) }
@@ -176,10 +177,10 @@ class UploadQueueRuntimeTest {
         journal.pin(deadClaim(), fixed)
         reopen()
         waitFor { waiting() > 0 }
-        queue.drain { account, job, _ ->
+        queue.drain { job, _ ->
             assertEquals(fixed, job.destination)
             transfers++
-            UploadedFile(job.selection, DavFilePath(account.userId, job.destination!!), false, 42)
+            UploadedFile(job.selection, DavFilePath(credentials.userId, job.destination!!), false, 42)
         }
         assertEquals(1, transfers)
         assertEquals(1, links)
@@ -206,7 +207,7 @@ class UploadQueueRuntimeTest {
         journal.accept(deadClaim(), UploadReceipt(listOf("Photos", "a.jpg"), true, 42))
         reopen()
         waitFor { waiting() > 0 }
-        queue.drain { _, _, _ -> error("A receipt must not trigger PUT") }
+        queue.drain { _, _ -> error("A receipt must not trigger PUT") }
         assertEquals(listOf(true), albumRecovered)
         assertEquals(0, transfers)
         waitFor { queue.entries.value.single().let { it.problem == null && !it.cancellable } }
@@ -222,7 +223,7 @@ class UploadQueueRuntimeTest {
         val scheduled = schedules
         queue.retry(queue.entries.value.single().id)
         waitFor { waiting() > 0 && schedules == scheduled + 1 }
-        queue.drain { _, _, _ -> error("A receipt must not trigger PUT") }
+        queue.drain { _, _ -> error("A receipt must not trigger PUT") }
         assertEquals(listOf(false, true), albumRecovered)
         assertEquals(1, transfers)
         waitFor { queue.entries.value.single().let { it.problem == null && !it.cancellable } }
@@ -230,7 +231,7 @@ class UploadQueueRuntimeTest {
 
     @Test fun temporaryFailureWaitsForTheNextAttemptAndAPermanentOneNeedsAttention() = runBlocking {
         val (first, second) = enqueue()
-        val retry = queue.drain { _, job, _ ->
+        val retry = queue.drain { job, _ ->
             transfers++
             when (job.id) {
                 first -> throw IOException("offline")
@@ -244,7 +245,7 @@ class UploadQueueRuntimeTest {
         assertNull(jobs.getValue(first).problem)
         assertEquals(TransferState.Attention, jobs.getValue(second).state)
         // The server still holds the lock of a PUT interrupted by process death.
-        assertTrue(queue.drain { _, _, _ -> throw UploadException(UploadProblem.Http, 423) })
+        assertTrue(queue.drain { _, _ -> throw UploadException(UploadProblem.Http, 423) })
         assertEquals(TransferState.Uncertain, journal.jobs().first { it.id == first }.state)
         assertFalse(queue.drain(::transfer))
         waitFor { phases() == listOf(UploadPhase.Uploaded, UploadPhase.NeedsAttention) }
@@ -260,10 +261,10 @@ class UploadQueueRuntimeTest {
         var albumCalls = 0
         queue = UploadQueue(
             sessions.requireCredentials(), library, scope, journal, { stamp!! },
-            UploadFollowUps(
-                verify = { _, _, _, _ -> true },
-                link = { _, _, _, _ -> links++; true },
-                album = { _, _, _, recovered ->
+            verify = { _, _ -> true },
+            followUps = UploadFollowUps(
+                link = { _, _, _ -> links++; true },
+                album = { _, _, recovered ->
                     albumRecovered += recovered
                     if (albumCalls++ == 0) throw DavHttpException(503, "COPY")
                     true
@@ -273,7 +274,7 @@ class UploadQueueRuntimeTest {
         )
         assertTrue(queue.drain(::transfer))
         assertEquals(StepState.Pending, journal.jobs().single().steps[FollowUp.Album])
-        assertFalse(queue.drain { _, _, _ -> error("No second PUT") })
+        assertFalse(queue.drain { _, _ -> error("No second PUT") })
         assertEquals(listOf(false, true), albumRecovered)
         assertEquals(1, transfers)
         assertEquals(1, links)
@@ -292,8 +293,8 @@ class UploadQueueRuntimeTest {
         val response = CompletableDeferred<Unit>()
         val sending = CompletableDeferred<Unit>()
         var first = true
-        val put: suspend (AccountCredentials, UploadJob, (Long, Long) -> Unit) -> UploadedFile? = { account, job, progress ->
-            val file = transfer(account, job, progress)
+        val put: suspend (UploadJob, (Long, Long) -> Unit) -> UploadedFile? = { job, progress ->
+            val file = transfer(job, progress)
             if (first) {
                 first = false
                 sending.complete(Unit)
@@ -331,7 +332,7 @@ class UploadQueueRuntimeTest {
         reopen()
         waitFor { schedules == base + 2 }
         settled {
-            assertTrue(queue.drain { _, _, _ -> throw IOException("offline") })
+            assertTrue(queue.drain { _, _ -> throw IOException("offline") })
             queue.drain(::transfer)
         }
         assertEquals("A deferral and finishing schedule nothing", base + 2, schedules)
@@ -341,7 +342,7 @@ class UploadQueueRuntimeTest {
         enqueue(listOf(ids.first()))
         waitFor { queue.entries.value.isNotEmpty() }
         assertFalse("Nothing has failed yet", queue.paused.value)
-        assertTrue(queue.drain { _, _, _ -> throw IOException("offline") })
+        assertTrue(queue.drain { _, _ -> throw IOException("offline") })
         waitFor { queue.paused.value }
 
         // A second tap can arrive before the UI observes the end of the pause.
@@ -372,7 +373,7 @@ class UploadQueueRuntimeTest {
 
     @Test fun bytesWithinOnePercentReachTheUploadsScreenAndNotification() = runBlocking {
         enqueue(listOf(ids.first()))
-        queue.drain { account, job, report ->
+        queue.drain { job, report ->
             for (sent in listOf(1_048_576L, 2_097_152L)) {
                 report(sent, 4_294_967_296L)
                 waitFor { queue.entries.value.single().sentBytes == sent }
@@ -381,19 +382,19 @@ class UploadQueueRuntimeTest {
                 assertEquals(4_294_967_296L, queue.activity.value?.totalBytes)
                 assertEquals(0, queue.activity.value?.percent)
             }
-            transfer(account, job, report)
+            transfer(job, report)
         }
         Unit
     }
 
     @Test fun aFileThatRunsAgainStartsWithoutItsEarlierPercent() = runBlocking {
         val (id) = enqueue(listOf(ids.first()))
-        assertTrue(queue.drain { _, _, progress -> progress(100L, 100L); throw IOException("offline") })
+        assertTrue(queue.drain { _, progress -> progress(100L, 100L); throw IOException("offline") })
         var shown: Int? = -1
-        queue.drain { account, job, progress ->
+        queue.drain { job, progress ->
             waitFor { queue.entries.value.single().phase == UploadPhase.Uploading }
             shown = queue.entries.value.single { it.id == id }.percent
-            transfer(account, job, progress)
+            transfer(job, progress)
         }
         assertNull("The earlier attempt's percent must not show", shown)
         assertNull(queue.entries.value.single().percent)
@@ -402,7 +403,7 @@ class UploadQueueRuntimeTest {
     @Test fun finishedAndCancelledFilesDoNotKeepTransferProgress() = runBlocking {
         val (first, second) = enqueue()
         val (third) = enqueue(listOf(ids.first()))
-        queue.drain { account, job, progress ->
+        queue.drain { job, progress ->
             when (job.id) {
                 first -> progress(100L, 100L)
                 second -> withContext(NonCancellable) {
@@ -420,7 +421,7 @@ class UploadQueueRuntimeTest {
                 }
                 third -> waitFor { queue.activity.value!!.processed == 2 }
             }
-            transfer(account, job, progress)
+            transfer(job, progress)
         }
         val finished = listOf(UploadPhase.Uploaded, UploadPhase.Cancelled, UploadPhase.Uploaded)
         waitFor { phases() == finished }
@@ -436,7 +437,7 @@ class UploadQueueRuntimeTest {
         journal.accept(deadClaim(), UploadReceipt(listOf("a"), true, 42))
         reopen()
         waitFor { waiting() > 0 }
-        queue.drain { _, _, _ -> error("No transfer for a saved receipt") }
+        queue.drain { _, _ -> error("No transfer for a saved receipt") }
         assertEquals(listOf("slice1", "slice2"), albums)
         assertTrue(queue.entries.value.all { it.problem == null })
     }
@@ -445,7 +446,7 @@ class UploadQueueRuntimeTest {
         enqueue()
         val sending = CompletableDeferred<Unit>()
         val runner = launch {
-            queue.drain { _, _, _ -> sending.complete(Unit); awaitCancellation() }
+            queue.drain { _, _ -> sending.complete(Unit); awaitCancellation() }
         }
         sending.await()
         runner.cancelAndJoin()

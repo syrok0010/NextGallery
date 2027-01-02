@@ -12,7 +12,7 @@ class NextcloudTrashBinTest {
             var response = 200 to ""
             NextcloudFixture { response }.use { fixture ->
                 val trashBin = NextcloudTrashBin(
-                    NextcloudCapabilitiesClient(fixture.transport) { fixture.credentials },
+                    NextcloudCapabilitiesClient(fixture.transport, fixture.credentials),
                 )
 
                 suspend fun status(code: Int, body: String): CloudTrashStatus {

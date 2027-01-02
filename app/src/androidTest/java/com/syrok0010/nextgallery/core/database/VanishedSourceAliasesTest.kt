@@ -314,7 +314,7 @@ class VanishedSourceAliasesTest {
             val onlineCredentials = credentials.copy(serverUrl = server.origin)
             val transport = NextcloudTransport(Json { ignoreUnknownKeys = true })
             val repository = MemoriesRepository(
-                MemoriesApiClient(transport) { onlineCredentials }, cloudCache, registry,
+                MemoriesApiClient(transport, onlineCredentials), cloudCache, registry,
             )
 
             val partial = repository.loadInitialTimeline(onlineCredentials)

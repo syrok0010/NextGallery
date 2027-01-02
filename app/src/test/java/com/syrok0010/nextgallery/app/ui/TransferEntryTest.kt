@@ -74,6 +74,15 @@ class TransferEntryTest {
             error(upload.copy(state = TransferState.Attention, problem = UploadProblem.Source))
         assertTrue(failed is TransferPhase.Error.Upload)
         assertEquals(R.string.transfer_retry, failed.retryLabel)
+        val verificationFailed = error(
+            upload.copy(
+                state = TransferState.Attention,
+                receipt = UploadReceipt(listOf("a.jpg"), created = true, fileId = 1L),
+                problem = UploadProblem.Verification,
+            ),
+        )
+        assertTrue(verificationFailed is TransferPhase.Error.Upload)
+        assertEquals(R.string.transfer_retry, verificationFailed.retryLabel)
         for (created in listOf(true, false)) {
             val followUp = error(
                 upload.copy(

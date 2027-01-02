@@ -49,8 +49,8 @@ internal class NextcloudFixture(private val respond: (Recorded) -> Pair<Int, Str
     /** The login name differs from the uid, as with an e-mail login; DAV paths use the uid. */
     val credentials = AccountCredentials(origin, "fixture", "password", userId = "anna")
     val transport = NextcloudTransport(Json { ignoreUnknownKeys = true })
-    val dav = FilesDavClient(transport) { credentials }
-    val memories = MemoriesApiClient(transport) { credentials }
+    val dav = FilesDavClient(transport, credentials)
+    val memories = MemoriesApiClient(transport, credentials)
 
     override fun close() {
         server.close()

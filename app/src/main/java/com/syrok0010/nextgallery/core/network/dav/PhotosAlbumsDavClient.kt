@@ -26,18 +26,18 @@ enum class AddToAlbumResult { Added, Conflict }
 
 /**
  * Photos albums under `remote.php/dav/photos/{owner}/albums`, the contract Memories Web uses:
- * Memories API itself has no album write endpoint. Each call reads [credentials] once. Statuses
- * without a result here fail with [DavHttpException].
+ * Memories API itself has no album write endpoint. Statuses without a result here fail with
+ * [DavHttpException].
  */
 class PhotosAlbumsDavClient(
     private val transport: NextcloudTransport,
-    private val credentials: () -> AccountCredentials,
+    private val credentials: AccountCredentials,
 ) {
     private val strictClient =
         transport.baseClient.newBuilder().followRedirects(false).followSslRedirects(false).build()
 
     suspend fun createAlbum(album: AlbumPath): CreateAlbumResult {
-        val response = transport.dav(credentials(), MKCOL) { albumUrl(it, album) }
+        val response = transport.dav(credentials, MKCOL) { albumUrl(it, album) }
         return when {
             response.isSuccessful -> CreateAlbumResult.Created
 
@@ -49,7 +49,7 @@ class PhotosAlbumsDavClient(
     }
 
     suspend fun albumExists(album: AlbumPath): Boolean {
-        val response = transport.dav(credentials(), PROPFIND, mapOf("Depth" to "0")) {
+        val response = transport.dav(credentials, PROPFIND, mapOf("Depth" to "0")) {
             albumUrl(it, album)
         }
         return when {
@@ -60,9 +60,8 @@ class PhotosAlbumsDavClient(
     }
 
     /** Checks exact membership by file id without issuing a second COPY. */
-    suspend fun containsFile(album: AlbumPath, fileId: Long): Boolean {
-        val account = credentials()
-        return transport.propfind(account, albumUrl(account.serverUrl, album), depth = 1) { body ->
+    suspend fun containsFile(album: AlbumPath, fileId: Long): Boolean =
+        transport.propfind(credentials, albumUrl(credentials.serverUrl, album), depth = 1) { body ->
             withMultistatusResponses(body) { responses ->
                 responses.any { member ->
                     member.propstats
@@ -74,17 +73,15 @@ class PhotosAlbumsDavClient(
                 }
             }
         } ?: false
-    }
 
     /** Copies [file] into [album] under its own name; the album deduplicates by file id. */
     suspend fun addFile(album: AlbumPath, file: DavFilePath): AddToAlbumResult {
-        val account = credentials()
-        val destination = albumUrl(account.serverUrl, album)
+        val destination = albumUrl(credentials.serverUrl, album)
             .newBuilder()
             .addPathSegment(file.name)
             .build()
         val response = transport.dav(
-            account,
+            credentials,
             COPY,
             mapOf("Destination" to destination.toString()),
         ) {
@@ -104,7 +101,7 @@ class PhotosAlbumsDavClient(
      */
     suspend fun removeFiles(album: AlbumPath, fileIds: Set<Long>): Set<Long> =
         withContext(Dispatchers.IO) {
-            val account = credentials()
+            val account = credentials
             require(album.owner == account.userId) { "Only owned albums support removal" }
             if (fileIds.isEmpty()) return@withContext emptySet()
             val root = albumUrl(account.serverUrl, album)

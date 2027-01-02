@@ -2,7 +2,6 @@ package com.syrok0010.nextgallery.feature.upload
 
 import com.syrok0010.nextgallery.core.media.MediaIdentityRegistry
 import com.syrok0010.nextgallery.core.media.MediaSourceIdentity
-import com.syrok0010.nextgallery.core.session.AccountCredentials
 
 /**
  * Links a phone file and its uploaded or already existing server copy as one media object.
@@ -13,12 +12,8 @@ internal class UploadedCopiesFollowUp(
     private val recordUpload: suspend (String, Long) -> Unit,
 ) : UploadFollowUp {
     /** Without a server file id there is nothing exact to link. Linking again is harmless. */
-    override suspend fun run(
-        account: AccountCredentials,
-        job: UploadJob,
-        file: UploadedFile,
-        recovered: Boolean,
-    ): Boolean = file.fileId?.let { link(job.selection.identityUri, it) } == true
+    override suspend fun run(job: UploadJob, file: UploadedFile, recovered: Boolean): Boolean =
+        file.fileId?.let { link(job.selection.identityUri, it) } == true
 
     internal suspend fun link(contentUri: String, fileId: Long): Boolean {
         val uri = uploadedLocalIdentityUri(contentUri)

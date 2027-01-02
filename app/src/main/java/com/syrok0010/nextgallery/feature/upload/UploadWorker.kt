@@ -30,7 +30,7 @@ internal class UploadWorker(
             tag = "UploadWorker",
             notifications = notifications,
             activity = queue.activity,
-            drain = { queue.drain(transfer::upload) },
+            drain = { queue.drain(transfer.newPass()::upload) },
             result = { queue.unseenResult()?.let { it.title() to it.details() } },
         )
     }

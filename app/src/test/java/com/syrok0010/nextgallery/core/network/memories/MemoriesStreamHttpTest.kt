@@ -34,7 +34,7 @@ class MemoriesStreamHttpTest {
                     appPassword = "secret",
                     userId = "anna",
                 )
-                val client = MemoriesApiClient(NextcloudTransport(Json)) { credentials }
+                val client = MemoriesApiClient(NextcloudTransport(Json), credentials)
 
                 var observedLength: Long? = null
                 var observedMimeType: String? = null
@@ -71,7 +71,7 @@ class MemoriesStreamHttpTest {
                     appPassword = "secret",
                     userId = "anna",
                 )
-                val client = MemoriesApiClient(NextcloudTransport(Json)) { credentials }
+                val client = MemoriesApiClient(NextcloudTransport(Json), credentials)
                 try {
                     client.stream(99L) { body -> body.source.readByteArray() }
                     fail("Expected IOException")

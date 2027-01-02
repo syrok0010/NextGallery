@@ -94,6 +94,7 @@ internal class TransferNotifications(
     }
 
     private fun transferText(activity: TransferActivity): String? {
+        if (activity.verifying) return context.getString(R.string.upload_verifying)
         if (activity.saving) return context.getString(R.string.uploads_saving)
         val sent = activity.sentBytes ?: return null
         val sentSize = Formatter.formatShortFileSize(context, sent)

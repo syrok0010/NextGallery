@@ -569,7 +569,7 @@ class MediaLibraryCoordinatorTest {
                 val adapter = MemoriesAlbums(
                     server.credentials,
                     server.memories,
-                    PhotosAlbumsDavClient(server.transport) { server.credentials },
+                    PhotosAlbumsDavClient(server.transport, server.credentials),
                     server.dav,
                     identities,
                 )

@@ -42,19 +42,23 @@ class UploadResultTest {
     }
 
     @Test fun verificationMustFinishBeforeUploadCountsAsSuccessful() {
-        val accepted = job("upload", TransferState.Accepted, receipt(created = true))
-        val checking = accepted.copy(
-            steps = mapOf(FollowUp.Verify to StepState.Pending),
-            executor = "worker",
-        )
+        val checking = job("upload", TransferState.Verifying, receipt(created = true))
+            .copy(executor = "worker")
         val entry = uploadEntries(listOf(checking), null).single()
         assertTrue(entry.verifying)
         assertEquals(UploadPhase.Uploading, entry.phase)
         assertNull(uploadResult(listOf(checking)))
-        val failed = accepted.copy(steps = mapOf(FollowUp.Verify to StepState.Attention))
+        val activity = checkNotNull(uploadActivity(listOf(checking), setOf("upload"), null))
+        assertTrue(activity.verifying)
+        assertEquals(checking.selection.mediaId, activity.currentMediaId?.value)
+        assertEquals(1f, activity.overallProgress, 0.0001f)
+        val failed = job("upload", TransferState.Attention, receipt(created = true))
+            .copy(problem = UploadProblem.Verification)
         assertEquals(0, uploadResult(listOf(failed))?.uploaded)
-        assertTrue(uploadEntries(listOf(failed), null).single().retryable)
-        val done = accepted.copy(steps = mapOf(FollowUp.Verify to StepState.Done))
+        val failedEntry = uploadEntries(listOf(failed), null).single()
+        assertEquals(UploadPhase.NeedsAttention, failedEntry.phase)
+        assertTrue(failedEntry.retryable)
+        val done = job("upload", TransferState.Accepted, receipt(created = true))
         assertEquals(1, uploadResult(listOf(done))?.uploaded)
     }
 

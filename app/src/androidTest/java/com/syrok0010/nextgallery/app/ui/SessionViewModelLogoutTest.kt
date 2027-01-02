@@ -69,10 +69,10 @@ class SessionViewModelLogoutTest {
             scope = scope,
             journal = UploadJournal(db),
             snapshot = { PhoneVersion(5, 10, 20) },
+            verify = { _, _ -> error("Unexpected verification") },
             followUps = UploadFollowUps(
-                verify = { _, _, _, _ -> error("Unexpected verification") },
-                link = { _, _, _, _ -> true },
-                album = { _, _, _, _ -> true },
+                link = { _, _, _ -> true },
+                album = { _, _, _ -> true },
             ),
             refreshLibrary = {},
         )

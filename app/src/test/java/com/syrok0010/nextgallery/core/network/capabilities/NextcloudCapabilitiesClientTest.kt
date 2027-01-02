@@ -34,7 +34,7 @@ class NextcloudCapabilitiesClientTest {
             var status = 200
             NextcloudFixture { status to capabilities }.use { fixture ->
                 val client =
-                    NextcloudCapabilitiesClient(fixture.transport) { fixture.credentials }
+                    NextcloudCapabilitiesClient(fixture.transport, fixture.credentials)
                 assertEquals(
                     NextcloudCapabilitiesDto(FilesCapabilitiesDto(undelete = true)),
                     client.capabilities(),
@@ -139,7 +139,8 @@ class NextcloudCapabilitiesClientTest {
         val source =
             NextcloudCapabilitiesClient(
                 NextcloudTransport(Json { ignoreUnknownKeys = true }, client),
-            ) { credentials }
+                credentials,
+            )
 
         override fun close() {
             releaseBody.countDown()

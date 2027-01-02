@@ -69,7 +69,8 @@ class UploadsRetryUiTest {
         queue = UploadQueue(
             sessions.requireCredentials(), library, scope, UploadJournal(db),
             { PhoneVersion(10, 1, 1) },
-            UploadFollowUps(verify = { _, _, _, _ -> true }, link = { _, _, _, _ -> linked }, album = { _, _, _, _ -> true }),
+            verify = { _, _ -> true },
+            followUps = UploadFollowUps(link = { _, _, _ -> linked }, album = { _, _, _ -> true }),
             {}, UUID.randomUUID().toString(),
         )
     }
@@ -84,7 +85,7 @@ class UploadsRetryUiTest {
 
     @Test fun retryAfterLinkFailureDoesNotPutAgain() = runBlocking {
         queue.submit(listOf(id))
-        queue.drain { account, job, _ ->
+        queue.drain { job, _ ->
             puts++
             UploadedFile(job.selection, DavFilePath.of(account.userId, "/Photos/retry.jpg"), true, 42)
         }
@@ -93,7 +94,7 @@ class UploadsRetryUiTest {
         linked = true
         rule.onNodeWithText(string(R.string.uploads_retry_actions)).performClick()
         withTimeout(5_000) { while (queue.entries.value.single().retryable) delay(10) }
-        queue.drain { _, _, _ -> error("receipt retry must not PUT") }
+        queue.drain { _, _ -> error("receipt retry must not PUT") }
         rule.waitUntil(5_000) { queue.entries.value.single().retryable.not() }
         rule.waitUntil(5_000) {
             rule.onAllNodesWithContentDescription(string(R.string.uploads_uploaded)).fetchSemanticsNodes().isNotEmpty()

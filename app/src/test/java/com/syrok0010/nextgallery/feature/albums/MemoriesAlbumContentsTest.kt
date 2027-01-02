@@ -113,9 +113,9 @@ class MemoriesAlbumContentsTest {
 
         fun contents() = MemoriesAlbums(
             credentials,
-            MemoriesApiClient(server.transport) { credentials },
-            PhotosAlbumsDavClient(server.transport) { credentials },
-            FilesDavClient(server.transport) { credentials },
+            MemoriesApiClient(server.transport, credentials),
+            PhotosAlbumsDavClient(server.transport, credentials),
+            FilesDavClient(server.transport, credentials),
             InMemoryMediaIdentityRegistry(),
         ).loadContents(AlbumLocation.Remote("anna/Лето & море"))
 

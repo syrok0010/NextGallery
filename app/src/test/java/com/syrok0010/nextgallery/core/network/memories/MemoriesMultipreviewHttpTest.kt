@@ -72,7 +72,7 @@ class MemoriesMultipreviewHttpTest {
 
     private fun client(server: MockWebServer, json: Json): MemoriesApiClient {
         val credentials = AccountCredentials(server.origin, "fixture", "password", "fixture")
-        return MemoriesApiClient(NextcloudTransport(json)) { credentials }
+        return MemoriesApiClient(NextcloudTransport(json), credentials)
     }
 
     private fun block(reqid: Int, image: ByteArray): ByteArray {
