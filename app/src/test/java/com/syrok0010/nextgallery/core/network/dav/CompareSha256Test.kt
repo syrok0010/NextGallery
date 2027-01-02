@@ -2,10 +2,14 @@ package com.syrok0010.nextgallery.core.network.dav
 
 import java.io.ByteArrayInputStream
 import java.io.IOException
+import java.io.InputStream
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -20,9 +24,15 @@ class CompareSha256Test {
             server().use {
                 var bytes = "abc"
                 val open = { bytes.byteInputStream() }
-                assertEquals(ContentMatch.Same, it.client.compareSha256(file, 3, open))
+                assertEquals(ContentMatch.Same, it.client.compareSha256(file, 3, openLocal = open))
                 bytes = "abd"
-                assertTrue(it.client.compareSha256(file, 3, open) is ContentMatch.DifferentDigest)
+                assertTrue(
+                    it.client.compareSha256(
+                        file,
+                        3,
+                        openLocal = open,
+                    ) is ContentMatch.DifferentDigest,
+                )
                 assertEquals(listOf("PATCH", "PATCH"), it.requests.map { r -> r.method })
             }
         }
@@ -83,6 +93,58 @@ class CompareSha256Test {
                 }
                 assertTrue(fixture.requests.isEmpty())
             }
+        }
+
+    @Test fun largeFilesHashLocallyAndOnServerConcurrentlyAfterOpen() =
+        runBlocking {
+            val patchArrived = CountDownLatch(1)
+            val localStarted = CountDownLatch(1)
+            DavFixtureServer {
+                patchArrived.countDown()
+                assertTrue(
+                    "local read must start concurrently with PATCH",
+                    localStarted.await(5, TimeUnit.SECONDS),
+                )
+                DavResponseStub(204, mapOf("OC-Checksum" to "SHA256:$SHA"))
+            }.use { fixture ->
+                val result = fixture.client.compareSha256(
+                    file,
+                    length = 3,
+                    openLocal = {
+                        object : ByteArrayInputStream("abc".toByteArray()) {
+                            override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+                                localStarted.countDown()
+                                assertTrue(
+                                    "PATCH must arrive concurrently with local read",
+                                    patchArrived.await(5, TimeUnit.SECONDS),
+                                )
+                                return super.read(buffer, offset, length)
+                            }
+                        }
+                    },
+                    parallelThreshold = 3,
+                )
+                assertEquals(ContentMatch.Same, result)
+            }
+        }
+
+    @Test fun bytesCompareToTheEndAndReportLocalReadFailures() =
+        runBlocking {
+            val large = ByteArray(200_000) { it.toByte() }
+            assertEquals(true, sameBytes(large.inputStream(), large.copyOf().inputStream()))
+            assertEquals(false, sameBytes(large.inputStream(), large.copyOf(199_999).inputStream()))
+            assertEquals(
+                false,
+                sameBytes(
+                    large.inputStream(),
+                    large.copyOf().also { it[150_000] = 0 }.inputStream(),
+                ),
+            )
+            assertEquals(true, sameBytes(ByteArray(0).inputStream(), ByteArray(0).inputStream()))
+            val failingLocal = object : InputStream() {
+                override fun read(): Int = throw IOException("gone")
+            }
+            assertNull(sameBytes(failingLocal, "abc".byteInputStream()))
         }
 
     private fun server() =

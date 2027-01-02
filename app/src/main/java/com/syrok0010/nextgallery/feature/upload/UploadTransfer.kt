@@ -9,6 +9,7 @@ import com.syrok0010.nextgallery.core.network.memories.MemoriesApiClient
 import com.syrok0010.nextgallery.core.phone.PhoneFiles
 import com.syrok0010.nextgallery.core.session.AccountCredentials
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
+import okio.ByteString.Companion.encodeUtf8
 import retrofit2.HttpException
 
 /**
@@ -81,9 +82,22 @@ internal class UploadTransfer(
             selection,
             length,
             create = { target ->
+                // Object storage binds a chunked upload directory to its initial Destination;
+                // isolate neighbour targets so resumed parts never assemble under another path.
+                val uploadId = if (target == path) {
+                    id
+                } else {
+                    val suffix = target.segments
+                        .joinToString("/")
+                        .encodeUtf8()
+                        .sha256()
+                        .hex()
+                        .take(8)
+                    "$id-$suffix"
+                }
                 uploader.upload(
                     upload = DavUpload(
-                        id, target, length, selection.uploadMtimeSeconds(),
+                        uploadId, target, length, selection.uploadMtimeSeconds(),
                         mediaType = selection.mimeType?.toMediaTypeOrNull(),
                     ),
                     source = source,

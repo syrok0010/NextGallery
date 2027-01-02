@@ -145,9 +145,17 @@ class PhoneCopyVerificationTest {
 
     @Test fun failedFinalSearchOrServerOutageDoesNotAuthorizeEarlierMatches() = runBlocking {
         server(failLast = true).use { assertEquals(Unavailable, VerifyPhoneCopies(it.client, phone).verify(batch) {}) }
-        server(secondPatch = 503).use {
-            assertEquals(Unavailable, VerifyPhoneCopies(it.client, phone).verify(batch) {})
-            assertEquals(listOf("SEARCH", "PATCH", "PATCH"), it.requests.map { r -> r.method })
+        for (status in listOf(408, 503)) {
+            server(secondPatch = status).use {
+                assertEquals("HTTP $status", Unavailable, VerifyPhoneCopies(it.client, phone).verify(batch) {})
+                // OkHttp may retry 408 once on the same file, but the third file is never hashed.
+                assertEquals(
+                    "HTTP $status",
+                    listOf("42", "43"),
+                    it.requests.filter { r -> r.method == "PATCH" }.map { r -> r.target.substringAfterLast('/') }.distinct(),
+                )
+                assertEquals(1, it.requests.count { r -> r.method == "SEARCH" })
+            }
         }
     }
 
@@ -216,6 +224,19 @@ class PhoneCopyVerificationTest {
             val resumed = verify.verify(batch, result.verified) { error("Repeated hashing") } as Completed
             assertEquals(batch.drop(1), resumed.targets)
             assertEquals(listOf("SEARCH", "PATCH", "PATCH", "PATCH", "SEARCH", "SEARCH"), it.requests.map { r -> r.method })
+        }
+    }
+
+    @Test fun resumingReportsCumulativeProgressAndDropsRemovedVerifiedTargets() = runBlocking {
+        server().use {
+            val verify = VerifyPhoneCopies(it.client, phone)
+            val firstOnly = verify.verify(listOf(batch[0], batch[1])) {} as Completed
+            val progress = mutableListOf<Int>()
+            // Exclude batch[0] while passing the earlier verified map; only batch[2] needs hashing.
+            val resumed = verify.verify(listOf(batch[1], batch[2]), firstOnly.verified, progress::add) as Completed
+            assertEquals(listOf(2), progress)
+            assertEquals(listOf(batch[1], batch[2]), resumed.targets)
+            assertEquals(setOf(batch[1], batch[2]), resumed.verified.keys)
         }
     }
 

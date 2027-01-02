@@ -1,19 +1,12 @@
 package com.syrok0010.nextgallery.feature.upload
 
-import com.syrok0010.nextgallery.core.network.dav.ContentMatch
 import com.syrok0010.nextgallery.core.network.dav.DavFile
 import com.syrok0010.nextgallery.core.network.dav.DavFilePath
-import com.syrok0010.nextgallery.core.network.dav.DavHttpException
 import com.syrok0010.nextgallery.core.network.dav.FilesDavClient
-import com.syrok0010.nextgallery.core.network.dav.ReadFileResult
+import com.syrok0010.nextgallery.core.network.dav.VerifiedContent
 import com.syrok0010.nextgallery.core.network.dav.WriteFileResult
-import com.syrok0010.nextgallery.core.network.dav.compareSha256
+import com.syrok0010.nextgallery.core.network.dav.compareVerified
 import java.io.InputStream
-import java.net.SocketTimeoutException
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
-import okio.buffer
-import okio.source
 
 /**
  * Puts [selection] at [path] or, while that name holds a different file, at the first free
@@ -88,57 +81,19 @@ private suspend fun compare(
     length: Long,
     openLocal: () -> InputStream,
 ): Existing {
-    val (path, remote) = file
+    val remote = file.properties
     if (length >= 0L && remote.size != null && remote.size != length) {
         return Existing.Different
     }
     // Without both we cannot tie the result to the object we would link.
     val id = remote.fileId ?: throw UploadException(UploadProblem.Unexpected)
-    val etag = remote.etag ?: throw UploadException(UploadProblem.Unexpected)
-    val match = try {
-        dav.compareSha256(file, length, openLocal)
-    } catch (_: SocketTimeoutException) {
-        currentCoroutineContext().ensureActive()
-        ContentMatch.Unavailable
-    } catch (error: DavHttpException) {
-        if (error.code != 501 && error.code != 504) throw error
-        ContentMatch.Unavailable
+    if (remote.etag == null) throw UploadException(UploadProblem.Unexpected)
+    return when (dav.compareVerified(file, length, openLocal)) {
+        VerifiedContent.Same -> Existing.Same(id)
+        VerifiedContent.Different -> Existing.Different
+        VerifiedContent.Changed -> Existing.Changed
+        VerifiedContent.LocalReadFailed -> throw UploadException(UploadProblem.Source)
     }
-    val same = when (match) {
-        ContentMatch.LocalReadFailed -> throw UploadException(UploadProblem.Source)
-
-        ContentMatch.Same -> true
-
-        ContentMatch.DifferentSize, is ContentMatch.DifferentDigest -> false
-
-        ContentMatch.Changed -> return Existing.Changed
-
-        ContentMatch.Unavailable -> {
-            val read = dav.readFile(path, etag) { stream ->
-                openLocal().use { sameBytes(it, stream) }
-            }
-            when (read) {
-                ReadFileResult.Changed -> return Existing.Changed
-                is ReadFileResult.Read -> read.value
-            }
-        }
-    }
-    // A replacement may have the same ETag but a different fileId.
-    if (dav.properties(path) != remote) return Existing.Changed
-    return if (same) Existing.Same(id) else Existing.Different
-}
-
-/** Stops at the first difference; a large identical video is still read to its end. */
-internal suspend fun sameBytes(first: InputStream, second: InputStream): Boolean {
-    val left = first.source().buffer()
-    val right = second.source().buffer()
-    while (left.request(1)) {
-        currentCoroutineContext().ensureActive()
-        val chunk = left.readByteString(left.buffer.size)
-        if (!right.rangeEquals(0, chunk)) return false
-        right.skip(chunk.size.toLong())
-    }
-    return right.exhausted()
 }
 
 /** The original name plus `(2)`…`(100)`. */

@@ -387,20 +387,6 @@ class UploadPlacementTest {
         assertEquals("README (2)", neighbourName("README", 2))
     }
 
-    @Test fun `bytes compare to the end of both streams`() =
-        runBlocking {
-            val large = ByteArray(200_000) { it.toByte() }
-            assertTrue(sameBytes(large.inputStream(), large.copyOf().inputStream()))
-            assertFalse(sameBytes(large.inputStream(), large.copyOf(199_999).inputStream()))
-            assertFalse(
-                sameBytes(
-                    large.inputStream(),
-                    large.copyOf().also { it[150_000] = 0 }.inputStream(),
-                ),
-            )
-            assertTrue(sameBytes(ByteArray(0).inputStream(), ByteArray(0).inputStream()))
-        }
-
     private fun neighbour(name: String) = DavFilePath.of("anna", "/Photos", name)
 
     private suspend fun Cloud.place(

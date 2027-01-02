@@ -1,11 +1,13 @@
 package com.syrok0010.nextgallery.feature.upload
 
-import com.syrok0010.nextgallery.core.network.dav.ContentMatch
 import com.syrok0010.nextgallery.core.network.dav.DavFile
 import com.syrok0010.nextgallery.core.network.dav.FilesDavClient
-import com.syrok0010.nextgallery.core.network.dav.compareSha256
+import com.syrok0010.nextgallery.core.network.dav.VerifiedContent
+import com.syrok0010.nextgallery.core.network.dav.compareVerified
 import com.syrok0010.nextgallery.core.phone.PhoneFiles
+import com.syrok0010.nextgallery.core.phone.PhoneVersion
 import com.syrok0010.nextgallery.core.session.AccountCredentials
+import java.io.IOException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -33,9 +35,35 @@ internal suspend fun matchesUpload(
 ): Boolean {
     val stamp = selection.stamp ?: return false
     val uri = selection.contentUri
-    if (phone.version(uri) != stamp) return false
-    val match = dav.compareSha256(remote, stamp.size) { phone.openOriginal(uri) }
-    return match == ContentMatch.Same &&
-        dav.properties(remote.path) == remote.properties &&
-        phone.version(uri) == stamp
+    if (phone.safeVersion(uri) != stamp) return false
+    // Prefer the descriptor length uploaded by UploadTransfer; MediaColumns.SIZE can be absent or stale.
+    val length = phone.safeOriginalLength(uri)?.takeIf { it >= 0L } ?: stamp.size
+    val match = dav.compareVerified(remote, length) { phone.openOriginal(uri) }
+    return match == VerifiedContent.Same && phone.safeVersion(uri) == stamp
 }
+
+private fun PhoneFiles.safeVersion(uri: String): PhoneVersion? =
+    try {
+        version(uri)
+    } catch (_: IOException) {
+        null
+    } catch (_: SecurityException) {
+        null
+    } catch (_: UnsupportedOperationException) {
+        null
+    } catch (_: IllegalArgumentException) {
+        null
+    }
+
+private fun PhoneFiles.safeOriginalLength(uri: String): Long? =
+    try {
+        originalLength(uri)
+    } catch (_: IOException) {
+        null
+    } catch (_: SecurityException) {
+        null
+    } catch (_: UnsupportedOperationException) {
+        null
+    } catch (_: IllegalArgumentException) {
+        null
+    }
