@@ -15,12 +15,13 @@ import com.syrok0010.nextgallery.core.media.MediaAssetRef
 import com.syrok0010.nextgallery.core.media.MediaId
 import com.syrok0010.nextgallery.core.media.MediaItem
 import com.syrok0010.nextgallery.di.MediaTestContext
+import com.syrok0010.nextgallery.feature.collection.MediaGridConfig
 import com.syrok0010.nextgallery.feature.collection.MediaGridPanel
+import com.syrok0010.nextgallery.feature.collection.MediaGridZoomRange
 import com.syrok0010.nextgallery.feature.collection.MediaSlot
 import com.syrok0010.nextgallery.feature.collection.MediaSlotKey
-import com.syrok0010.nextgallery.feature.collection.ViewerGridHost
+import com.syrok0010.nextgallery.feature.collection.MediaTileFooterText
 import com.syrok0010.nextgallery.feature.collection.rememberViewerTransitionCoordinator
-import com.syrok0010.nextgallery.feature.collection.timelineMediaGridPresentation
 import com.syrok0010.nextgallery.string
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -164,7 +165,50 @@ class TimelineSlotTileTest {
         }
     }
 
-    private fun showSlot(mediaItem: MediaItem?) {
+    @Test
+    fun freeSpaceStyleTileShowsVideoBadgeAndFooterWithoutCopyBadgesOrCopyStateDescription() {
+        val video = mediaItem(isVideo = true).copy(
+            assetRef = MediaAssetRef.LocalFirst(
+                local = MediaAssetRef.LocalContent(
+                    contentUri = "content://media/external/video/media/42",
+                    modifiedAtEpochSeconds = null,
+                    sizeBytes = 12_500_000L,
+                ),
+                remote = MediaAssetRef.MemoriesFile(photoFileId = 42),
+            ),
+        )
+
+        showSlot(
+            mediaItem = video,
+            config = MediaGridConfig(
+                zoomRange = MediaGridZoomRange.UpToFourColumns,
+                grouped = false,
+                showCopyBadges = false,
+                showVideoBadge = true,
+                tileFooter = { MediaTileFooterText(primary = "12.5 MB") },
+            ),
+        )
+
+        composeRule
+            .onNodeWithTag(VIDEO_INDICATOR_TAG, useUnmergedTree = true)
+            .assertIsDisplayed()
+        composeRule
+            .onNodeWithText("12.5 MB", useUnmergedTree = true)
+            .assertIsDisplayed()
+        composeRule
+            .onNodeWithTag(CLOUD_INDICATOR_TAG, useUnmergedTree = true)
+            .assertDoesNotExist()
+        composeRule
+            .onNodeWithTag(LOCAL_INDICATOR_TAG, useUnmergedTree = true)
+            .assertDoesNotExist()
+        val semantics = composeRule
+            .onNodeWithContentDescription("remote.jpg")
+            .fetchSemanticsNode()
+            .config
+        assertFalse(SemanticsProperties.StateDescription in semantics)
+    }
+
+    private fun showSlot(mediaItem: MediaItem?, config: MediaGridConfig = MediaGridConfig()) {
         composeRule.setContent {
             MediaTestContext(items = listOfNotNull(mediaItem)) {
                 MaterialTheme {
@@ -172,11 +216,8 @@ class TimelineSlotTileTest {
                     MediaGridPanel(
                         slots = listOf(slot),
                         emptyContent = {},
-                        host = ViewerGridHost(
-                            rememberViewerTransitionCoordinator(),
-                            selection = null,
-                        ),
-                        presentation = timelineMediaGridPresentation { null },
+                        viewer = rememberViewerTransitionCoordinator(),
+                        config = config,
                     )
                 }
             }

@@ -441,7 +441,7 @@ class MediaGridZoomTest {
                     gapPx = 0f,
                     headerHeightPx = 44f,
                 ),
-                groupingPolicy = TimelineMediaGridGroupingPolicy,
+                grouped = true,
             ),
         )
 
@@ -474,13 +474,40 @@ class MediaGridZoomTest {
                     gapPx = 0f,
                     headerHeightPx = 44f,
                 ),
-                groupingPolicy = TimelineMediaGridGroupingPolicy,
+                grouped = true,
             ),
         )
 
         assertTrue(plan.cells.any { it.fromX < 0f && it.toX >= 0f })
         assertTrue(plan.cells.any { it.fromX >= 720f && it.toX < 720f })
         assertTrue(plan.headers.all { it.item is MediaGridItem.MonthHeader })
+    }
+
+    @Test
+    fun `buildZoomTransitionPlan clamps row zero to viewport top when ungrouped`() {
+        val day = LocalDate.of(2026, 11, 29).toEpochDay().toInt()
+        val slots = (0 until 20).map { slot("u-$it", day, it) }
+
+        val plan = buildZoomTransitionPlan(
+            ZoomTransitionInput(
+                slots = slots,
+                fromLevel = MediaGridZoomLevel.Days3,
+                toLevel = MediaGridZoomLevel.Days4,
+                anchor = MediaGridZoomAnchor(slotIndex = 3, viewportTopPx = 120),
+                viewport = ZoomViewport(
+                    widthPx = 360f,
+                    heightPx = 800f,
+                    horizontalPaddingPx = 0f,
+                    gapPx = 0f,
+                    headerHeightPx = 44f,
+                ),
+                grouped = false,
+            ),
+        )
+
+        assertTrue(plan.headers.isEmpty())
+        val firstRowToY = plan.cells.first { it.toSlot?.mediaId == MediaId("u-0") }.toY
+        assertEquals(0f, firstRowToY, 0.01f)
     }
 
     private class ZoomHarness(
@@ -501,7 +528,7 @@ class MediaGridZoomTest {
             measured = measured,
             scrollToGridItem = { index, offsetPx -> scrolledTo += index to offsetPx },
             zoomRange = zoomRange,
-            groupingPolicyProvider = { TimelineMediaGridGroupingPolicy },
+            groupedProvider = { true },
             initialLevel = initialLevel,
         )
 

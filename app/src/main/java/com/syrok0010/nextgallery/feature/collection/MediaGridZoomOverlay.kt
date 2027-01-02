@@ -93,7 +93,7 @@ internal fun MediaGridZoomOverlay(
                 gapPx = gapPx,
                 headerHeightPx = headerHeightPx,
             ),
-            groupingPolicy = zoomState.groupingPolicy,
+            grouped = zoomState.grouped,
         )
 
         val plan = remember(

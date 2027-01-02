@@ -76,35 +76,55 @@ internal fun rememberMediaActions(
         if (deleteRequest?.plan?.hasCloudCopies == true) value = trashBin.status()
     }
     val delete = rememberDeleteAction(selection, deletions::delete)
-    val actions = buildMediaActions(
-        context = context,
-        transfers = rememberTransferActions(context, askForNotifications),
-        addToAlbum = SelectionAction(
-            icon = painterResource(R.drawable.ic_albums),
-            label = stringResource(R.string.album_add_action),
-        ) { items, onDone ->
-            albums.prepareAddition(items.map { it.mediaId })?.let {
-                albumRequest = PendingAlbumAddition(it, onDone)
-            }
-        },
-        removeFromAlbum = SelectionAction(
-            icon = painterResource(R.drawable.ic_album_remove),
-            label = stringResource(R.string.album_remove_short),
-            isPrimary = true,
-        ) { items, onDone ->
-            items
-                .map { it.mediaId }
-                .takeIf { it.isNotEmpty() }
-                ?.let { removeRequest = PendingAlbumRemoval(it, onDone) }
-        },
-        delete = SelectionAction(
-            icon = rememberVectorPainter(Icons.Default.Delete),
-            label = stringResource(R.string.delete_action),
-            isDestructive = true,
-        ) { items, _ ->
-            deletions.prepare(items.map { it.mediaId })?.let { deleteRequest = it }
-        },
-    )
+    val transfers = rememberTransferActions(context, askForNotifications)
+    val addToAlbumIcon = painterResource(R.drawable.ic_albums)
+    val addToAlbumLabel = stringResource(R.string.album_add_action)
+    val removeFromAlbumIcon = painterResource(R.drawable.ic_album_remove)
+    val removeFromAlbumLabel = stringResource(R.string.album_remove_short)
+    val deleteIcon = rememberVectorPainter(Icons.Default.Delete)
+    val deleteLabel = stringResource(R.string.delete_action)
+    val actions = remember(
+        context,
+        transfers,
+        addToAlbumIcon,
+        addToAlbumLabel,
+        removeFromAlbumIcon,
+        removeFromAlbumLabel,
+        deleteIcon,
+        deleteLabel,
+        albums,
+        deletions,
+    ) {
+        buildMediaActions(
+            context = context,
+            transfers = transfers,
+            addToAlbum = SelectionAction(
+                icon = addToAlbumIcon,
+                label = addToAlbumLabel,
+            ) { items, onDone ->
+                albums.prepareAddition(items.map { it.mediaId })?.let {
+                    albumRequest = PendingAlbumAddition(it, onDone)
+                }
+            },
+            removeFromAlbum = SelectionAction(
+                icon = removeFromAlbumIcon,
+                label = removeFromAlbumLabel,
+                isPrimary = true,
+            ) { items, onDone ->
+                items
+                    .map { it.mediaId }
+                    .takeIf { it.isNotEmpty() }
+                    ?.let { removeRequest = PendingAlbumRemoval(it, onDone) }
+            },
+            delete = SelectionAction(
+                icon = deleteIcon,
+                label = deleteLabel,
+                isDestructive = true,
+            ) { items, _ ->
+                deletions.prepare(items.map { it.mediaId })?.let { deleteRequest = it }
+            },
+        )
+    }
 
     if (context is MediaActionContext.RemoteAlbum) {
         removeRequest?.let { pending ->

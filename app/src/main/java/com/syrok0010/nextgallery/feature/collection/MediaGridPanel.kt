@@ -14,25 +14,50 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import com.syrok0010.nextgallery.core.media.MediaId
 import com.syrok0010.nextgallery.feature.images.MediaImageRequestFactory
 import com.syrok0010.nextgallery.feature.library.ProvideCanonicalMediaLibrary
 import org.koin.compose.koinInject
+
+/** The target and its acknowledgement always belong to the same viewer. */
+internal data class GridRevealRequest(
+    val id: MediaId,
+    private val transition: ViewerTransitionCoordinator,
+) {
+    fun complete() = transition.onTimelineMediaRevealed(id)
+}
+
+internal fun ViewerTransitionCoordinator.revealRequest(): GridRevealRequest? =
+    revealMediaId?.let { GridRevealRequest(it, this) }
+
+internal fun onMediaGridTileTap(
+    id: MediaId,
+    selection: MediaSelection?,
+    viewer: ViewerTransitionCoordinator?,
+) {
+    when {
+        selection != null && selection.active -> selection.toggle(id)
+        viewer != null -> viewer.open(id)
+        selection != null -> selection.select(id)
+    }
+}
 
 @Composable
 internal fun MediaGridPanel(
     slots: List<MediaSlot>,
     emptyContent: @Composable () -> Unit,
-    host: MediaGridHost,
-    presentation: MediaGridPresentation,
+    selection: MediaSelection? = null,
+    viewer: ViewerTransitionCoordinator? = null,
+    config: MediaGridConfig = MediaGridConfig(),
     onViewportObservation: ((MediaViewportObservation) -> Unit)? = null,
     gridState: LazyGridState = rememberLazyGridState(),
 ) {
     val zoomState = rememberMediaGridZoomState(
         slots = slots,
         gridState = gridState,
-        presentation = presentation,
+        config = config,
     )
-    val reveal = host.revealRequest
+    val reveal = viewer?.revealRequest()
     val layout = zoomState.layout
     val settledLevel = zoomState.settledLevel
     val scrollIndicator = rememberMediaScrollIndicatorState(layout = layout, gridState = gridState)
@@ -93,13 +118,14 @@ internal fun MediaGridPanel(
 
     val labels = rememberMediaTileLabels()
     val requests = koinInject<MediaImageRequestFactory>()
-    val tiles = remember(host, zoomState, presentation, labels, requests) {
+    val tiles = remember(selection, viewer, zoomState, config, labels, requests) {
         MediaTileContext(
-            host,
-            zoomState,
-            presentation.tileContentFactory,
-            labels,
-            requests,
+            selection = selection,
+            viewer = viewer,
+            zoom = zoomState,
+            config = config,
+            labels = labels,
+            requestFactory = requests,
         )
     }
 

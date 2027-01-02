@@ -1,6 +1,7 @@
 package com.syrok0010.nextgallery.app.ui
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
@@ -14,6 +15,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -28,17 +30,13 @@ import com.syrok0010.nextgallery.R
 import com.syrok0010.nextgallery.core.media.MediaItem
 import com.syrok0010.nextgallery.core.media.localCopy
 import com.syrok0010.nextgallery.core.ui.rememberDateFormatter
-import com.syrok0010.nextgallery.feature.collection.MediaGridGrouping
-import com.syrok0010.nextgallery.feature.collection.MediaGridGroupingPolicy
+import com.syrok0010.nextgallery.feature.collection.MediaGridConfig
 import com.syrok0010.nextgallery.feature.collection.MediaGridPanel
-import com.syrok0010.nextgallery.feature.collection.MediaGridPresentation
 import com.syrok0010.nextgallery.feature.collection.MediaGridZoomRange
+import com.syrok0010.nextgallery.feature.collection.MediaSelection
 import com.syrok0010.nextgallery.feature.collection.MediaSlot
 import com.syrok0010.nextgallery.feature.collection.MediaSlotKey
-import com.syrok0010.nextgallery.feature.collection.MediaTileContent
-import com.syrok0010.nextgallery.feature.collection.MediaTileContentFactory
-import com.syrok0010.nextgallery.feature.collection.MediaTileMode
-import com.syrok0010.nextgallery.feature.collection.StandaloneGridHost
+import com.syrok0010.nextgallery.feature.collection.MediaTileFooterText
 import com.syrok0010.nextgallery.feature.collection.rememberMediaSelection
 import com.syrok0010.nextgallery.feature.deletion.FreeSpaceSelection
 import com.syrok0010.nextgallery.feature.deletion.FreeSpaceSort
@@ -49,7 +47,6 @@ import com.syrok0010.nextgallery.feature.deletion.mediaIds
 import com.syrok0010.nextgallery.feature.deletion.rememberPhoneDeletionAction
 import com.syrok0010.nextgallery.feature.deletion.sortFreeSpaceCandidates
 import com.syrok0010.nextgallery.feature.library.MediaLibraryIndex
-import java.time.format.DateTimeFormatter
 import java.util.Locale
 import org.koin.compose.koinInject
 
@@ -65,31 +62,28 @@ internal fun FreeSpaceScreen(
     val totalBytes = remember(candidates) { candidates.sumOf { it.localCopy?.sizeBytes ?: 0L } }
     val slots = remember(candidates) { candidates.toFreeSpaceSlots() }
     val selection = rememberMediaSelection()
-    val selectedItems = remember(candidates, selection.selectedIds) {
-        candidates.filter { it.mediaId in selection.selectedIds }
-    }
-    val selected = remember(selectedItems) { FreeSpaceSelection(selectedItems) }
     val delete = rememberPhoneDeletionAction(PhoneDeletionMode.Permanent) { targets ->
         deletion.deleteLocalCopies(targets)
         selection.remove(targets.mediaIds.toSet())
     }
     val dateFormatter = rememberDateFormatter(R.string.free_space_date_pattern)
-    val presentation = remember(dateFormatter, sort) {
-        val grouping = if (sort == FreeSpaceSort.SizeDescending) {
-            MediaGridGrouping.None
-        } else {
-            MediaGridGrouping.Days
-        }
-        MediaGridPresentation(
+    val gridConfig = remember(dateFormatter, sort) {
+        val showDateOnTile = sort == FreeSpaceSort.SizeDescending
+        MediaGridConfig(
             zoomRange = MediaGridZoomRange.UpToFourColumns,
-            groupingPolicy = MediaGridGroupingPolicy { grouping },
-            tileContentFactory = FreeSpaceTileContentFactory(
-                dateFormatter = dateFormatter,
-                showDateOnTile = sort == FreeSpaceSort.SizeDescending,
-            ),
+            grouped = !showDateOnTile,
+            showCopyBadges = false,
+            showVideoBadge = true,
+            tileFooter = { item ->
+                item.localCopy?.let { local ->
+                    MediaTileFooterText(
+                        primary = local.sizeBytes.formatBytes(),
+                        secondary = if (showDateOnTile) item.day.format(dateFormatter) else null,
+                    )
+                }
+            },
         )
     }
-    val allSelected = candidates.isNotEmpty() && candidates.all { selection.isSelected(it.mediaId) }
 
     LibraryScreenScaffold(
         destination = TopLevelDestination.Photos,
@@ -97,24 +91,7 @@ internal fun FreeSpaceScreen(
         title = stringResource(R.string.free_space_title),
         onRefresh = onRefresh,
         titleAction = if (candidates.isNotEmpty()) {
-            {
-                TextButton(
-                    onClick = {
-                        if (allSelected) {
-                            selection.clear()
-                        } else {
-                            selection.replace(candidates.mapTo(linkedSetOf(), MediaItem::mediaId))
-                        }
-                    },
-                    contentPadding = PaddingValues(horizontal = 8.dp),
-                ) {
-                    Text(
-                        stringResource(
-                            if (allSelected) R.string.free_space_clear_all else R.string.free_space_select_all,
-                        ),
-                    )
-                }
-            }
+            { FreeSpaceSelectAllAction(candidates = candidates, selection = selection) }
         } else {
             null
         },
@@ -133,20 +110,62 @@ internal fun FreeSpaceScreen(
                     MediaGridPanel(
                         slots = slots,
                         emptyContent = { FreeSpaceEmptyState() },
-                        host = remember(selection) { StandaloneGridHost(selection) },
-                        presentation = presentation,
+                        selection = selection,
+                        config = gridConfig,
                     )
                 }
             }
-            if (selection.active) {
-                FreeSpaceSelectionBar(
-                    selected = selected,
-                    onCancel = selection::clear,
-                    onConfirm = { delete(freeSpaceDeletionTargets(it)) },
-                )
-            }
+            FreeSpaceSelectionOverlay(
+                candidates = candidates,
+                selection = selection,
+                onConfirm = { delete(freeSpaceDeletionTargets(it)) },
+            )
         }
     }
+}
+
+@Composable
+private fun FreeSpaceSelectAllAction(candidates: List<MediaItem>, selection: MediaSelection) {
+    val allSelected by remember(candidates, selection) {
+        derivedStateOf {
+            candidates.isNotEmpty() && candidates.all { selection.isSelected(it.mediaId) }
+        }
+    }
+    TextButton(
+        onClick = {
+            if (allSelected) {
+                selection.clear()
+            } else {
+                selection.replace(candidates.mapTo(linkedSetOf(), MediaItem::mediaId))
+            }
+        },
+        contentPadding = PaddingValues(horizontal = 8.dp),
+    ) {
+        Text(
+            stringResource(
+                if (allSelected) R.string.free_space_clear_all else R.string.free_space_select_all,
+            ),
+        )
+    }
+}
+
+@Composable
+private fun BoxScope.FreeSpaceSelectionOverlay(
+    candidates: List<MediaItem>,
+    selection: MediaSelection,
+    onConfirm: (List<MediaItem>) -> Unit,
+) {
+    if (!selection.active) return
+    val selected by remember(candidates, selection) {
+        derivedStateOf {
+            FreeSpaceSelection(candidates.filter { selection.isSelected(it.mediaId) })
+        }
+    }
+    FreeSpaceSelectionBar(
+        selected = selected,
+        onCancel = selection::clear,
+        onConfirm = onConfirm,
+    )
 }
 
 @Composable
@@ -160,7 +179,10 @@ private fun FreeSpaceEmptyState() {
                 modifier = Modifier.size(34.dp),
             )
             Spacer(Modifier.size(10.dp))
-            Text(stringResource(R.string.free_space_empty_title), style = MaterialTheme.typography.titleMedium)
+            Text(
+                stringResource(R.string.free_space_empty_title),
+                style = MaterialTheme.typography.titleMedium,
+            )
             Spacer(Modifier.size(4.dp))
             Text(
                 stringResource(R.string.free_space_empty_message),
@@ -168,19 +190,6 @@ private fun FreeSpaceEmptyState() {
                 style = MaterialTheme.typography.bodyMedium,
             )
         }
-    }
-}
-
-private class FreeSpaceTileContentFactory(
-    private val dateFormatter: DateTimeFormatter,
-    private val showDateOnTile: Boolean,
-) : MediaTileContentFactory {
-    override fun create(item: MediaItem, mode: MediaTileMode): MediaTileContent {
-        val local = item.localCopy ?: return MediaTileContent()
-        return MediaTileContent(
-            primaryText = local.sizeBytes.formatBytes(),
-            secondaryText = if (showDateOnTile) item.day.format(dateFormatter) else null,
-        )
     }
 }
 

@@ -49,7 +49,7 @@ internal data class ZoomTransitionInput(
     val toLevel: MediaGridZoomLevel,
     val anchor: MediaGridZoomAnchor,
     val viewport: ZoomViewport,
-    val groupingPolicy: MediaGridGroupingPolicy,
+    val grouped: Boolean = true,
 )
 
 private class LevelSnapshot(
@@ -147,8 +147,8 @@ internal fun buildZoomTransitionPlan(input: ZoomTransitionInput): ZoomTransition
     val toLevel = input.toLevel
     val anchor = input.anchor
     val viewport = input.viewport
-    val fromGrouping = input.groupingPolicy.groupingFor(fromLevel)
-    val toGrouping = input.groupingPolicy.groupingFor(toLevel)
+    val fromGrouping = if (input.grouped) fromLevel.grouping else MediaGridGrouping.None
+    val toGrouping = if (input.grouped) toLevel.grouping else MediaGridGrouping.None
     if (slots.isEmpty() || viewport.widthPx <= 0f || viewport.heightPx <= 0f) {
         return ZoomTransitionPlan(fromLevel, toLevel, 1f, 1f, emptyList(), emptyList())
     }
@@ -279,7 +279,7 @@ private fun buildLevelSnapshot(
 
     val rows = LinkedHashMap<Int, Pair<Float, List<MediaSlot>>>()
     val headers = ArrayList<Pair<MediaGridItem, Float>>()
-    var timelineTopHeaderY: Float? = null
+    var gridTopY: Float? = null
 
     fun rowSlice(secStart: Int, secEnd: Int, rowInSec: Int): List<MediaSlot> {
         val from = secStart + rowInSec * cols
@@ -307,7 +307,7 @@ private fun buildLevelSnapshot(
             val headerY = upY - if (hasHeader) headerHeightPx else 0f
             if (hasHeader) headers += headerItemFor(slots[upSecStart], grouping) to headerY
             if (upSecStart == 0) {
-                if (hasHeader) timelineTopHeaderY = headerY
+                gridTopY = headerY
                 break
             }
             if (hasHeader && headerY <= 0f) break
@@ -326,8 +326,8 @@ private fun buildLevelSnapshot(
         }
     }
 
-    // Walk DOWN from relRow = 0 until past viewport (accounting for any top-of-timeline shift).
-    val topShift = timelineTopHeaderY?.takeIf { it > 0f } ?: 0f
+    // Walk DOWN from relRow = 0 until past viewport (accounting for any top-of-grid shift).
+    val topShift = gridTopY?.takeIf { it > 0f } ?: 0f
     var downSecStart = anchorSecStart
     var downSecEnd = anchorSecEnd
     var downRowInSec = anchorRowInSec

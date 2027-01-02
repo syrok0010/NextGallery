@@ -83,14 +83,12 @@ internal fun MediaCollectionScreen(
                     MediaGridPanel(
                         slots = slots,
                         emptyContent = emptyContent,
-                        host = remember(
-                            transition,
-                            selection,
-                        ) { ViewerGridHost(transition, selection) },
+                        selection = selection,
+                        viewer = transition,
+                        config = remember(tileActivity) {
+                            MediaGridConfig(tileActivity = tileActivity)
+                        },
                         onViewportObservation = onViewportObservation,
-                        presentation = remember(
-                            tileActivity,
-                        ) { timelineMediaGridPresentation(tileActivity) },
                         gridState = gridState,
                     )
                 }
