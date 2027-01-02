@@ -64,7 +64,12 @@ class UploadsDavClient(
             }
             ocMtime(upload.modifiedAtEpochSeconds)?.let { put("X-OC-Mtime", it) }
         }
-        val response = transport.dav(credentials, MOVE, headers) { uploadUrl(upload.id, ".file") }
+        val response = transport.dav(
+            credentials,
+            MOVE,
+            headers,
+            readTimeoutMillis = LONG_DAV_READ_TIMEOUT_MILLIS,
+        ) { uploadUrl(upload.id, ".file") }
         return if (response.code == 404) null else response.writeResult(MOVE, upload.mode)
     }
 

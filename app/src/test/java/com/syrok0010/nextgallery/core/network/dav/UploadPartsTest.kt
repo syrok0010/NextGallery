@@ -119,6 +119,17 @@ class UploadPartsTest {
             }
         }
 
+    @Test fun `cleanup failure after a taken name still reports Conflict`() =
+        runBlocking {
+            Uploads().use { uploads ->
+                uploads.taken = true
+                uploads.failDelete = true
+
+                assertEquals(WriteFileResult.Conflict, uploads.create())
+                assertEquals("DELETE", uploads.calls().last())
+            }
+        }
+
     @Test fun `assembling parts sends X-OC-Mtime on MOVE only for valid timestamps`() =
         runBlocking {
             Uploads().use { uploads ->
@@ -183,6 +194,7 @@ class UploadPartsTest {
         var created: ByteArray? = null
         var taken = false
         var lost = false
+        var failDelete = false
         var beforePut: (Int) -> Unit = {}
         val server = DavFixtureServer(::respond)
         private val lock = Any()
@@ -228,6 +240,7 @@ class UploadPartsTest {
                 }
 
                 "DELETE" -> {
+                    if (failDelete) return@synchronized DavResponseStub(503)
                     parts = null
                     lost = false
                     DavResponseStub(204)

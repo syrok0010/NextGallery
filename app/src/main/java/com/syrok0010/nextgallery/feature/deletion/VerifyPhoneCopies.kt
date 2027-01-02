@@ -21,14 +21,17 @@ internal class VerifyPhoneCopies(private val dav: FilesDavClient, private val ph
         onProgress: (Int) -> Unit,
     ): VerificationResult = withContext(Dispatchers.IO) {
         try {
-            val unchecked = targets.filter { it.requiresVerification && it !in verified }
+            val targetSet = targets.toSet()
+            val retained = verified.filterKeys { it in targetSet }
+            val alreadyVerified = targets.count { it.requiresVerification && it in retained }
+            val unchecked = targets.filter { it.requiresVerification && it !in retained }
             val files = dav.findFiles(unchecked.mapNotNull { it.identity.fileId })
             val checks = unchecked.mapIndexed { index, target ->
                 ensureActive()
-                onProgress(index + 1)
+                onProgress(alreadyVerified + index + 1)
                 checkCopy(target, files[target.identity.fileId])
             }
-            val matches = verified + checks.filterIsInstance<Match>().associate { it.target to it.version }
+            val matches = retained + checks.filterIsInstance<Match>().associate { it.target to it.version }
             val issues = checks.filterIsInstance<Failed>().map { it.issue } + revalidate(matches)
             val rejected = issues.associateBy { it.target }
             VerificationResult.Completed(

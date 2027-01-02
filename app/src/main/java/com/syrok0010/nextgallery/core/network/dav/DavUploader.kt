@@ -84,16 +84,12 @@ internal class DavUploader(
         try {
             source.checkUnchanged()
         } catch (error: IOException) {
-            try {
-                uploads.cancel(upload.id)
-            } catch (_: IOException) {
-                // Cleanup failure must not turn a changed original into a network retry.
-            }
+            cancelQuietly(upload.id)
             throw error
         }
         currentCoroutineContext().ensureActive()
         val result = uploads.finish(upload)
-        if (result !is WriteFileResult.Written) uploads.cancel(upload.id)
+        if (result !is WriteFileResult.Written) cancelQuietly(upload.id)
         return result ?: lostUpload()
     }
 
@@ -123,9 +119,18 @@ internal class DavUploader(
             if (stored[number] == size(number)) continue
             val body = part((number - 1) * partSize, size(number))
             if (!uploads.putPart(upload, number, body)) {
-                uploads.cancel(upload.id)
+                cancelQuietly(upload.id)
                 lostUpload()
             }
+        }
+    }
+
+    private suspend fun cancelQuietly(id: String) {
+        try {
+            uploads.cancel(id)
+        } catch (_: IOException) {
+            // Cleanup failure must not replace Conflict or a changed original with a retry.
+            currentCoroutineContext().ensureActive()
         }
     }
 
