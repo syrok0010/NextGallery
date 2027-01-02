@@ -223,15 +223,16 @@ internal class MediaDeletionRepository(
         return DeletionPreparation.of(mediaIds.distinct().mapNotNull { library[it] })
     }
 
-    fun delete(targets: List<DeletionTarget>) = enqueue(targets, permanent = false)
+    fun delete(targets: List<DeletionTarget>, id: String = UUID.randomUUID().toString()) {
+        enqueue(id, targets, permanent = false)
+    }
 
-    fun deleteLocalCopies(targets: List<DeletionTarget>) =
-        enqueue(targets.filter { it.phoneSource != null }, permanent = true)
+    fun deleteLocalCopies(targets: List<DeletionTarget>, id: String = UUID.randomUUID().toString()) =
+        enqueue(id, targets.filter { it.phoneSource != null }, permanent = true)
 
-    private fun enqueue(targets: List<DeletionTarget>, permanent: Boolean) {
+    private fun enqueue(id: String, targets: List<DeletionTarget>, permanent: Boolean) {
         if (targets.isEmpty()) return
         val catalog = library.current.byId
-        val id = UUID.randomUUID().toString()
         val job = DeletionJob(id, targets.map {
             DeletionItem(it, catalog[it.identity.mediaId]?.displayName ?: it.identity.mediaId.value)
         })

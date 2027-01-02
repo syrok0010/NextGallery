@@ -42,7 +42,6 @@ import com.syrok0010.nextgallery.feature.collection.StandaloneGridHost
 import com.syrok0010.nextgallery.feature.collection.rememberMediaSelection
 import com.syrok0010.nextgallery.feature.deletion.FreeSpaceSelection
 import com.syrok0010.nextgallery.feature.deletion.FreeSpaceSort
-import com.syrok0010.nextgallery.feature.deletion.MediaDeletionRepository
 import com.syrok0010.nextgallery.feature.deletion.PhoneDeletionMode
 import com.syrok0010.nextgallery.feature.deletion.freeSpaceDeletionTargets
 import com.syrok0010.nextgallery.feature.deletion.mediaIds
@@ -57,7 +56,6 @@ import org.koin.compose.koinInject
 internal fun FreeSpaceScreen(
     onRefresh: () -> Unit,
     library: MediaLibraryIndex = koinInject(),
-    deletion: MediaDeletionRepository = koinInject(),
 ) {
     val catalog by library.structures.collectAsStateWithLifecycle(library.current)
     var sort by rememberSaveable { mutableStateOf(FreeSpaceSort.SizeDescending) }
@@ -70,7 +68,6 @@ internal fun FreeSpaceScreen(
     }
     val selected = remember(selectedItems) { FreeSpaceSelection(selectedItems) }
     val delete = rememberPhoneDeletionAction(PhoneDeletionMode.Permanent) { targets ->
-        deletion.deleteLocalCopies(targets)
         selection.remove(targets.mediaIds.toSet())
     }
     val dateFormatter = rememberDateFormatter(R.string.free_space_date_pattern)

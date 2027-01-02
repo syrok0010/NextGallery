@@ -14,6 +14,7 @@ import com.syrok0010.nextgallery.feature.albums.operationState
 import com.syrok0010.nextgallery.feature.deletion.DeletionHistory
 import com.syrok0010.nextgallery.feature.deletion.DeletionItem
 import com.syrok0010.nextgallery.feature.deletion.DeletionStage
+import com.syrok0010.nextgallery.feature.deletion.PhoneDeletion
 import com.syrok0010.nextgallery.feature.download.MediaDownloadSource
 import com.syrok0010.nextgallery.feature.library.LocalLibraryStatus
 import com.syrok0010.nextgallery.feature.library.MediaLibraryIndex
@@ -61,6 +62,7 @@ internal class Operations(
     val uploads: UploadQueue,
     val downloads: MediaDownloadSource,
     val deletions: DeletionHistory,
+    val verification: PhoneDeletion,
     library: MediaLibraryIndex,
     permissions: LocalMediaPermissionCoordinator,
     indexing: Flow<LocalLibraryStatus?>,
@@ -101,9 +103,15 @@ internal class Operations(
         }
     }
 
+    // Confirmation publishes the job before the pending batch disappears. Keep one row per file.
+    private val deletionRows = combine(
+        verification.copyOperations(library.changes.map { it.byId }),
+        deleted,
+    ) { copies, jobs -> (copies + jobs).distinctBy { it.key } }
+
     val rows: Flow<List<Operation>> = combine(
         libraryWork,
-        deleted,
+        deletionRows,
         outgoing,
         incoming,
     ) { work, jobs, sent, received ->

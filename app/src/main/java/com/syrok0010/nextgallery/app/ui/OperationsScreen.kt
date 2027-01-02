@@ -1,5 +1,8 @@
 package com.syrok0010.nextgallery.app.ui
 
+import androidx.compose.runtime.DisposableEffect
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import com.syrok0010.nextgallery.core.operation.OperationState
 import android.text.format.Formatter
 import androidx.compose.animation.AnimatedVisibility
@@ -86,6 +89,9 @@ internal fun OperationsScreen(
     navigator: AppNavigator = koinInject(),
     status: OperationStatus = rememberOperationStatus(),
 ) {
+    val deletion = operations.verification
+    LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { deletion.leaveOperations() }
+    DisposableEffect(deletion) { onDispose(deletion::leaveOperations) }
     val uploads = operations.uploads
     val downloads = operations.downloads
     val rows by operations.rows.collectAsStateWithLifecycle(emptyList())
@@ -155,6 +161,7 @@ internal fun OperationsScreen(
             items(ordered, key = { it.key }) { row ->
                 val modifier = Modifier.animateItem(placementSpec = moveSpec)
                 when (row) {
+                    is CopyOperation -> CopyOperationCard(row, deletion, modifier)
                     is IndexingOperation -> ActivityCard(modifier) {
                         OperationRow(row.state, OperationKind.LocalIndexing, row.title.asString(), row.details.map { it.asString() }, row.progress)
                     }

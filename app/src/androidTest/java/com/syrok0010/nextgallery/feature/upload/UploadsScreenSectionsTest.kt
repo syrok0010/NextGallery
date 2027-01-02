@@ -1,5 +1,12 @@
 package com.syrok0010.nextgallery.feature.upload
 
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.test.hasProgressBarRangeInfo
+import com.syrok0010.nextgallery.feature.deletion.CopyIssue
+import com.syrok0010.nextgallery.feature.deletion.CopyProblem
+import com.syrok0010.nextgallery.feature.deletion.DeletionStep
+import com.syrok0010.nextgallery.feature.deletion.PhoneDeletion
+import com.syrok0010.nextgallery.feature.deletion.VerificationResult
 import com.syrok0010.nextgallery.core.media.MediaIdentity
 import com.syrok0010.nextgallery.feature.deletion.DeletionItem
 import com.syrok0010.nextgallery.feature.deletion.DeletionJob
@@ -186,6 +193,87 @@ class UploadsScreenSectionsTest {
         rule.onNodeWithText(string(R.string.uploads_cancel_all)).assertDoesNotExist()
         rule.onNodeWithText(context.getString(android.R.string.ok)).performClick()
         assertEquals(listOf("first" to id), history.dismissed)
+    }
+
+    private fun target(id: Long) = DeletionTarget(
+        MediaIdentity(MediaId("photo-$id"), "content://media/external/file/$id", id),
+        DeletionScope.PhoneOnly, isVideo = false,
+    )
+
+    @Test fun confirmationAndMismatchesShareAttentionWhileVerificationMovesToInProgress() {
+        val deletion = PhoneDeletion(scope) { _, _, _ ->
+            error("Must wait for the user")
+        }
+        val ok = target(1)
+        val different = CopyIssue(target(2), CopyProblem.Different)
+        val downloads = FakeMediaDownloadSource(
+            jobs = listOf(DownloadJobEntity("a", "lake", 3, "Lake.jpg", null, state = DownloadJobState.Done)),
+        )
+        deletion.start(listOf(ok, different.target)) { false }
+        rule.setContent {
+            MediaTestContext(downloads) {
+                val status = rememberOperationStatus(listOf(deletion))
+                MaterialTheme { TestOperationsScreen(queue, status, deletion = deletion) }
+            }
+        }
+        rule.onNodeWithText(string(R.string.operations_active)).assertIsDisplayed()
+        rule.onNodeWithText(string(R.string.delete_verifying)).assertIsDisplayed()
+        rule.onNode(hasProgressBarRangeInfo(ProgressBarRangeInfo.Indeterminate)).assertExists()
+        rule.onNodeWithText("photo-1").assertIsDisplayed()
+        rule.onNodeWithText("photo-2").assertIsDisplayed()
+        rule.runOnIdle {
+            deletion.onVerificationResult(
+                checkNotNull(deletion.state.value),
+                VerificationResult.Completed(listOf(ok), listOf(different)),
+            )
+            deletion.requestDeletion(checkNotNull(deletion.state.value), canManage = false) { error("Need confirmation") }
+        }
+        val attention = string(R.string.uploads_section_attention)
+        fun heading(count: Int) = context.getString(R.string.transfers_count, attention, count)
+        rule.onNodeWithText(heading(2)).assertIsDisplayed()
+        rule.onNodeWithText(string(R.string.operations_active)).assertDoesNotExist()
+        rule.onNodeWithText(string(R.string.copy_continue)).assertIsDisplayed()
+        rule.onNodeWithText("photo-2").assertIsDisplayed()
+        list().performScrollToNode(hasText(string(R.string.uploads_clear)))
+        rule.onNodeWithText(string(R.string.uploads_clear)).performClick()
+        assertEquals(listOf(different), deletion.issues.value)
+        assertEquals(DeletionStep.AwaitConfirmation, deletion.state.value?.step)
+        rule.onNodeWithText(string(R.string.copy_continue)).performClick()
+        rule.onNodeWithText(heading(1)).assertIsDisplayed()
+        rule.onNodeWithText(string(R.string.operations_active)).assertIsDisplayed()
+        rule.onAllNodesWithText(context.getString(android.R.string.cancel)).assertCountEquals(1)
+        rule.onNodeWithText(string(R.string.copy_skip)).performClick()
+        rule.onNodeWithText(heading(1)).assertDoesNotExist()
+        rule.onNodeWithText(string(R.string.delete_verifying)).assertIsDisplayed()
+        assertEquals(DeletionStep.Verify, deletion.state.value?.step)
+    }
+
+    @Test fun skippingAllMismatchesLeavesTheTransferErrorAndTheOngoingCheck() {
+        val deletion = PhoneDeletion(scope) { _, _, _ ->
+            error("Unexpected deletion")
+        }
+        deletion.start(listOf(target(1), target(2))) { false }
+        deletion.onVerificationResult(checkNotNull(deletion.state.value), VerificationResult.Unavailable)
+        deletion.start(listOf(target(3))) { false }
+        val downloads = FakeMediaDownloadSource(
+            jobs = listOf(DownloadJobEntity("a", "lake", 4, "Lake.jpg", null,
+                state = DownloadJobState.Failed, problem = DownloadProblem.Network)),
+        )
+        rule.setContent {
+            MediaTestContext(downloads) {
+                val status = rememberOperationStatus(listOf(deletion))
+                MaterialTheme { TestOperationsScreen(queue, status, deletion = deletion) }
+            }
+        }
+        val heading = context.getString(R.string.transfers_count, string(R.string.uploads_section_attention), 3)
+        rule.onNodeWithText(heading).assertIsDisplayed()
+        rule.onNodeWithText(string(R.string.copy_skip_all)).performClick()
+        rule.onNodeWithText(heading).assertDoesNotExist()
+        rule.onNodeWithText("Lake.jpg").assertIsDisplayed()
+        rule.onNodeWithText(string(R.string.delete_verifying)).assertIsDisplayed()
+        rule.onAllNodesWithText(context.getString(android.R.string.cancel)).assertCountEquals(1)
+        assertEquals(DeletionStep.Verify, deletion.state.value?.step)
+        assertEquals(emptyList<CopyIssue>(), deletion.issues.value)
     }
 
     @Test fun simultaneousTransfersShowBothDirectionsAndDispatchDownloadActions() = runBlocking {

@@ -1,5 +1,6 @@
 package com.syrok0010.nextgallery.feature.upload
 
+import com.syrok0010.nextgallery.feature.deletion.PhoneDeletion
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import com.syrok0010.nextgallery.app.ui.OperationStatus
@@ -38,16 +39,18 @@ internal fun TestOperationsScreen(
     additions: Flow<AlbumAdditionState> = remember { flowOf(AlbumAdditionState.Idle) },
     removals: Flow<AlbumRemovalState> = remember { flowOf(AlbumRemovalState.Idle) },
     deletions: DeletionHistory = remember { TestDeletionHistory() },
+    deletion: PhoneDeletion = koinInject(),
 ) {
     val downloads = koinInject<MediaDownloadSource>()
     val library = koinInject<MediaLibraryIndex>()
     val permissions = koinInject<LocalMediaPermissionCoordinator>()
     val operations =
-        remember(queue, downloads, deletions, library, permissions, indexing, additions, removals) {
+        remember(queue, downloads, deletions, deletion, library, permissions, indexing, additions, removals) {
             Operations(
                 queue,
                 downloads,
                 deletions,
+                deletion,
                 library,
                 permissions,
                 indexing,

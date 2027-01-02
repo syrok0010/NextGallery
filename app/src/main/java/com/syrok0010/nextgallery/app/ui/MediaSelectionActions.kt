@@ -26,6 +26,7 @@ import com.syrok0010.nextgallery.feature.deletion.DeletionPreparation
 import com.syrok0010.nextgallery.feature.deletion.DeletionTarget
 import com.syrok0010.nextgallery.feature.deletion.MediaDeletionRepository
 import com.syrok0010.nextgallery.feature.deletion.NextcloudTrashBin
+import com.syrok0010.nextgallery.feature.deletion.PhoneDeletion
 import com.syrok0010.nextgallery.feature.deletion.PhoneDeletionMode
 import com.syrok0010.nextgallery.feature.deletion.mediaIds
 import com.syrok0010.nextgallery.feature.deletion.rememberPhoneDeletionAction
@@ -75,7 +76,7 @@ internal fun rememberMediaActions(
         value = CloudTrashStatus.Checking
         if (deleteRequest?.plan?.hasCloudCopies == true) value = trashBin.status()
     }
-    val delete = rememberDeleteAction(selection, deletions::delete)
+    val delete = rememberDeleteAction(selection)
     val actions = buildMediaActions(
         context = context,
         transfers = rememberTransferActions(context, askForNotifications),
@@ -183,10 +184,9 @@ internal fun rememberMediaActions(
 @Composable
 internal fun rememberDeleteAction(
     selection: MediaSelection,
-    onConfirmed: (List<DeletionTarget>) -> Unit,
+    deletion: PhoneDeletion = koinInject(),
 ): (List<DeletionTarget>) -> Unit =
-    rememberPhoneDeletionAction(PhoneDeletionMode.Trash) { targets ->
-        onConfirmed(targets)
+    rememberPhoneDeletionAction(PhoneDeletionMode.Trash, deletion) { targets ->
         selection.removeAndExitIfEmpty(targets.mediaIds.toSet())
     }
 

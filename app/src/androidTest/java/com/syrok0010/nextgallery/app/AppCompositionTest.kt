@@ -25,6 +25,7 @@ import com.syrok0010.nextgallery.feature.albums.Albums
 import com.syrok0010.nextgallery.feature.albums.AlbumsViewModel
 import com.syrok0010.nextgallery.feature.auth.LoginViewModel
 import com.syrok0010.nextgallery.feature.deletion.MediaDeletionRepository
+import com.syrok0010.nextgallery.feature.deletion.PhoneDeletion
 import com.syrok0010.nextgallery.feature.download.MediaDownloadRepository
 import com.syrok0010.nextgallery.feature.images.MediaImageRequestFactory
 import com.syrok0010.nextgallery.feature.images.ThumbnailBatchLoader
@@ -93,7 +94,8 @@ class AppCompositionTest {
                     val queue = scope.get<UploadQueue>()
                     assertSame(queue, scope.get<Operations>().uploads)
                     val sources = scope.getAll<OperationStatusSource>()
-                    assertEquals(5, sources.size)
+                    assertEquals(6, sources.size)
+                    assertTrue(sources.any { it === scope.get<PhoneDeletion>() })
                     assertTrue(sources.any { it === queue })
                     assertTrue(sources.any { it === scope.get<MediaDownloadRepository>() })
                     assertTrue(sources.any { it === scope.get<Albums>() })

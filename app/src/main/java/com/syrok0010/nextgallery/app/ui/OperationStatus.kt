@@ -138,7 +138,7 @@ internal class OperationStatus(
 
 private val OperationKind.priority: Int
     get() = when (this) {
-        OperationKind.Delete -> 0
+        OperationKind.VerifyCopies, OperationKind.CopyIssues, OperationKind.Delete -> 0
         OperationKind.Upload -> 1
         OperationKind.Download -> 2
         OperationKind.AddToAlbum -> 3
@@ -152,7 +152,7 @@ private fun OperationKind.toTileOperation(): MediaTileOperation? =
         OperationKind.Download -> MediaTileOperation.Download
         OperationKind.AddToAlbum -> MediaTileOperation.AddToAlbum
         OperationKind.RemoveFromAlbum -> MediaTileOperation.RemoveFromAlbum
-        OperationKind.Delete -> MediaTileOperation.Delete
+        OperationKind.VerifyCopies, OperationKind.CopyIssues, OperationKind.Delete -> MediaTileOperation.Delete
         OperationKind.LocalIndexing -> null
     }
 

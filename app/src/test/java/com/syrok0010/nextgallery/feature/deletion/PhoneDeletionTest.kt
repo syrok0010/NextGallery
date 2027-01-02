@@ -2,14 +2,22 @@ package com.syrok0010.nextgallery.feature.deletion
 
 import com.syrok0010.nextgallery.core.media.MediaId
 import com.syrok0010.nextgallery.core.media.MediaIdentity
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancel
 import kotlinx.serialization.json.Json
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
 
 class PhoneDeletionTest {
     private val confirmed = mutableListOf<List<DeletionTarget>>()
-    private val notices = mutableListOf<DeletionNotice>()
+    private val scope = CoroutineScope(Dispatchers.Unconfined)
+
+    @After fun close() {
+        scope.cancel()
+    }
     private val cloud =
         DeletionTarget(
             MediaIdentity(MediaId("cloud"), fileId = 42),
@@ -25,7 +33,11 @@ class PhoneDeletionTest {
         )
 
     private fun deletion(restored: PendingDeletion? = null) =
-        PhoneDeletion(restored, onNotice = notices::add, onConfirmed = confirmed::add)
+        PhoneDeletion(
+            scope,
+        ) { _, targets, _ -> confirmed.add(targets) }.apply {
+            if (restored != null) restore(restored)
+        }
 
     @Test fun cloudOnlyBypassesAccessAndMediaStore() {
         val deletion = deletion()
@@ -104,6 +116,42 @@ class PhoneDeletionTest {
             it.copy(identity = it.identity.copy(fileId = id.toLong()))
         }
 
+    @Test fun excludedCopyCannotReturnThroughALateResultOrAnAndroidConfirmation() {
+        val deletion = deletion()
+        val files = listOf(paired(1), paired(2), paired(3))
+        deletion.start(files) { false }
+        val original = checkNotNull(deletion.state.value)
+        original.report(CopyCheck.Checking(files[1]))
+        deletion.exclude(original, files[1])
+        deletion.onVerificationResult(original, VerificationResult.Completed(files))
+        val current = checkNotNull(deletion.state.value)
+        assertEquals(DeletionStep.Verify, current.step)
+        assertEquals(listOf(files.first(), files.last()), current.current)
+        deletion.onVerificationResult(current, VerificationResult.Completed(current.current))
+        deletion.requestDeletion(
+            checkNotNull(deletion.state.value),
+        ) { assertEquals(current.current, it) }
+        deletion.onDeletionResult(true)
+        assertEquals(current.current, confirmed.single())
+    }
+
+    @Test fun reportsFromAPreviousBatchCannotChangeTheRestartedVerification() {
+        val deletion = deletion()
+        val files = listOf(paired(1), paired(2))
+        deletion.start(files) { false }
+        val original = checkNotNull(deletion.state.value)
+        val issue = CopyIssue(files.first(), CopyProblem.Different)
+        original.report(CopyCheck.Failed(issue))
+        deletion.skip(issue)
+        original.report(CopyCheck.Checking(files.last()))
+        val active = checkNotNull(deletion.state.value)
+        assertEquals(files.takeLast(1), active.current)
+        assertEquals(emptyMap<DeletionTarget, CopyCheck>(), active.checks.value)
+        assertNull(deletion.operations.value.single().progress)
+        deletion.cancel()
+        assertNull(deletion.state.value)
+    }
+
     @Test fun verificationAfterSettingsOnlyLaunchesTheAcceptedCopies() {
         val deletion = deletion()
         val accepted = listOf(paired(1), cloud)
@@ -116,7 +164,7 @@ class PhoneDeletionTest {
             batch,
             VerificationResult.Completed(
                 accepted,
-                listOf(CopyIssue(paired(2), CopyProblem.Redacted)),
+                listOf(CopyIssue(batch.current.last(), CopyProblem.Redacted)),
             ),
         )
         val checked = checkNotNull(deletion.state.value)
@@ -125,7 +173,7 @@ class PhoneDeletionTest {
         assertEquals(0, confirmed.size)
         deletion.onDeletionResult(true)
         assertEquals(accepted, confirmed.single())
-        assertEquals(listOf(DeletionNotice.Skipped(SkippedCopies(1, redacted = 1))), notices)
+        assertEquals(CopyProblem.Redacted, deletion.issues.value.single().problem)
         assertNull(deletion.state.value)
     }
 
@@ -157,7 +205,7 @@ class PhoneDeletionTest {
             ),
         )
         assertEquals(listOf(cloud), confirmed.single())
-        assertEquals(listOf(DeletionNotice.Skipped(SkippedCopies(1))), notices)
+        assertEquals(CopyProblem.Unverified, deletion.issues.value.single().problem)
         assertNull(deletion.state.value)
     }
 
@@ -175,41 +223,74 @@ class PhoneDeletionTest {
             checkNotNull(deletion.state.value),
             VerificationResult.Unavailable,
         )
-        assertEquals(listOf(DeletionNotice.VerificationUnavailable), notices)
+        assertEquals(CopyProblem.Offline, deletion.issues.value.last().problem)
         assertNull(deletion.state.value)
     }
 
-    @Test fun reportsAllSkippedCopiesOnceEvenAfterRestoringTheSystemRequest() {
-        val targets = List(MAX_MEDIASTORE_REQUEST + 1) { paired(it + 1) }
+    @Test fun approvalAfterNavigationRequiresFreshVerificationAndCannotLaunchAfterLeaving() {
         val deletion = deletion()
+        val targets = listOf(paired(1))
         deletion.start(targets) { false }
-        val first = checkNotNull(deletion.state.value)
-        val accepted = first.current.drop(1)
+        repeat(3) { index ->
+            val batch = checkNotNull(deletion.state.value)
+            assertEquals(DeletionStep.Verify, batch.step)
+            deletion.onVerificationResult(batch, VerificationResult.Completed(targets))
+            if (index == 1) deletion.leaveOperations()
+            deletion.requestDeletion(checkNotNull(deletion.state.value), canManage = false) {
+                assertEquals(2, index)
+            }
+            if (index < 2) {
+                assertEquals(DeletionStep.AwaitConfirmation, deletion.state.value?.step)
+                deletion.continueDeletion()
+            }
+        }
+        assertEquals(DeletionStep.WaitingForDeletion, deletion.state.value?.step)
+        deletion.onDeletionResult(true)
+        assertEquals(targets, confirmed.single())
+    }
+
+    @Test fun skippingLastPairDoesNotAllowASurprisePromptForTheUnpairedRemainder() {
+        val deletion = deletion()
+        val pair = paired(1)
+        val local = phone(2)
+        deletion.start(listOf(pair, local)) { false }
         deletion.onVerificationResult(
-            first,
+            checkNotNull(deletion.state.value),
             VerificationResult.Completed(
-                accepted,
-                listOf(CopyIssue(first.current.first(), CopyProblem.Redacted)),
+                listOf(local),
+                listOf(CopyIssue(pair, CopyProblem.Unverified)),
             ),
         )
-        deletion.requestDeletion(checkNotNull(deletion.state.value)) {}
-        val saved = Json.encodeToString(checkNotNull(deletion.state.value))
-        val restored =
-            deletion(Json.decodeFromString<PendingDeletion>(saved))
-        restored.onDeletionResult(true)
-        assertEquals(0, notices.size)
-        val last = checkNotNull(restored.state.value)
-        assertEquals(targets.takeLast(1), last.current)
-        restored.onVerificationResult(
-            last,
-            VerificationResult.Completed(
-                emptyList(),
-                listOf(CopyIssue(last.current.single(), CopyProblem.Unverified)),
-            ),
+        deletion.requestDeletion(checkNotNull(deletion.state.value), canManage = false) {
+            error("Unexpected launch")
+        }
+        assertEquals(DeletionStep.AwaitConfirmation, deletion.state.value?.step)
+        deletion.continueDeletion()
+        deletion.requestDeletion(checkNotNull(deletion.state.value), canManage = false) {
+            assertEquals(listOf(local), it)
+        }
+        deletion.onDeletionResult(true)
+        assertEquals(listOf(local), confirmed.single())
+        deletion.consumeAll()
+        assertEquals(pair, deletion.issues.value.single().target)
+        deletion.skipAll()
+        assertEquals(emptyList<CopyIssue>(), deletion.issues.value)
+    }
+
+    @Test fun backgroundCompletionWaitsEvenWithAccess() {
+        val deletion = deletion()
+        val targets = listOf(paired(1))
+        deletion.start(targets) { false }
+        deletion.onVerificationResult(
+            checkNotNull(deletion.state.value),
+            VerificationResult.Completed(targets),
         )
-        assertEquals(accepted, confirmed.single())
-        assertEquals(listOf(DeletionNotice.Skipped(SkippedCopies(2, redacted = 1))), notices)
-        assertNull(restored.state.value)
+        deletion.requestDeletion(checkNotNull(deletion.state.value), foreground = false) {
+            error("Background launch")
+        }
+        assertEquals(DeletionStep.AwaitConfirmation, deletion.state.value?.step)
+        deletion.cancel()
+        assertNull(deletion.state.value)
     }
 
     @Test fun skippedPhoneBatchConfirmsOnlyTheCloudTargetsBeforeVerifyingTheNextBatch() {
@@ -235,6 +316,6 @@ class PhoneDeletionTest {
         deletion.onVerificationResult(next, VerificationResult.Unavailable)
         assertNull(deletion.state.value)
         assertEquals(listOf(cloud), confirmed.single())
-        assertEquals(listOf(DeletionNotice.VerificationUnavailable), notices)
+        assertEquals(CopyProblem.Offline, deletion.issues.value.last().problem)
     }
 }
