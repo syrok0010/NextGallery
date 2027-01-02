@@ -56,7 +56,9 @@ class TimelineCacheRepository(
             )
 
             if (invalidatedDayIds.isNotEmpty()) {
-                timelineDao.deleteLoadedDays(invalidatedDayIds)
+                invalidatedDayIds.chunked(500).forEach { dayIds ->
+                    timelineDao.deleteLoadedDays(dayIds)
+                }
             }
 
             val itemsByDay = snapshot.items.groupBy { it.dayId }

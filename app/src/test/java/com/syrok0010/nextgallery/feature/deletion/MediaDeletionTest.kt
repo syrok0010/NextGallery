@@ -481,6 +481,45 @@ class MediaDeletionTest {
         }
     }
 
+    @Test fun `cloud deletion batches identity forget once after remote updates`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val events = mutableListOf<String>()
+            val delegate = InMemoryMediaIdentityRegistry()
+            val trackingIdentities = object : com.syrok0010.nextgallery.core.media.MediaIdentityRegistry by delegate {
+                override suspend fun forget(sources: Collection<MediaSourceIdentity>) {
+                    events += "forget:${sources.size}"
+                    delegate.forget(sources)
+                }
+            }
+            val updates = object : DeletionUpdates {
+                override suspend fun removeLocalCopies(uris: Set<String>) = Unit
+                override suspend fun removeRemoteCopies(fileIds: Set<Long>) {
+                    events += "removeRemote:${fileIds.sorted()}"
+                }
+                override fun refreshLocal() = Unit
+            }
+            val repository = MediaDeletionRepository(
+                SessionStore(
+                    FixedCredentials(AccountCredentials("https://cloud.example", "anna", "password", "anna")),
+                ).requireCredentials(),
+                MediaLibraryStore(),
+                CloudTrash { _, fileId -> fileId != 3L },
+                trackingIdentities,
+                { it },
+                scope,
+                updates,
+            )
+
+            repository.delete(listOf(cloudTarget(1), cloudTarget(2), cloudTarget(3), cloudTarget(4)))
+
+            withTimeout(5_000) { repository.state.first { it.running == null } }
+            assertEquals(listOf("removeRemote:[1, 2, 4]", "forget:3"), events)
+        } finally {
+            scope.cancel()
+        }
+    }
+
 
     private fun resourceName(text: com.syrok0010.nextgallery.core.ui.UiText): String {
         val id = (text as com.syrok0010.nextgallery.core.ui.UiText.Resource).id

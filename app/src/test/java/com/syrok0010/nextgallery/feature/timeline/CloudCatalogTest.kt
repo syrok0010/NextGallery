@@ -118,6 +118,40 @@ class CloudCatalogTest {
         assertSame(server, after.library.findByRemoteFileId(1L))
     }
 
+    @Test fun `uploaded file stops being retained once Memories indexes it and can leave on external deletion`() = runTest {
+        val phone = mediaItem(42L, 10).copy(
+            mediaId = MediaId("phone"),
+            etag = null,
+            assetRef = MediaAssetRef.LocalContent("content://phone", 1, 1),
+        )
+        val indexed = mediaItem(42L, 10).copy(mediaId = MediaId("phone"), etag = "from-server")
+        val source = Source()
+        source.details = emptyList()
+        val catalog = workflow(source)
+        runCurrent()
+        library.replaceLocal(listOf(phone))
+        library.recordUpload("content://phone", 42L)
+        assertEquals(42L, library.current.byId[MediaId("phone")]?.remoteFileId)
+
+        // Before Memories indexes the file, a refresh keeps the pending upload copy.
+        catalog.refresh()
+        runCurrent()
+        assertEquals(42L, library.current.byId[MediaId("phone")]?.remoteFileId)
+
+        // Once Memories indexes the file, the server metadata replaces it and pending retention ends.
+        source.details = listOf(indexed)
+        catalog.refresh()
+        runCurrent()
+        assertEquals("from-server", library.findByRemoteFileId(42L)?.etag)
+
+        // If the copy is later deleted outside the app, refresh drops the ghost cloud reference.
+        source.details = emptyList()
+        catalog.refresh()
+        runCurrent()
+        assertNull(library.findByRemoteFileId(42L))
+        assertTrue(library.current.byId[MediaId("phone")]?.assetRef is MediaAssetRef.LocalContent)
+    }
+
     @Test fun `refresh keeps the visible day while loading and on error until details replace it`() = runTest {
         val source = Source()
         val workflow = workflow(source)

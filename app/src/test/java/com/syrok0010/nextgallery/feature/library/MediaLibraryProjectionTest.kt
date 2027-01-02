@@ -5,6 +5,8 @@ import com.syrok0010.nextgallery.core.media.MediaId
 import com.syrok0010.nextgallery.core.media.MediaIdentityBindings
 import com.syrok0010.nextgallery.core.network.memories.MemoriesPhotoDto
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotSame
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -66,5 +68,46 @@ class MediaLibraryProjectionTest {
         )
         assertTrue(library.timelineItems().isEmpty())
         assertEquals(remote, library.byId[remote.mediaId])
+    }
+
+    @Test fun `reprojection with unchanged structure reuses MediaLibraryStructure reference`() {
+        val first = MediaLibraryProjection.project(
+            listOf(local),
+            mapOf(42L to remote),
+            listOf(42L),
+            bindings,
+        )
+        val second = MediaLibraryProjection.project(
+            listOf(local),
+            mapOf(42L to remote.copy(etag = "updated", isFavorite = true)),
+            listOf(42L),
+            bindings,
+            previous = first,
+        )
+        assertSame(first.structure, second.structure)
+        assertEquals("updated", second.byId[remote.mediaId]?.etag)
+    }
+
+    @Test fun `cloud-only day additions keep localItems reference unchanged`() {
+        val first = MediaLibraryProjection.project(
+            listOf(local),
+            mapOf(42L to remote),
+            listOf(42L),
+            bindings,
+        )
+        val extraCloud = remote.copy(
+            mediaId = MediaId("cloud-only"),
+            dayId = 18,
+            assetRef = MediaAssetRef.MemoriesFile(99),
+        )
+        val second = MediaLibraryProjection.project(
+            listOf(local),
+            mapOf(42L to remote, 99L to extraCloud),
+            listOf(42L, 99L),
+            bindings,
+            previous = first,
+        )
+        assertNotSame(first.structure, second.structure)
+        assertSame(first.localItems, second.localItems)
     }
 }

@@ -23,6 +23,8 @@ internal interface MediaLibraryIndex {
     val localStatus: StateFlow<LocalLibraryStatus>
 
     val structures: Flow<CanonicalMediaLibrary>
+    val localItems: Flow<List<MediaItem>>
+        get() = structures.map { it.localItems }.distinctUntilChanged { a, b -> a === b }
 
     fun observe(id: MediaId): Flow<MediaItem?> = changes.map { it.byId[id] }.distinctUntilChanged()
 
