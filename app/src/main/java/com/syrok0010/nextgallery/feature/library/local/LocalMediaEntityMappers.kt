@@ -1,6 +1,5 @@
 package com.syrok0010.nextgallery.feature.library.local
 
-import com.syrok0010.nextgallery.core.database.IdentifiedLocalMedia
 import com.syrok0010.nextgallery.core.database.LocalMediaEntity
 import com.syrok0010.nextgallery.core.media.MediaAssetRef
 import com.syrok0010.nextgallery.core.media.MediaId
@@ -28,22 +27,22 @@ fun MediaItem.toLocalMediaEntity(): LocalMediaEntity {
     )
 }
 
-fun IdentifiedLocalMedia.toMediaItem(): MediaItem =
+fun LocalMediaEntity.toMediaItem(mediaId: MediaId): MediaItem =
     LocalMediaProjectionItem(
-        mediaId = MediaId(mediaId),
-        contentUri = media.contentUri,
-        displayName = media.displayName,
-        mimeType = media.mimeType,
-        width = media.width,
-        height = media.height,
-        takenAtEpochSeconds = media.takenAtEpochSeconds,
-        dayId = media.dayId,
-        modifiedAtEpochSeconds = media.modifiedAtEpochSeconds,
-        sizeBytes = media.sizeBytes,
-        isVideo = media.isVideo,
-        videoDurationSeconds = media.videoDurationSeconds,
-        auid = media.auid,
-        buid = media.buid,
-        volumeName = media.volumeName,
-        relativePath = media.relativePath,
+        mediaId = mediaId,
+        contentUri = contentUri,
+        displayName = displayName,
+        mimeType = mimeType,
+        width = width,
+        height = height,
+        takenAtEpochSeconds = takenAtEpochSeconds,
+        dayId = dayId,
+        modifiedAtEpochSeconds = modifiedAtEpochSeconds,
+        sizeBytes = sizeBytes,
+        isVideo = isVideo,
+        videoDurationSeconds = videoDurationSeconds,
+        auid = auid,
+        buid = buid,
+        volumeName = volumeName,
+        relativePath = relativePath,
     ).toMediaItem()

@@ -1,6 +1,5 @@
 package com.syrok0010.nextgallery.feature.timeline.persistence
 
-import com.syrok0010.nextgallery.core.database.IdentifiedMemoriesMedia
 import com.syrok0010.nextgallery.core.database.MemoriesCacheMetadataEntity
 import com.syrok0010.nextgallery.core.database.MemoriesMediaEntity
 import com.syrok0010.nextgallery.core.database.TimelineDayEntity
@@ -76,24 +75,24 @@ fun MediaItem.toMemoriesMediaEntity(): MemoriesMediaEntity {
     )
 }
 
-fun IdentifiedMemoriesMedia.toMediaItem(): MediaItem =
+fun MemoriesMediaEntity.toMediaItem(mediaId: MediaId): MediaItem =
     MediaItem(
-        mediaId = MediaId(mediaId),
-        dayId = media.dayId,
-        displayName = media.displayName,
-        mimeType = media.mimeType,
-        width = media.width,
-        height = media.height,
-        etag = media.etag,
-        indexedAtEpochSeconds = media.indexedAtEpochSeconds,
-        livePhotoId = media.livePhotoId,
-        auid = media.auid,
-        buid = media.buid,
-        sharedBy = media.sharedBy,
-        takenAtEpochSeconds = media.takenAtEpochSeconds,
-        isVideo = media.isVideo,
-        videoDurationSeconds = media.videoDurationSeconds,
-        isFavorite = media.isFavorite,
-        isHidden = media.isHidden,
-        assetRef = MediaAssetRef.MemoriesFile(photoFileId = media.fileId),
+        mediaId = mediaId,
+        dayId = dayId,
+        displayName = displayName,
+        mimeType = mimeType,
+        width = width,
+        height = height,
+        etag = etag,
+        indexedAtEpochSeconds = indexedAtEpochSeconds,
+        livePhotoId = livePhotoId,
+        auid = auid,
+        buid = buid,
+        sharedBy = sharedBy,
+        takenAtEpochSeconds = takenAtEpochSeconds,
+        isVideo = isVideo,
+        videoDurationSeconds = videoDurationSeconds,
+        isFavorite = isFavorite,
+        isHidden = isHidden,
+        assetRef = MediaAssetRef.MemoriesFile(photoFileId = fileId),
     )

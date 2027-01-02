@@ -7,6 +7,10 @@ import androidx.room.Query
 import androidx.room.Update
 import com.syrok0010.nextgallery.core.media.MediaSourceIdentity
 
+data class LocalMediaIdRow(val localUri: String, val mediaId: String)
+
+data class RemoteMediaIdRow(val fileId: Long, val mediaId: String)
+
 @Dao
 interface MediaIdentityDao {
     @Query("SELECT * FROM media_identities WHERE localUri IN (:uris)")
@@ -17,6 +21,12 @@ interface MediaIdentityDao {
 
     @Query("SELECT * FROM media_identities WHERE mediaId IN (:mediaIds)")
     suspend fun byMediaIds(mediaIds: Collection<String>): List<MediaIdentityEntity>
+
+    @Query("SELECT localUri, mediaId FROM media_identities WHERE localUri IS NOT NULL")
+    suspend fun allLocalMediaIds(): List<LocalMediaIdRow>
+
+    @Query("SELECT fileId, mediaId FROM media_identities WHERE fileId IS NOT NULL")
+    suspend fun allRemoteMediaIds(): List<RemoteMediaIdRow>
 
     @Query("SELECT * FROM media_identities WHERE localAuid IN (:values) OR remoteAuid IN (:values)")
     suspend fun byAuid(values: Collection<String>): List<MediaIdentityEntity>
@@ -54,15 +64,6 @@ interface MediaIdentityDao {
 
     @Query("DELETE FROM media_identities WHERE mediaId IN (:mediaIds)")
     suspend fun delete(mediaIds: Collection<String>)
-
-    @Query("SELECT * FROM media_identity_conflicts")
-    suspend fun conflicts(): List<MediaIdentityConflictEntity>
-
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun upsertConflicts(entities: List<MediaIdentityConflictEntity>)
-
-    @Query("DELETE FROM media_identity_conflicts WHERE source = :source AND sourceKey IN (:keys)")
-    suspend fun deleteConflicts(source: MediaSourceKind, keys: Collection<String>)
 
     @Query("DELETE FROM media_identities WHERE localUri IN (:uris) AND fileId IS NULL")
     suspend fun deleteLocalOnly(uris: Collection<String>)

@@ -47,6 +47,7 @@ import mockwebserver3.MockResponse
 class VanishedSourceAliasesTest {
     private val context = ApplicationProvider.getApplicationContext<Context>()
     private lateinit var database: NextGalleryDatabase
+    private lateinit var identityDatabase: MediaIdentityDatabase
     private lateinit var registry: RoomMediaIdentityRegistry
     private lateinit var localProjection: LocalMediaProjectionRepository
     private lateinit var cloudCache: TimelineCacheRepository
@@ -60,13 +61,16 @@ class VanishedSourceAliasesTest {
     @Before
     fun setUp() {
         context.deleteDatabase(DATABASE_NAME)
+        context.deleteDatabase(IDENTITY_DATABASE_NAME)
         openDatabase()
     }
 
     @After
     fun tearDown() {
         database.close()
+        identityDatabase.close()
         context.deleteDatabase(DATABASE_NAME)
+        context.deleteDatabase(IDENTITY_DATABASE_NAME)
     }
 
     @Test
@@ -298,13 +302,14 @@ class VanishedSourceAliasesTest {
         val unchangedBuid = aliases.filter { it.kind == MediaAliasKind.Buid }.toSet()
 
         val movedAliases = unchangedBuid + MediaAlias(MediaAliasKind.Auid, "moved-auid")
-        assertEquals(id, resolve(remote, movedAliases))
+        val movedResult = registry.resolve(listOf(MediaIdentityCandidate(remote, aliases = movedAliases)))
+        assertEquals(id, movedResult.mediaIds.getValue(remote))
         val moved = item(remote, id).copy(dayId = DAY + 1, auid = "moved-auid")
         cloudCache.saveDayDetails(listOf(moved), setOf(DAY + 1))
 
         assertEquals(movedAliases, storedAliases(remote))
         assertEquals(listOf(moved), cloudCache.loadTimelineSnapshot(credentials)?.items)
-        assertTrue(registry.conflicts().isEmpty())
+        assertTrue(movedResult.conflicts.isEmpty())
     }
 
     @Test
@@ -342,7 +347,7 @@ class VanishedSourceAliasesTest {
     }
 
     private suspend fun storedAliases(source: MediaSourceIdentity): Set<MediaAlias> {
-        val entity = checkNotNull(database.mediaIdentityDao().find(source))
+        val entity = checkNotNull(identityDatabase.mediaIdentityDao().find(source))
         return entity.record().aliasesFor(source)
     }
 
@@ -379,10 +384,10 @@ class VanishedSourceAliasesTest {
     private suspend fun assertAliasesRetired(id: MediaId) {
         aliases.forEach { alias ->
             val owners = when (alias.kind) {
-                MediaAliasKind.Auid -> database.mediaIdentityDao().byAuid(listOf(alias.value))
-                MediaAliasKind.Buid -> database.mediaIdentityDao().byBuid(listOf(alias.value))
+                MediaAliasKind.Auid -> identityDatabase.mediaIdentityDao().byAuid(listOf(alias.value))
+                MediaAliasKind.Buid -> identityDatabase.mediaIdentityDao().byBuid(listOf(alias.value))
             }
-            assertTrue(owners.none { it.identity.mediaId == id })
+            assertTrue(owners.none { it.mediaId == id.value })
         }
     }
 
@@ -414,13 +419,15 @@ class VanishedSourceAliasesTest {
 
     private fun reopenDatabase() {
         database.close()
+        identityDatabase.close()
         openDatabase()
     }
 
     private fun openDatabase() {
         database = Room.databaseBuilder(context, NextGalleryDatabase::class.java, DATABASE_NAME).build()
-        registry = RoomMediaIdentityRegistry(database)
-        localProjection = LocalMediaProjectionRepository(database)
+        identityDatabase = Room.databaseBuilder(context, MediaIdentityDatabase::class.java, IDENTITY_DATABASE_NAME).build()
+        registry = RoomMediaIdentityRegistry(identityDatabase)
+        localProjection = LocalMediaProjectionRepository(database, registry)
         cloudCache = TimelineCacheRepository(database, registry)
     }
 
@@ -445,6 +452,7 @@ class VanishedSourceAliasesTest {
 
     private companion object {
         const val DATABASE_NAME = "vanished-source-aliases-test.db"
+        const val IDENTITY_DATABASE_NAME = "vanished-source-aliases-identities-test.db"
         const val DAY = 20_000
         val credentials = AccountCredentials("https://cloud.example.test", "test", "test", "test")
     }

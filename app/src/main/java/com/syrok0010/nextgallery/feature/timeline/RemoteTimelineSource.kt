@@ -10,4 +10,6 @@ interface RemoteTimelineSource {
         credentials: AccountCredentials,
         dayIds: List<Int>,
     ): List<MediaItem>
+
+    suspend fun removeCachedFiles(fileIds: Set<Long>) = Unit
 }

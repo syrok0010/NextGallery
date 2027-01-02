@@ -7,6 +7,7 @@ import com.syrok0010.nextgallery.app.library.LocalIndexingOperations
 import com.syrok0010.nextgallery.app.library.MediaLibraryCoordinator
 import com.syrok0010.nextgallery.app.library.MediaLibraryStore
 import com.syrok0010.nextgallery.app.library.TimelineProjectionStore
+import com.syrok0010.nextgallery.core.database.MediaIdentityDatabase
 import com.syrok0010.nextgallery.core.database.NextGalleryDatabase
 import com.syrok0010.nextgallery.core.database.RoomMediaIdentityRegistry
 import com.syrok0010.nextgallery.core.media.MediaIdentityRegistry
@@ -99,6 +100,7 @@ internal fun authenticatedModule() =
             scoped<AuthenticatedSession> { checkNotNull(getSource<AuthenticatedSession>()) }
             scoped<AccountCredentials> { get<AuthenticatedSession>().credentials }
             scoped { NextGalleryDatabase.create(get()) } onClose { it?.close() }
+            scoped { MediaIdentityDatabase.open(get()) } onClose { it?.close() }
             scoped { UploadQueueDatabase.open(get()) } onClose { it?.close() }
             scoped<UploadJournal>()
             scoped { DownloadQueueDatabase.open(get()) } onClose { it?.close() }

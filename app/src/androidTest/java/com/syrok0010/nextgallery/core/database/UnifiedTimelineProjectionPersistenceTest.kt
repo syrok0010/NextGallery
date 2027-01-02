@@ -27,7 +27,7 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class UnifiedTimelineProjectionPersistenceTest {
     private lateinit var context: Context
-    private lateinit var database: NextGalleryDatabase
+    private lateinit var database: MediaIdentityDatabase
 
     @Before
     fun setUp() {
@@ -77,7 +77,7 @@ class UnifiedTimelineProjectionPersistenceTest {
         }
 
     @Test
-    fun aliasConflictSurvivesDatabaseReopenForDiagnostics() =
+    fun aliasConflictKeepsIncomingCopySeparateAndReportsConflictingMediaIds() =
         runBlocking {
             val first = item(
                 mediaId = MediaId("local-first"),
@@ -100,14 +100,22 @@ class UnifiedTimelineProjectionPersistenceTest {
             val ids = listOf(first.mediaId, second.mediaId, remote.mediaId).iterator()
             val registry = RoomMediaIdentityRegistry(database, ids::next)
             registry.resolve(listOf(first.identityCandidate(), second.identityCandidate()))
-            registry.resolve(listOf(remote.identityCandidate()))
+            val resolution = registry.resolve(listOf(remote.identityCandidate()))
+
+            assertEquals(
+                setOf(MediaId("local-first"), MediaId("local-second")),
+                resolution.conflicts.getValue(remote.sourceIdentity()).conflictingMediaIds,
+            )
 
             database.close()
             openDatabase()
 
             assertEquals(
-                setOf(MediaId("local-first"), MediaId("local-second")),
-                RoomMediaIdentityRegistry(database).conflicts().single().conflictingMediaIds,
+                remote.mediaId,
+                RoomMediaIdentityRegistry(database)
+                    .resolve(listOf(remote.identityCandidate()))
+                    .mediaIds
+                    .getValue(remote.sourceIdentity()),
             )
         }
 
@@ -115,7 +123,7 @@ class UnifiedTimelineProjectionPersistenceTest {
         database = Room
             .databaseBuilder(
                 context,
-                NextGalleryDatabase::class.java,
+                MediaIdentityDatabase::class.java,
                 DATABASE_NAME,
             ).build()
     }

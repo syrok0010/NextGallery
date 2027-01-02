@@ -10,6 +10,7 @@ import com.syrok0010.nextgallery.core.media.MediaAliasKind
 import com.syrok0010.nextgallery.core.media.MediaId
 import com.syrok0010.nextgallery.core.media.MediaIdentity
 import com.syrok0010.nextgallery.core.media.MediaIdentityCandidate
+import com.syrok0010.nextgallery.core.media.MediaIdentityChange
 import com.syrok0010.nextgallery.core.media.MediaSourceIdentity
 import com.syrok0010.nextgallery.feature.upload.UploadedCopiesFollowUp
 import kotlinx.coroutines.runBlocking
@@ -22,7 +23,7 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class MediaIdentityTableTest {
     private val context = ApplicationProvider.getApplicationContext<Context>()
-    private lateinit var database: NextGalleryDatabase
+    private lateinit var database: MediaIdentityDatabase
     private lateinit var dao: MediaIdentityDao
     private lateinit var registry: RoomMediaIdentityRegistry
 
@@ -35,7 +36,7 @@ class MediaIdentityTableTest {
         database = Room
             .databaseBuilder(
                 context,
-                NextGalleryDatabase::class.java,
+                MediaIdentityDatabase::class.java,
                 DATABASE_NAME,
             ).build()
         dao = database.mediaIdentityDao()
@@ -58,7 +59,7 @@ class MediaIdentityTableTest {
             dao.insert(rows)
             assertEquals(
                 rows.toSet(),
-                dao.byMediaIds(rows.map { it.identity.mediaId.value }).toSet(),
+                dao.byMediaIds(rows.map { it.mediaId }).toSet(),
             )
         }
 
@@ -100,7 +101,7 @@ class MediaIdentityTableTest {
             BEGIN SELECT RAISE(ABORT, 'test link failure'); END
                 """.trimIndent(),
             )
-            val changes = mutableListOf<com.syrok0010.nextgallery.core.media.MediaIdentityChange>()
+            val changes = mutableListOf<MediaIdentityChange>()
             val unsubscribe = registry.addChangeListener { changes += it }
             try {
                 rejectsConstraint { registry.link(phone("uri-1"), cloud(42)) }
@@ -118,7 +119,7 @@ class MediaIdentityTableTest {
             assertEquals(
                 listOf(
                     local.copy(
-                        identity = local.identity.copy(fileId = 42),
+                        fileId = 42,
                         remoteBuid = "remote-alias",
                     ),
                 ),
@@ -138,18 +139,17 @@ class MediaIdentityTableTest {
                     phone("content://media/external/images/media/1"),
                     phone("content://media/external/images/media/2"),
                 )
-            val ids = locals.map { source ->
-                registry
-                    .resolve(
-                        listOf(MediaIdentityCandidate(source, aliases = aliases)),
-                    ).mediaIds
-                    .getValue(source)
+            val resolutions = locals.map { source ->
+                registry.resolve(listOf(MediaIdentityCandidate(source, aliases = aliases)))
+            }
+            val ids = locals.mapIndexed { index, source ->
+                resolutions[index].mediaIds.getValue(source)
             }
             assertNotEquals(ids[0], ids[1])
-            assertEquals(locals[1], registry.conflicts().single().source)
+            assertEquals(locals[1], resolutions[1].conflicts.keys.single())
             val published = mutableListOf<MediaIdentity>()
             val followUp = UploadedCopiesFollowUp(registry) { uri, fileId ->
-                val saved = requireNotNull(dao.find(phone(uri))).identity
+                val saved = requireNotNull(dao.find(phone(uri))).toIdentity()
                 assertEquals(fileId, saved.fileId)
                 published += saved
             }
@@ -191,17 +191,19 @@ class MediaIdentityTableTest {
         runBlocking {
             val row =
                 MediaIdentityEntity(
-                    MediaIdentity(MediaId("shared"), "uri-1", 42),
-                    "local-auid",
-                    "local-buid",
-                    "remote-auid",
-                    "remote-buid",
+                    mediaId = "shared",
+                    localUri = "uri-1",
+                    fileId = 42,
+                    localAuid = "local-auid",
+                    localBuid = "local-buid",
+                    remoteAuid = "remote-auid",
+                    remoteBuid = "remote-buid",
                 )
             dao.insert(listOf(row))
             registry.forget(listOf(phone("uri-1")))
             assertEquals(
                 row.copy(
-                    identity = row.identity.copy(localUri = null),
+                    localUri = null,
                     localAuid = null,
                     localBuid = null,
                 ),
@@ -215,7 +217,7 @@ class MediaIdentityTableTest {
             registry.forget(listOf(cloud(42)))
             assertEquals(
                 row.copy(
-                    identity = row.identity.copy(fileId = null),
+                    fileId = null,
                     remoteAuid = null,
                     remoteBuid = null,
                 ),
@@ -240,7 +242,7 @@ class MediaIdentityTableTest {
         }
 
     private fun row(id: String, localUri: String? = null, fileId: Long? = null) =
-        MediaIdentityEntity(MediaIdentity(MediaId(id), localUri, fileId))
+        MediaIdentityEntity(mediaId = id, localUri = localUri, fileId = fileId)
 
     private suspend fun rejectsConstraint(action: suspend () -> Unit) {
         try {

@@ -7,6 +7,7 @@ import android.provider.MediaStore
 import androidx.exifinterface.media.ExifInterface
 import androidx.room.Room
 import androidx.test.platform.app.InstrumentationRegistry
+import com.syrok0010.nextgallery.core.database.MediaIdentityDatabase
 import com.syrok0010.nextgallery.core.database.NextGalleryDatabase
 import com.syrok0010.nextgallery.core.database.RoomMediaIdentityRegistry
 import com.syrok0010.nextgallery.core.media.MediaAssetRef
@@ -32,8 +33,9 @@ class AndroidAlbumSourceTest {
         val targetContext = InstrumentationRegistry.getInstrumentation().targetContext
         val resolver = targetContext.contentResolver
         val database = Room.inMemoryDatabaseBuilder(targetContext, NextGalleryDatabase::class.java).build()
-        val identities = RoomMediaIdentityRegistry(database)
-        val projections = LocalMediaProjectionRepository(database)
+        val identityDatabase = Room.inMemoryDatabaseBuilder(targetContext, MediaIdentityDatabase::class.java).build()
+        val identities = RoomMediaIdentityRegistry(identityDatabase)
+        val projections = LocalMediaProjectionRepository(database, identities)
         val inserted = mutableListOf<Uri>()
         val prefix = "Pictures/NextGalleryCatalogTest-${System.nanoTime()}"
         fun insert(path: String) {
@@ -98,6 +100,7 @@ class AndroidAlbumSourceTest {
             }
         } finally {
             database.close()
+            identityDatabase.close()
             inserted.forEach { resolver.delete(it, null, null) }
             TimeZone.setDefault(previousZone)
         }

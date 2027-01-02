@@ -27,6 +27,7 @@ import org.junit.runner.RunWith
 class TimelineCacheRepositoryOfflineTest {
     private lateinit var context: Context
     private lateinit var database: NextGalleryDatabase
+    private lateinit var identityDatabase: MediaIdentityDatabase
     private lateinit var identityRegistry: RoomMediaIdentityRegistry
     private lateinit var repository: TimelineCacheRepository
 
@@ -34,14 +35,21 @@ class TimelineCacheRepositoryOfflineTest {
     fun setUp() {
         context = ApplicationProvider.getApplicationContext()
         context.deleteDatabase(DATABASE_NAME)
+        context.deleteDatabase(IDENTITY_DATABASE_NAME)
         database = Room
             .databaseBuilder(
                 context,
                 NextGalleryDatabase::class.java,
                 DATABASE_NAME,
             ).build()
+        identityDatabase = Room
+            .databaseBuilder(
+                context,
+                MediaIdentityDatabase::class.java,
+                IDENTITY_DATABASE_NAME,
+            ).build()
         val ids = listOf(MediaId("remote-42"), MediaId("remote-43")).iterator()
-        identityRegistry = RoomMediaIdentityRegistry(database, ids::next)
+        identityRegistry = RoomMediaIdentityRegistry(identityDatabase, ids::next)
         repository = TimelineCacheRepository(
             database = database,
             identityRegistry = identityRegistry,
@@ -51,7 +59,9 @@ class TimelineCacheRepositoryOfflineTest {
     @After
     fun tearDown() {
         database.close()
+        identityDatabase.close()
         context.deleteDatabase(DATABASE_NAME)
+        context.deleteDatabase(IDENTITY_DATABASE_NAME)
     }
 
     @Test
@@ -210,6 +220,7 @@ class TimelineCacheRepositoryOfflineTest {
 
     private companion object {
         const val DATABASE_NAME = "timeline-cache-offline-test.db"
+        const val IDENTITY_DATABASE_NAME = "timeline-cache-offline-identities-test.db"
         const val MATERIALIZED_DAY_ID = 19_870
         const val INDEX_ONLY_DAY_ID = 19_869
         const val FILE_ID = 42L

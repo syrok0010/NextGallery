@@ -22,6 +22,7 @@ import org.junit.runner.RunWith
 class LocalMediaProjectionRepositoryTest {
     private lateinit var context: Context
     private lateinit var database: NextGalleryDatabase
+    private lateinit var identityDatabase: MediaIdentityDatabase
     private lateinit var identityRegistry: RoomMediaIdentityRegistry
     private lateinit var repository: LocalMediaProjectionRepository
 
@@ -29,13 +30,16 @@ class LocalMediaProjectionRepositoryTest {
     fun setUp() {
         context = ApplicationProvider.getApplicationContext()
         context.deleteDatabase(DATABASE_NAME)
+        context.deleteDatabase(IDENTITY_DATABASE_NAME)
         openRepository()
     }
 
     @After
     fun tearDown() {
         database.close()
+        identityDatabase.close()
         context.deleteDatabase(DATABASE_NAME)
+        context.deleteDatabase(IDENTITY_DATABASE_NAME)
     }
 
     @Test
@@ -56,6 +60,7 @@ class LocalMediaProjectionRepositoryTest {
             repository.saveLocalMediaBatch(listOf(newest, removed))
 
             database.close()
+            identityDatabase.close()
             openRepository()
 
             assertEquals(listOf(newest, removed), repository.loadLocalMediaProjection())
@@ -72,9 +77,15 @@ class LocalMediaProjectionRepositoryTest {
                 NextGalleryDatabase::class.java,
                 DATABASE_NAME,
             ).build()
+        identityDatabase = Room
+            .databaseBuilder(
+                context,
+                MediaIdentityDatabase::class.java,
+                IDENTITY_DATABASE_NAME,
+            ).build()
         val ids = listOf(MediaId("persistent-42"), MediaId("persistent-7")).iterator()
-        identityRegistry = RoomMediaIdentityRegistry(database, ids::next)
-        repository = LocalMediaProjectionRepository(database)
+        identityRegistry = RoomMediaIdentityRegistry(identityDatabase, ids::next)
+        repository = LocalMediaProjectionRepository(database, identityRegistry)
     }
 
     private suspend fun registerLocalIdentity(item: MediaItem) {
@@ -131,5 +142,6 @@ class LocalMediaProjectionRepositoryTest {
 
     private companion object {
         const val DATABASE_NAME = "local-media-projection-test.db"
+        const val IDENTITY_DATABASE_NAME = "local-media-projection-identities-test.db"
     }
 }

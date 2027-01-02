@@ -1,9 +1,9 @@
 package com.syrok0010.nextgallery.core.database
 
-import androidx.room.Embedded
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
+import com.syrok0010.nextgallery.core.media.MediaId
 import com.syrok0010.nextgallery.core.media.MediaIdentity
 
 @Entity(tableName = "memories_cache_metadata")
@@ -48,8 +48,6 @@ data class MemoriesMediaEntity(
     val indexedAtEpochSeconds: Long? = null,
 )
 
-data class IdentifiedMemoriesMedia(@Embedded val media: MemoriesMediaEntity, val mediaId: String)
-
 /** One media object, with at most one copy from each source. Aliases belong to each side. */
 @Entity(
     tableName = "media_identities",
@@ -64,27 +62,16 @@ data class IdentifiedMemoriesMedia(@Embedded val media: MemoriesMediaEntity, val
     ],
 )
 data class MediaIdentityEntity(
-    @Embedded val identity: MediaIdentity,
+    val mediaId: String,
+    val localUri: String? = null,
+    val fileId: Long? = null,
     val localAuid: String? = null,
     val localBuid: String? = null,
     val remoteAuid: String? = null,
     val remoteBuid: String? = null,
-)
-
-// Discriminator stored in media_identity_conflicts.
-enum class MediaSourceKind { Memories, Local }
-
-@Entity(
-    tableName = "media_identity_conflicts",
-    primaryKeys = ["source", "sourceKey"],
-)
-data class MediaIdentityConflictEntity(
-    val source: MediaSourceKind,
-    val sourceKey: String,
-    val auid: String?,
-    val buid: String?,
-    val conflictingMediaIds: String,
-)
+) {
+    fun toIdentity(): MediaIdentity = MediaIdentity(MediaId(mediaId), localUri, fileId)
+}
 
 @Entity(
     tableName = "local_media_projection",
@@ -107,8 +94,6 @@ data class LocalMediaEntity(
     val volumeName: String? = null,
     val relativePath: String? = null,
 )
-
-data class IdentifiedLocalMedia(@Embedded val media: LocalMediaEntity, val mediaId: String)
 
 @Entity(tableName = "memories_loaded_days")
 data class LoadedDayEntity(@PrimaryKey val dayId: Int, val loadedAtEpochMillis: Long)
