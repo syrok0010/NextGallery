@@ -41,8 +41,8 @@ class UploadResultTest {
         assertTrue(result.failed)
     }
 
-    @Test fun verificationMustFinishBeforeUploadCountsAsSuccessful() {
-        val accepted = job("upload", TransferState.Accepted, receipt(created = true))
+    @Test fun verificationMustFinishBeforeReplacementCountsAsSuccessful() {
+        val accepted = job("replace", TransferState.Accepted, receipt(created = true))
         val checking = accepted.copy(
             steps = mapOf(FollowUp.Verify to StepState.Pending),
             executor = "worker",

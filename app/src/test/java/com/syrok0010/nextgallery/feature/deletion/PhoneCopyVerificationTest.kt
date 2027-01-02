@@ -1,5 +1,10 @@
 package com.syrok0010.nextgallery.feature.deletion
 
+import com.syrok0010.nextgallery.feature.upload.UploadException
+import com.syrok0010.nextgallery.feature.upload.UploadJob
+import com.syrok0010.nextgallery.feature.upload.VerifyUpload
+import com.syrok0010.nextgallery.feature.upload.replaceUpload
+import com.syrok0010.nextgallery.app.library.replacementUpload
 import com.syrok0010.nextgallery.core.media.MediaId
 import com.syrok0010.nextgallery.core.media.MediaIdentity
 import com.syrok0010.nextgallery.core.network.dav.DavFixtureServer
@@ -220,32 +225,171 @@ class PhoneCopyVerificationTest {
         }
     }
 
+    private suspend fun DavFixtureServer.replace(
+        issue: CopyIssue,
+        source: PhoneFiles = phone,
+        progress: (Float) -> Unit = {},
+    ): Boolean {
+        val selection = issue.replacementUpload()
+        val job = UploadJob("fixed-id", selection)
+        return try {
+            val file = replaceUpload(client, uploader, source, credentials.userId, job) { sent, total ->
+                progress(sent.toFloat() / total)
+            }
+            !file.created || VerifyUpload(client, source).run(credentials, job, file, false)
+        } catch (_: UploadException) {
+            false
+        } catch (_: IOException) {
+            false
+        }
+    }
+
+    @Test fun replacingAChangedCloudOrPhoneCopyNeverWrites() = runBlocking {
+        server().use {
+            val verifier = VerifyPhoneCopies(it.client, phone)
+            val checked = verifier.verify(batch) {} as Completed
+            val version = checkNotNull(checked.verified[batch.first()])
+            val issue = CopyIssue(batch.first(), CopyProblem.Different, version)
+            val stale = version.cloud.copy(properties = version.cloud.properties.copy(etag = "old"))
+            // Identical bytes under a new ETag require no write, including a lost MOVE response.
+            assertEquals(true, it.replace(issue.copy(version = version.copy(cloud = stale))))
+            second = "abd"
+            val other = checkNotNull(checked.verified[batch[1]])
+            val changed = other.cloud.copy(properties = other.cloud.properties.copy(etag = "old"))
+            assertEquals(false, it.replace(CopyIssue(batch[1], CopyProblem.Different, other.copy(cloud = changed))))
+            modified = true
+            assertEquals(false, it.replace(issue))
+            assertEquals(false, it.requests.any { r -> r.method == "PUT" || r.method == "DELETE" })
+        }
+    }
+
+    @Test fun replacementUsesIfMatchAndChecksTheOriginalAgainWithoutDeleting() = runBlocking {
+        for (code in listOf(204, 412, 503)) {
+            server(put = code).use {
+                val verifier = VerifyPhoneCopies(it.client, phone)
+                val selected = listOf(batch[1])
+                second = "abd"
+                redacted = "abc"
+                val problem = (verifier.verify(selected) {} as Completed).issues.single()
+                assertEquals(CopyProblem.Redacted, problem.problem)
+                val result = it.replace(problem)
+                assertEquals(code == 204, result)
+                val put = it.requests.single { r -> r.method == "PUT" }
+                assertEquals("\"v1\"", put.headers["if-match"])
+                assertEquals("abd", put.body.decodeToString())
+                val expected = listOf("SEARCH", "PATCH", "PROPFIND", "GET", "PUT") +
+                    if (code == 204) listOf("PROPFIND", "PATCH", "PROPFIND") else emptyList()
+                assertEquals(expected, it.requests.map { r -> r.method })
+            }
+        }
+    }
+
+    @Test fun replacementUsesTheDestinationEtagOnMoveAndRechecksOnlySuccess() = runBlocking {
+        for (code in listOf(204, 412, 503)) {
+            server(partSize = 2, move = code).use { server ->
+                val verifier = VerifyPhoneCopies(server.client, phone)
+                second = "abd"
+                val issue = (verifier.verify(listOf(batch[1])) {} as Completed).issues.single()
+                val progress = mutableListOf<Float>()
+                val result = server.replace(issue, progress = progress::add)
+                assertEquals(code == 204, result)
+                val requests = server.requests
+                val move = requests.single { it.method == "MOVE" }
+                val destination = move.headers.getValue("destination")
+                assertEquals(server.credentials.serverUrl.trimEnd('/') + "/remote.php/dav/files/anna/Photos/43", destination)
+                assertEquals("<$destination> ([\"v1\"])", move.headers["if"])
+                assertEquals("T", move.headers["overwrite"])
+                assertEquals(null, move.headers["if-match"])
+                val parts = requests.filter { it.method == "PUT" }
+                assertEquals(listOf("ab", "d"), parts.map { it.body.decodeToString() })
+                val writes = requests.filter { it.method == "MKCOL" || it.method == "PUT" }
+                assertEquals(true, writes.all { it.headers["destination"] == destination })
+                assertEquals(true, writes.all { "if" !in it.headers && "overwrite" !in it.headers })
+                assertEquals(true, progress.contains(2f / 3))
+                assertEquals(1f, progress.last())
+                val expected = listOf("SEARCH", "PATCH", "PROPFIND", "GET", "PROPFIND", "MKCOL", "PUT", "PUT", "MOVE") +
+                    when (code) {
+                        204 -> listOf("PROPFIND", "PATCH", "PROPFIND")
+                        412 -> listOf("DELETE")
+                        else -> emptyList()
+                    }
+                assertEquals(expected, requests.map { it.method })
+                if (code == 412) assertEquals(move.target.removeSuffix("/.file"), requests.last().target)
+            }
+        }
+    }
+
+    @Test fun localChangeAfterLastPartDropsOnlyTheTemporaryUpload() = runBlocking {
+        val changing = object : PhoneFiles by phone {
+            override fun version(uri: String) = PhoneVersion(3, 10, if (modified) 2 else 1)
+        }
+        server(partSize = 2, move = 204).use { server ->
+            second = "abd"
+            val verifier = VerifyPhoneCopies(server.client, changing)
+            val issue = (verifier.verify(listOf(batch[1])) {} as Completed).issues.single()
+            val result = server.replace(issue, changing) {
+                if (it == 1f) modified = true
+            }
+            assertEquals(false, result)
+            assertEquals(listOf("MKCOL", "PUT", "PUT", "DELETE"), server.requests.takeLast(4).map { it.method })
+            assertEquals(server.requests.single { it.method == "MKCOL" }.target, server.requests.last().target)
+        }
+    }
+
     private fun server(
         before: List<Long> = photos.values.reversed(),
         after: List<Long> = photos.values.toList(),
         secondPatch: Int = 204,
+        put: Int = 405,
+        partSize: Long = 0,
+        move: Int = 405,
         changeCloud: Boolean = false,
         failLast: Boolean = false,
     ): DavFixtureServer {
         var searches = 0
+        var replaced = false
+        fun properties(ids: List<Long>, last: Boolean = false): DavResponseStub {
+            val rows = ids.joinToString("") { id ->
+                val etag = if (replaced || (changeCloud && last && id == 42L)) "v2" else "v1"
+                """<d:response><d:href>/remote.php/dav/files/anna/Photos/$id</d:href>
+                <d:propstat><d:prop><oc:fileid>$id</oc:fileid><d:getcontentlength>3</d:getcontentlength>
+                <d:getetag>"$etag"</d:getetag></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>"""
+            }
+            return DavResponseStub(207, body = """<d:multistatus xmlns:d="DAV:" xmlns:oc="http://owncloud.org/ns">$rows</d:multistatus>""")
+        }
         return DavFixtureServer { request ->
             when (request.method) {
                 "SEARCH" -> {
                     val last = ++searches == 2
                     if (last && failLast) DavResponseStub(503) else {
                         val ids = if (last) after else before
-                        val rows = ids.joinToString("") { id ->
-                            val etag = if (changeCloud && last && id == 42L) "v2" else "v1"
-                            """<d:response><d:href>/remote.php/dav/files/anna/Photos/$id</d:href>
-                            <d:propstat><d:prop><oc:fileid>$id</oc:fileid><d:getcontentlength>3</d:getcontentlength>
-                            <d:getetag>"$etag"</d:getetag></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>"""
-                        }
-                        DavResponseStub(207, body = """<d:multistatus xmlns:d="DAV:" xmlns:oc="http://owncloud.org/ns">$rows</d:multistatus>""")
+                        properties(ids, last)
                     }
+                }
+                "GET" -> if ("cloud/capabilities" in request.target) {
+                    DavResponseStub(200, body = """{"ocs":{"data":{"capabilities":{"files":{"chunked_upload":{"max_size":$partSize}}}}}}""")
+                } else {
+                    DavResponseStub(405)
+                }
+                "PROPFIND" -> {
+                    val id = request.target.removePrefix("/remote.php/dav/files/anna/Photos/").toLongOrNull()
+                    if (id == null) DavResponseStub(404) else properties(listOf(id))
+                }
+                "MKCOL" -> DavResponseStub(201)
+                "DELETE" -> DavResponseStub(204)
+                "MOVE" -> {
+                    replaced = move == 204
+                    DavResponseStub(move)
+                }
+                "PUT" -> if ("/uploads/" in request.target) {
+                    DavResponseStub(201)
+                } else {
+                    replaced = put == 204
+                    DavResponseStub(put)
                 }
                 "PATCH" -> DavResponseStub(
                     if (request.target.endsWith("/43")) secondPatch else 204,
-                    mapOf("OC-Checksum" to "SHA256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"),
+                    mapOf("OC-Checksum" to if (replaced) "SHA256:a52d159f262b2c6ddb724a61840befc36eb30c88877a4030b65cbe86298449c9" else "SHA256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"),
                 )
                 else -> DavResponseStub(405)
             }

@@ -27,6 +27,8 @@ import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onLast
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.core.app.ActivityOptionsCompat
@@ -427,13 +429,17 @@ class DeleteActionRestorationTest {
     private fun testHost(confirmed: MutableList<List<DeletionTarget>>): PhoneDeletion {
         val scope = rememberCoroutineScope()
         val deletion = remember {
-            PhoneDeletion(scope) { _, targets, _ -> confirmed.add(targets) }
+            PhoneDeletion(scope, { error("Unexpected replacement") }) { _, targets, _ -> confirmed.add(targets) }
         }
         PhoneDeletionHost(deletion)
         return deletion
     }
 
-    @Test fun leaveGalleryAndSkipRedactedCopy() {
+    @Test fun leaveGalleryAndSkipRedactedCopy() = resolveMismatch(replace = false)
+
+    @Test fun leaveGalleryAndReplaceOnlyAfterExplicitConfirmation() = resolveMismatch(replace = true)
+
+    private fun resolveMismatch(replace: Boolean) {
         setMediaAccess(true)
         val targets = singleTarget("photo", "content://media/external/file/20", 20L, DeletionScope.PhoneOnly)
         val cloud = DavFile(DavFilePath.of("test", "Photos/example.jpg"), DavFileProperties(20, 20, "v1"))
@@ -446,12 +452,13 @@ class DeleteActionRestorationTest {
         }
         val app = koinApplication { modules(module { single<PhoneCopyVerification> { verification } }) }
         val gallery = mutableStateOf(true)
+        val sent = mutableListOf<CopyIssue>()
         lateinit var delete: (List<DeletionTarget>) -> Unit
         try {
             rule.setContent {
                 KoinIsolatedContext(app) {
                     val scope = rememberCoroutineScope()
-                    val deletion = remember { PhoneDeletion(scope) { _, _, _ -> error("Never remove the phone original") } }
+                    val deletion = remember { PhoneDeletion(scope, { sent.add(it) }) { _, _, _ -> error("Never remove the phone original") } }
                     PhoneDeletionHost(deletion)
                     if (gallery.value) {
                         val action = rememberDeleteAction(rememberMediaSelection(), deletion)
@@ -469,8 +476,17 @@ class DeleteActionRestorationTest {
             gate.complete(Unit)
             rule.onNodeWithText("example.jpg").assertExists()
             rule.onNodeWithText(string(R.string.delete_verification_redacted)).assertExists()
-            rule.onNodeWithText(string(R.string.copy_skip)).performClick()
+            rule.onNodeWithText(string(R.string.copy_replace)).performClick()
+            rule.onNodeWithText(string(R.string.copy_replace_title)).assertExists()
+            rule.runOnIdle { assertTrue(sent.isEmpty()) }
+            if (replace) {
+                rule.onAllNodesWithText(string(R.string.copy_replace)).onLast().performClick()
+            } else {
+                rule.onNodeWithText(context.getString(android.R.string.cancel)).performClick()
+                rule.onNodeWithText(string(R.string.copy_skip)).performClick()
+            }
             rule.onNodeWithText("example.jpg").assertDoesNotExist()
+            rule.runOnIdle { assertEquals(if (replace) listOf(issue) else emptyList(), sent) }
         } finally {
             app.close()
         }

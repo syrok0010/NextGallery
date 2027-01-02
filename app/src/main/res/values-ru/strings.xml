@@ -234,6 +234,12 @@
     <string name="copy_verified">Копии совпадают. Ожидает удаления</string>
     <string name="copy_exclude">Исключить из удаления</string>
     <string name="copy_waiting">Ожидает подтверждения</string>
+    <string name="copy_replace">Заменить в облаке</string>
+    <string name="copy_replace_title">Заменить облачную копию?</string>
+    <string name="copy_replace_message">Оригинал «%1$s» с телефона заменит файл «%2$s» в облаке. Изменения в облачной версии могут быть потеряны. В облако попадут все метаданные оригинала, включая геолокацию, если она записана в файле. Файл останется на телефоне.</string>
+    <string name="upload_replacement_changed">Облачная копия изменилась или недоступна. Перед заменой заново сравните копии.</string>
+    <string name="upload_replacement">Замена</string>
+    <string name="copy_replace_failed">Не удалось подтвердить замену. Оригинал остался на телефоне. Проверьте облачную копию перед повторной попыткой.</string>
     <string name="copy_busy">Сначала завершите текущее действие на экране «Операции»</string>
     <string name="copy_skip_all">Пропустить все</string>
     <string name="copy_permanent_pending">Ожидает безвозвратного удаления с телефона · %1$d</string>

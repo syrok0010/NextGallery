@@ -7,6 +7,7 @@ import com.syrok0010.nextgallery.app.library.LocalIndexingOperations
 import com.syrok0010.nextgallery.app.library.MediaLibraryCoordinator
 import com.syrok0010.nextgallery.app.library.MediaLibraryStore
 import com.syrok0010.nextgallery.app.library.TimelineProjectionStore
+import com.syrok0010.nextgallery.app.library.replacementUpload
 import com.syrok0010.nextgallery.app.ui.Operations
 import com.syrok0010.nextgallery.core.database.NextGalleryDatabase
 import com.syrok0010.nextgallery.core.database.RoomMediaIdentityRegistry
@@ -160,8 +161,10 @@ internal fun authenticatedModule() =
             }
             scoped {
                 val repository = get<MediaDeletionRepository>()
+                val uploads = get<UploadQueue>()
                 PhoneDeletion(
                     get(),
+                    { uploads.submitReplacement(it.replacementUpload()) },
                 ) { mode, targets, id ->
                     when (mode) {
                         PhoneDeletionMode.Trash -> repository.delete(targets, id)
@@ -295,6 +298,7 @@ private fun uploadQueue(
     journal: UploadJournal,
     source: PhoneFiles,
     dav: FilesDavClient,
+    uploads: UploadsDavClient,
     identities: MediaIdentityRegistry,
     albums: Albums,
     context: Context,
@@ -314,6 +318,7 @@ private fun uploadQueue(
         refreshLibrary = { scope.launch { coordinator.refreshRemote() } },
         schedule = { UploadWorker.schedule(context) },
         restart = { UploadWorker.schedule(context, now = true) },
+        discardParts = uploads::cancel,
     )
 
 private fun mediaDeletion(

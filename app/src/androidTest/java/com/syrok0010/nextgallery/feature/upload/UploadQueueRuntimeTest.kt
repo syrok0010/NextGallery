@@ -67,6 +67,7 @@ class UploadQueueRuntimeTest {
                 album = { _, job, _, recovered -> albums += job.album!!.name; albumRecovered += recovered; albumAdds },
             ),
             {}, processId, { schedules++ }, { restarts.incrementAndGet() },
+            discardParts = {},
         )
         observer = queue.entries.launchIn(scope)
     }
@@ -287,6 +288,7 @@ class UploadQueueRuntimeTest {
                 },
             ),
             {}, UUID.randomUUID().toString(),
+            discardParts = {},
         )
         assertTrue(queue.drain(::transfer))
         assertEquals(StepState.Pending, journal.jobs().single().steps[FollowUp.Album])

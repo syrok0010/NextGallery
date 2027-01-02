@@ -1,5 +1,7 @@
 package com.syrok0010.nextgallery.app.ui
 
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.getValue
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
@@ -9,6 +11,9 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.AlertDialog
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -47,7 +52,12 @@ internal sealed interface CopyOperation : Operation {
         override val state = OperationState.Attention
     }
 
-    data class Problem(val issue: CopyIssue, val name: String, val offerSkipAll: Boolean) : CopyOperation {
+    data class Problem(
+        val issue: CopyIssue,
+        val name: String,
+        val offerSkipAll: Boolean,
+        val replacementEnabled: Boolean,
+    ) : CopyOperation {
         override val key = "issue:${issue.target.identity.mediaId.value}"
         override val state = OperationState.Attention
     }
@@ -80,7 +90,7 @@ private fun copyRows(
             val id = target.identity.mediaId
             val check = checks[target]
             if (check is CopyCheck.Failed) {
-                add(CopyOperation.Problem(check.issue, catalog.name(check.issue), false))
+                add(CopyOperation.Problem(check.issue, catalog.name(check.issue), offerSkipAll = false, replacementEnabled = false))
             } else {
                 val file = CopyOperation.File(
                     batch, target, catalog[id]?.displayName ?: id.value,
@@ -91,7 +101,11 @@ private fun copyRows(
         }
     }
     errors.forEach { issue ->
-        add(CopyOperation.Problem(issue, catalog.name(issue), errors.size > 1 && issue == errors.last()))
+        add(CopyOperation.Problem(
+            issue, catalog.name(issue),
+            offerSkipAll = errors.size > 1 && issue == errors.last(),
+            replacementEnabled = batch == null && issue.canReplace,
+        ))
     }
     if (batch?.step == DeletionStep.AwaitConfirmation) add(CopyOperation.Approval(batch))
 }
@@ -138,18 +152,51 @@ internal fun CopyOperationCard(row: CopyOperation, deletion: PhoneDeletion, modi
 @Composable
 private fun CopyProblemCard(row: CopyOperation.Problem, deletion: PhoneDeletion, modifier: Modifier) {
     val issue = row.issue
+    var confirm by remember(issue) { mutableStateOf(false) }
     val reason = when (issue.problem) {
         CopyProblem.Redacted -> R.string.delete_verification_redacted
         CopyProblem.Different -> R.string.delete_verification_different
         CopyProblem.Unreadable -> R.string.delete_verification_original_unavailable
         CopyProblem.Unverified -> R.string.delete_verification_skipped
         CopyProblem.Offline -> R.string.delete_verification_unavailable
+        CopyProblem.ReplacementFailed -> R.string.copy_replace_failed
     }
     ActivityCard(modifier) {
         OperationRow(row.state, OperationKind.CopyIssues, row.name, listOf(stringResource(reason)))
         FlowRow {
+            if (issue.canReplace) {
+                FilledTonalButton(enabled = row.replacementEnabled, onClick = { confirm = true }) {
+                    Text(stringResource(R.string.copy_replace))
+                }
+            }
             TextButton(onClick = { deletion.skip(issue) }) { Text(stringResource(R.string.copy_skip)) }
             if (row.offerSkipAll) TextButton(onClick = deletion::skipAll) { Text(stringResource(R.string.copy_skip_all)) }
         }
+    }
+    if (confirm && row.replacementEnabled) {
+        AlertDialog(
+            onDismissRequest = { confirm = false },
+            title = { Text(stringResource(R.string.copy_replace_title)) },
+            text = {
+                Text(
+                    stringResource(
+                        R.string.copy_replace_message,
+                        row.name,
+                        checkNotNull(issue.version).cloud.path.segments.joinToString("/"),
+                    ),
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirm = false
+                    deletion.replace(issue)
+                }) { Text(stringResource(R.string.copy_replace)) }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { confirm = false },
+                ) { Text(stringResource(android.R.string.cancel)) }
+            },
+        )
     }
 }

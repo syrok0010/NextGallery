@@ -54,6 +54,26 @@ class DurableUploadJournalTest {
         journal.release { it != "process-2" }
     }
 
+    @Test fun replacementRetainsItsConsentAndVerificationAcrossRestarts() = runBlocking {
+        val replacement = file.copy(replacement = ReplacementTarget(42, receipt.path, "v1"))
+        journal.enqueue(listOf(replacement), null)
+        val first = journal.claimNext("process-1")!!
+        reopen()
+        val resumed = journal.claimNext("process-2")!!
+        assertEquals(first.id, resumed.id)
+        assertEquals(replacement, resumed.selection)
+        journal.accept(resumed, receipt)
+        journal.release { true }
+        reopen()
+        val verify = journal.claimNext("process-3")!!
+        assertEquals(receipt, verify.receipt)
+        assertEquals(mapOf(FollowUp.Verify to StepState.Pending), verify.steps)
+        journal.cancel()
+        val cancelled = journal.jobs().single()
+        assertEquals(UploadPhase.Cancelled, uploadEntries(listOf(cancelled), null).single().phase)
+        assertEquals(0, uploadResult(listOf(cancelled))?.uploaded)
+    }
+
     @Test fun cancelBeforeAcceptSurvivesReopenAndSuppressesEveryFollowUp() =
         runBlocking {
             enqueue()
@@ -105,35 +125,30 @@ class DurableUploadJournalTest {
             assertNotNull(journal.accept(resumed, receipt.copy(created = false)))
         }
 
-    @Test fun failedVerificationCannotReleaseLinkOrAlbumEvenAfterReopen() =
-        runBlocking {
-            val id = enqueue().id
-            val accepted = journal.accept(journal.claimNext("process-1")!!, receipt)!!
-            assertEquals(mapOf(FollowUp.Verify to StepState.Pending), accepted.steps)
-            journal.step(accepted, FollowUp.Verify, StepState.Attention)
-            reopen()
-            assertNull(journal.claimNext("process-2"))
-            val failed = journal.jobs().single()
-            assertTrue(failed.hasAttention)
-            assertFalse(failed.active)
-            assertEquals(0, uploadResult(listOf(failed))?.uploaded)
-            journal.retry(setOf(id))
-            val retry = journal.claimNext("process-2")!!
-            assertEquals(receipt, retry.receipt)
-            assertEquals(mapOf(FollowUp.Verify to StepState.Pending), retry.steps)
-            journal.step(retry, FollowUp.Verify, StepState.Done)
-            journal.release { true }
-            reopen()
-            val checked = journal.claimNext("process-3")!!
-            assertEquals(
-                mapOf(
-                    FollowUp.Verify to StepState.Done,
-                    FollowUp.Link to StepState.Pending,
-                    FollowUp.Album to StepState.Pending,
-                ),
-                checked.steps,
-            )
-        }
+    @Test fun failedVerificationCannotReleaseLinkOrAlbumEvenAfterReopen() = runBlocking {
+        val id = enqueue().id
+        val accepted = journal.accept(journal.claimNext("process-1")!!, receipt)!!
+        assertEquals(mapOf(FollowUp.Verify to StepState.Pending), accepted.steps)
+        journal.step(accepted, FollowUp.Verify, StepState.Attention)
+        reopen()
+        assertNull(journal.claimNext("process-2"))
+        val failed = journal.jobs().single()
+        assertTrue(failed.hasAttention)
+        assertFalse(failed.active)
+        assertEquals(0, uploadResult(listOf(failed))?.uploaded)
+        journal.retry(setOf(id))
+        val retry = journal.claimNext("process-2")!!
+        assertEquals(receipt, retry.receipt)
+        assertEquals(mapOf(FollowUp.Verify to StepState.Pending), retry.steps)
+        journal.step(retry, FollowUp.Verify, StepState.Done)
+        journal.release { true }
+        reopen()
+        val checked = journal.claimNext("process-3")!!
+        assertEquals(
+            mapOf(FollowUp.Verify to StepState.Done, FollowUp.Link to StepState.Pending, FollowUp.Album to StepState.Pending),
+            checked.steps,
+        )
+    }
 
     @Test fun unfinishedStepsRunAfterReopenAndAFinishedOneDoesNot() =
         runBlocking {
@@ -144,11 +159,7 @@ class DurableUploadJournalTest {
             reopen()
             val restored = journal.jobs().single()
             assertEquals(
-                mapOf(
-                    FollowUp.Verify to StepState.Done,
-                    FollowUp.Link to StepState.Done,
-                    FollowUp.Album to StepState.Pending,
-                ),
+                mapOf(FollowUp.Verify to StepState.Done, FollowUp.Link to StepState.Done, FollowUp.Album to StepState.Pending),
                 restored.steps,
             )
             assertNull(restored.executor)

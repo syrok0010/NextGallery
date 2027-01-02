@@ -59,9 +59,12 @@ internal class UploadJournal(private val db: UploadQueueDatabase) {
         job.copy(state = TransferState.Accepted, receipt = receipt, steps = steps)
     }
 
+    /** Existing identical files have already been compared. Replacements already have a link. */
     private fun UploadJob.afterVerification(): Map<FollowUp, StepState> = buildMap {
-        put(FollowUp.Link, StepState.Pending)
-        if (album != null) put(FollowUp.Album, StepState.Pending)
+        if (selection.replacement == null) {
+            put(FollowUp.Link, StepState.Pending)
+            if (album != null) put(FollowUp.Album, StepState.Pending)
+        }
     }
 
     suspend fun problem(claim: UploadJob, problem: UploadProblem?, conflict: Boolean = false, httpStatus: Int? = null) = mutate(claim) {
@@ -105,7 +108,8 @@ internal class UploadJournal(private val db: UploadQueueDatabase) {
 
     /** A transfer not accepted yet is cancelled; after the receipt only the remaining steps are. */
     suspend fun cancel(ids: Set<String>? = null) = db.withTransaction {
-        dao.update(dao.jobs().filter { (ids == null || it.id in ids) && it.unfinished }.map {
+        val cancelled = dao.jobs().filter { (ids == null || it.id in ids) && it.unfinished }
+        dao.update(cancelled.map {
             it.copy(
                 state = if (it.receipt == null) TransferState.Cancelled else it.state,
                 steps = it.steps.mapValues { (_, state) -> if (state in unfinishedSteps) StepState.Suppressed else state },
@@ -114,6 +118,7 @@ internal class UploadJournal(private val db: UploadQueueDatabase) {
                 seen = false,
             )
         })
+        cancelled.filter { it.receipt == null && it.selection.replacement != null }.map { it.id }
     }
 
     /** Per file: a finished file leaves the screen even while others still run. */

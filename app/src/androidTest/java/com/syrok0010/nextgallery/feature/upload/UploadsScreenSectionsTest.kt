@@ -113,6 +113,7 @@ class UploadsScreenSectionsTest {
             ),
             refreshLibrary = {},
             restart = { restarts.incrementAndGet() },
+            discardParts = {},
         )
     }
 
@@ -201,7 +202,7 @@ class UploadsScreenSectionsTest {
     )
 
     @Test fun confirmationAndMismatchesShareAttentionWhileVerificationMovesToInProgress() {
-        val deletion = PhoneDeletion(scope) { _, _, _ ->
+        val deletion = PhoneDeletion(scope, { error("Unexpected replacement") }) { _, _, _ ->
             error("Must wait for the user")
         }
         val ok = target(1)
@@ -249,7 +250,7 @@ class UploadsScreenSectionsTest {
     }
 
     @Test fun skippingAllMismatchesLeavesTheTransferErrorAndTheOngoingCheck() {
-        val deletion = PhoneDeletion(scope) { _, _, _ ->
+        val deletion = PhoneDeletion(scope, { error("Unexpected replacement") }) { _, _, _ ->
             error("Unexpected deletion")
         }
         deletion.start(listOf(target(1), target(2))) { false }

@@ -118,6 +118,7 @@ class UploadTransferTest {
             {},
             // The queue releases claims of other processes on start; the test claims as this one.
             processId = EXECUTOR,
+            discardParts = uploadsClient::cancel,
         )
         transfer = newTransfer()
     }
@@ -161,6 +162,17 @@ class UploadTransferTest {
             ),
             UploadAlbum("test", "Trip"),
         )
+    }
+
+    private suspend fun enqueueReplacement() {
+        val file = UploadSelection(
+            MediaAssetRef.LocalContent("content://phone/photo/1", 1, stamp.size),
+            "photo.jpg",
+            "image/jpeg",
+            stamp = stamp,
+            replacement = ReplacementTarget(42, listOf("Photos", "photo.jpg"), "v1"),
+        )
+        assertTrue(queue.submitReplacement(file))
     }
 
     private fun RecordedRequest.queriesUploadedPhoto() =
@@ -305,6 +317,171 @@ class UploadTransferTest {
         assertEquals(listOf("link 42", "album 42"), actions)
         assertEquals(1, queue.unseenResult()?.existing)
     }
+
+    @Test fun replacementResumesItsPartsAndRetriesOnlyVerificationAfterReceipt() =
+        runBlocking {
+            partSize = 4
+            var attempt = 1
+            var moved = false
+            override = { r ->
+                when {
+                    r.method == "PROPFIND" && r.target == PHOTO_PATH -> photoProperties(if (moved) "v2" else "v1")
+
+                    r.method == "PUT" &&
+                        r.target.endsWith(
+                            "/2",
+                        ) &&
+                        attempt == 1 -> MockResponse.Builder().code(503).build()
+
+                    r.method == "PROPFIND" && attempt == 2 ->
+                        MockResponse
+                            .Builder()
+                            .code(207)
+                            .body(
+                                """<d:multistatus xmlns:d="DAV:"><d:response><d:href>${r.target}/1</d:href>
+                    <d:propstat><d:prop><d:getcontentlength>4</d:getcontentlength></d:prop>
+                    <d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>""",
+                            ).build()
+
+                    r.method == "MOVE" -> {
+                        moved = true
+                        MockResponse.Builder().code(204).build()
+                    }
+
+                    r.method == "PATCH" -> if (attempt == 2) {
+                        MockResponse
+                            .Builder()
+                            .code(
+                                503,
+                            ).build()
+                    } else {
+                        digest()
+                    }
+
+                    else -> null
+                }
+            }
+            enqueueReplacement()
+            assertTrue(queue.drain(transfer::upload))
+            val job = journal.jobs().single()
+            assertEquals(TransferState.Uncertain, job.state)
+            assertFalse(recorded.any { it.method == "DELETE" })
+            attempt = 2
+            assertTrue(queue.drain(newTransfer()::upload))
+            val pending = journal.jobs().single()
+            assertEquals(mapOf(FollowUp.Verify to StepState.Pending), pending.steps)
+            val paused = uploadEntries(listOf(pending), null).single()
+            assertTrue(paused.verifying)
+            assertEquals(UploadPhase.Waiting, paused.phase)
+            assertNull(queue.unseenResult())
+            attempt = 3
+            assertFalse(queue.drain { _, _, _ -> error("Must retry the check alone") })
+            val root = "/remote.php/dav/uploads/test/${job.id}"
+            assertEquals(
+                listOf(
+                    "MKCOL $root",
+                    "PUT $root/1",
+                    "PUT $root/2",
+                    "PUT $root/2",
+                    "PUT $root/3",
+                    "MOVE $root/.file",
+                ),
+                uploads(),
+            )
+            assertEquals(mapOf(FollowUp.Verify to StepState.Done), journal.jobs().single().steps)
+            assertEquals(1, queue.unseenResult()?.uploaded)
+        }
+
+    @Test fun singlePartReplacementRecoversLostMoveResponseWithoutAnotherWrite() =
+        runBlocking {
+            partSize = 100
+            var moved = false
+            override = { r ->
+                when (r.method) {
+                    "PROPFIND" -> if (r.target == PHOTO_PATH) photoProperties(if (moved) "v2" else "v1") else null
+
+                    "MOVE" -> {
+                        moved = true
+                        MockResponse.Builder().code(504).build()
+                    }
+
+                    "PATCH" -> digest()
+
+                    else -> null
+                }
+            }
+            enqueueReplacement()
+            assertTrue(queue.drain(transfer::upload))
+            assertFalse(queue.drain(newTransfer()::upload))
+            assertEquals(listOf("MKCOL", "PUT", "MOVE"), uploads().map { it.substringBefore(' ') })
+            assertEquals(1, recorded.count { it.method == "PATCH" })
+            assertEquals(1, queue.unseenResult()?.uploaded)
+            assertTrue(journal.jobs().single().steps.isEmpty())
+        }
+
+    @Test fun replacementRefusesAnotherFileAtTheConfirmedPathEvenWithTheSameEtag() = runBlocking {
+        override = { r ->
+            if (r.method == "PROPFIND" && r.target == PHOTO_PATH) photoProperties("v1", fileId = 99) else null
+        }
+        enqueueReplacement()
+        assertFalse(queue.drain(transfer::upload))
+        assertEquals(UploadProblem.Replacement, journal.jobs().single().problem)
+        assertEquals(listOf("PROPFIND $PHOTO_PATH"), requests.toList())
+    }
+
+    @Test fun changedDestinationIsNeverOverwrittenOrRedirected() =
+        runBlocking {
+            override = { r ->
+                when (r.method) {
+                    "PROPFIND" -> if (r.target == PHOTO_PATH) photoProperties("v2") else null
+
+                    "PATCH" ->
+                        MockResponse
+                            .Builder()
+                            .code(
+                                204,
+                            ).addHeader("OC-Checksum", "SHA256:" + "a".repeat(64))
+                            .build()
+
+                    else -> null
+                }
+            }
+            enqueueReplacement()
+            assertFalse(queue.drain(transfer::upload))
+            assertEquals(UploadProblem.Replacement, journal.jobs().single().problem)
+            assertTrue(uploads().isEmpty())
+        }
+
+    @Test fun cancelledReplacementDropsOnlyItsTemporaryCollection() =
+        runBlocking {
+            partSize = 4
+            val removed = kotlinx.coroutines.CompletableDeferred<String>()
+            override = { r ->
+                when (r.method) {
+                    "PROPFIND" -> if (r.target == PHOTO_PATH) photoProperties("v1") else null
+
+                    "PUT" -> MockResponse.Builder().code(503).build()
+
+                    "DELETE" -> {
+                        removed.complete(r.target)
+                        MockResponse.Builder().code(204).build()
+                    }
+
+                    else -> null
+                }
+            }
+            enqueueReplacement()
+            assertTrue(queue.drain(transfer::upload))
+            val id = journal.jobs().single().id
+            queue.cancel(id)
+            assertEquals(
+                "/remote.php/dav/uploads/test/$id",
+                kotlinx.coroutines.withTimeout(5000) {
+                    removed.await()
+                },
+            )
+            assertEquals(TransferState.Cancelled, journal.jobs().single().state)
+        }
 
     @Test fun matchingDigestCannotAcceptAnOriginalChangedDuringTheCheck() =
         runBlocking {
