@@ -198,26 +198,30 @@ class MediaContractTest {
         assertThrows(IllegalArgumentException::class.java) { MediaIdentity(MediaId("empty")) }
     }
 
-    @Test fun `unified output is rejected by source projection boundaries`() {
-        val item =
-            item(
-                MediaAssetRef.LocalFirst(
-                    MediaAssetRef.LocalContent("content://media/1", 1, 1),
-                    MediaAssetRef.MemoriesFile(42),
+    @Test fun `duplicate source in a batch uses latest aliases without reconciling twice`() {
+        val local = MediaSourceIdentity.Local("content://media/1")
+        val remote = MediaSourceIdentity.Remote(42)
+        val staleAlias = MediaAlias(MediaAliasKind.Auid, "stale")
+        val freshAlias = MediaAlias(MediaAliasKind.Auid, "fresh")
+        val existingId = MediaId("existing")
+        val result = reconcileMediaIdentities(
+            candidates = listOf(
+                MediaIdentityCandidate(remote, setOf(staleAlias)),
+                MediaIdentityCandidate(remote, setOf(freshAlias)),
+            ),
+            initialRecords = listOf(
+                MediaIdentityRecord(
+                    MediaIdentity(existingId, localUri = local.uri),
+                    localAliases = setOf(staleAlias),
                 ),
-            )
-        assertThrows(IllegalArgumentException::class.java) { LocalMediaProjection(listOf(item)) }
-        assertThrows(IllegalArgumentException::class.java) { RemoteMediaProjection(listOf(item)) }
-    }
+            ),
+            mediaIdFactory = { MediaId("separate") },
+        )
 
-    @Test fun `source projection owns its validated list`() {
-        val items = mutableListOf(item(MediaAssetRef.MemoriesFile(42)))
-        val projection = RemoteMediaProjection(items)
-        items.clear()
-        assertEquals(1, projection.items.size)
-        assertThrows(UnsupportedOperationException::class.java) {
-            (projection.items as MutableList).clear()
-        }
+        assertEquals(MediaId("separate"), result.resolution.mediaIds[remote])
+        assertEquals(setOf(freshAlias), result.records.getValue(MediaId("separate")).remoteAliases)
+        assertNull(result.records.getValue(existingId).identity.fileId)
+        assertTrue(result.resolution.conflicts.isEmpty())
     }
 
     private fun item(asset: MediaAssetRef) =

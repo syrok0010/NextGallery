@@ -2,7 +2,6 @@ package com.syrok0010.nextgallery.feature.library
 
 import com.syrok0010.nextgallery.core.media.MediaAssetRef
 import com.syrok0010.nextgallery.core.media.MediaId
-import com.syrok0010.nextgallery.core.media.MediaIdentityBindings
 import com.syrok0010.nextgallery.core.media.MediaItem
 import com.syrok0010.nextgallery.core.media.localCopy
 import com.syrok0010.nextgallery.core.media.remoteCopy
@@ -50,14 +49,11 @@ internal object MediaLibraryProjection {
         localItems: List<MediaItem>,
         files: Map<Long, MediaItem>,
         timelineIds: List<Long>,
-        bindings: MediaIdentityBindings,
         previous: CanonicalMediaLibrary = CanonicalMediaLibrary(),
     ): CanonicalMediaLibrary {
-        val local = localItems.mapNotNull(bindings::current)
-        val known = local.associateByTo(persistentHashMapOf<MediaId, MediaItem>().builder()) { it.mediaId }
-        val remote = buildMap {
-            for ((fileId, copy) in files) {
-                val item = bindings.current(copy) ?: continue
+        val known = localItems.associateByTo(persistentHashMapOf<MediaId, MediaItem>().builder()) { it.mediaId }
+        val remote = buildMap(files.size) {
+            for ((fileId, item) in files) {
                 val phone = known[item.mediaId]?.localCopy
                 known[item.mediaId] = if (phone == null) item else item.copy(
                     assetRef = MediaAssetRef.LocalFirst(phone, requireNotNull(item.remoteCopy)),
@@ -69,7 +65,7 @@ internal object MediaLibraryProjection {
         val slotted = slots.toHashSet()
         val timeline = buildList {
             for (id in slots) add(TimelinePosition(known.getValue(id)))
-            for (item in local) if (item.mediaId !in slotted) add(TimelinePosition(item))
+            for (item in localItems) if (item.mediaId !in slotted) add(TimelinePosition(item))
         }
         val sameSlots = timeline == previous.timeline && timeline.all { position ->
             val item = known[position.mediaId]
@@ -77,7 +73,7 @@ internal object MediaLibraryProjection {
             item?.remoteFileId == old?.remoteFileId && (item?.localCopy == null) == (old?.localCopy == null)
         }
         val sameRemote = remote == previous.byFileId
-        val projectedLocal = local.map { known.getValue(it.mediaId) }
+        val projectedLocal = localItems.map { known.getValue(it.mediaId) }
         val sameLocal = projectedLocal.size == previous.localItems.size &&
             projectedLocal.indices.all { index ->
                 val next = projectedLocal[index]

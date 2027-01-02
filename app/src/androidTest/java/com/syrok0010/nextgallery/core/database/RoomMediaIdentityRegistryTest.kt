@@ -232,7 +232,7 @@ class RoomMediaIdentityRegistryTest {
         val localRepository = LocalMediaProjectionRepository(database)
         localRepository.saveLocalMediaBatch(listOf(local))
         val projected = MediaLibraryProjection.project(
-            listOf(local), mapOf(FILE_ID to cached), listOf(FILE_ID), registry.bindings.value,
+            listOf(local), mapOf(FILE_ID to cached), listOf(FILE_ID),
         )
         val joined = projected.timelineItems().single()
         assertEquals(local.mediaId, joined.mediaId)
@@ -293,7 +293,7 @@ class RoomMediaIdentityRegistryTest {
             .mediaIds.getValue(other)
         val remote = mediaItem(remoteId).copy(auid = alias.value)
         val library = MediaLibraryProjection.project(
-            local, mapOf(FILE_ID to remote), listOf(FILE_ID), registry.bindings.value,
+            local, mapOf(FILE_ID to remote), listOf(FILE_ID),
         )
         assertEquals(2, library.timelineItems().size)
         assertNull(library.byId.getValue(phoneId).remoteFileId)
@@ -308,7 +308,7 @@ class RoomMediaIdentityRegistryTest {
         val remote = MediaSourceIdentity.Remote(FILE_ID)
         val local = localMediaItem(registry.resolveId(phone))
         val cloud = mediaItem(registry.resolveId(remote))
-        val store = MediaLibraryStore(registry.bindings)
+        val store = MediaLibraryStore(registry)
         store.replaceLocal(listOf(local))
         store.refreshTimeline(snapshot(cloud))
         val before = store.current
@@ -397,8 +397,6 @@ class RoomMediaIdentityRegistryTest {
 
         assertEquals(true, registry.link(existing = local, linked = remote))
 
-        val earlyCopy = mediaItem(earlyRemote.mediaIds.getValue(remote))
-        assertEquals(localId, registry.bindings.value.current(earlyCopy)?.mediaId)
         assertEquals(MediaId("early-remote-id"), earlyRemote.mediaIds.getValue(remote))
         assertEquals(
             localId,
@@ -457,15 +455,26 @@ class RoomMediaIdentityRegistryTest {
         val remote = MediaSourceIdentity.Remote(FILE_ID)
         val original = localMediaItem(registry.resolveId(phone))
         val cloudId = registry.resolveId(remote)
-        val before = registry.bindings.value
-        assertTrue(registry.link(remote, phone))
-        assertEquals(cloudId, registry.bindings.value.current(original)?.mediaId)
-        assertEquals(original, before.current(original))
-        registry.forget(listOf(phone))
-        assertNull(registry.bindings.value.current(original))
-        val restored = registry.resolveId(phone)
-        assertNotEquals(cloudId, restored)
-        assertEquals(restored, registry.bindings.value.current(original)?.mediaId)
+        val events = mutableListOf<com.syrok0010.nextgallery.core.media.MediaIdentityChange>()
+        val unsubscribe = registry.addChangeListener { events += it }
+        try {
+            assertTrue(registry.link(remote, phone))
+            assertEquals(
+                listOf(com.syrok0010.nextgallery.core.media.MediaIdentityChange.Linked(phone, cloudId)),
+                events,
+            )
+            assertEquals(cloudId, registry.resolveId(phone))
+            registry.forget(listOf(phone))
+            assertEquals(
+                com.syrok0010.nextgallery.core.media.MediaIdentityChange.Forgotten(setOf(phone)),
+                events.last(),
+            )
+            val restored = registry.resolveId(phone)
+            assertNotEquals(cloudId, restored)
+            assertNotEquals(original.mediaId, restored)
+        } finally {
+            unsubscribe()
+        }
     }
 
     @Test

@@ -32,7 +32,7 @@ internal class MediaLibraryCoordinator(
         check(running.tryLock()) { "Library indexing already running" }
         try {
             coroutineScope {
-                launch { store.observeBindings() }
+                launch { store.observeIdentityChanges() }
                 localMedia
                     .updates(reconcileRequests = localRefresh, access = permissions)
                     .onEach { store.publishLocalStatus(it.toLibraryStatus()) }

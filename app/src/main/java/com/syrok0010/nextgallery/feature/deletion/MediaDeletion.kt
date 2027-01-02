@@ -36,7 +36,11 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.KSerializer
+import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.encoding.Decoder
+import kotlinx.serialization.encoding.Encoder
 
 /** Which copies of objects that exist both on the phone and in the cloud go to the trash. */
 internal enum class DeletionScope { Everywhere, PhoneOnly, CloudOnly }
@@ -44,7 +48,7 @@ internal enum class DeletionScope { Everywhere, PhoneOnly, CloudOnly }
 /** [identity] keeps the original copies. [scope] says what to remove for this item. */
 @Serializable
 internal data class DeletionTarget(
-    val identity: MediaIdentity,
+    @Serializable(with = MediaIdentitySerializer::class) val identity: MediaIdentity,
     val scope: DeletionScope,
     val isVideo: Boolean,
 ) {
@@ -464,3 +468,26 @@ internal fun mediaDeletionMessage(result: DeletionResult): List<UiText> =
         if (result.cloud.deleted > 0) add(uiText(R.string.delete_done_cloud, result.cloud.deleted))
         if (result.cloud.failed > 0) add(uiText(R.string.delete_done_failed, result.cloud.failed))
     }
+
+private object MediaIdentitySerializer : KSerializer<MediaIdentity> {
+    @Serializable
+    @SerialName("MediaIdentity")
+    private class Stored(
+        val mediaId: String,
+        val localUri: String? = null,
+        val fileId: Long? = null,
+    )
+
+    override val descriptor = Stored.serializer().descriptor
+
+    override fun serialize(encoder: Encoder, value: MediaIdentity) =
+        encoder.encodeSerializableValue(
+            Stored.serializer(),
+            Stored(value.mediaId.value, value.localUri, value.fileId),
+        )
+
+    override fun deserialize(decoder: Decoder) =
+        decoder.decodeSerializableValue(Stored.serializer()).let {
+            MediaIdentity(MediaId(it.mediaId), it.localUri, it.fileId)
+        }
+}

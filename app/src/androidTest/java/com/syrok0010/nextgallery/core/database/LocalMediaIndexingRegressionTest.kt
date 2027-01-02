@@ -155,8 +155,7 @@ class LocalMediaIndexingRegressionTest {
         )
 
     private class CountingMediaIdentityRegistry(private val delegate: MediaIdentityRegistry) :
-        MediaIdentityRegistry {
-        override val bindings get() = delegate.bindings
+        MediaIdentityRegistry by delegate {
         var resolvedCandidateCount = 0
 
         override suspend fun resolve(
@@ -165,13 +164,6 @@ class LocalMediaIndexingRegressionTest {
             resolvedCandidateCount += candidates.size
             return delegate.resolve(candidates)
         }
-
-        override suspend fun forget(sources: Collection<MediaSourceIdentity>) {
-            delegate.forget(sources)
-        }
-
-        override suspend fun link(existing: MediaSourceIdentity, linked: MediaSourceIdentity) =
-            delegate.link(existing, linked)
     }
 
     private companion object {

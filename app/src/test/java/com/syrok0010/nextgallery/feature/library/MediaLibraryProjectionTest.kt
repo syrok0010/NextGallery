@@ -2,7 +2,6 @@ package com.syrok0010.nextgallery.feature.library
 
 import com.syrok0010.nextgallery.core.media.MediaAssetRef
 import com.syrok0010.nextgallery.core.media.MediaId
-import com.syrok0010.nextgallery.core.media.MediaIdentityBindings
 import com.syrok0010.nextgallery.core.network.memories.MemoriesPhotoDto
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotSame
@@ -11,7 +10,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class MediaLibraryProjectionTest {
-    private val bindings = MediaIdentityBindings()
     private val remote = MemoriesPhotoDto(
         fileid = 42,
         dayid = 20,
@@ -34,7 +32,6 @@ class MediaLibraryProjectionTest {
             listOf(local),
             mapOf(42L to updated, 7L to outside),
             emptyList(),
-            bindings,
         )
         val combined = MediaAssetRef.LocalFirst(
             local.assetRef as MediaAssetRef.LocalContent,
@@ -64,7 +61,6 @@ class MediaLibraryProjectionTest {
             emptyList(),
             mapOf(42L to remote),
             emptyList(),
-            bindings,
         )
         assertTrue(library.timelineItems().isEmpty())
         assertEquals(remote, library.byId[remote.mediaId])
@@ -75,13 +71,11 @@ class MediaLibraryProjectionTest {
             listOf(local),
             mapOf(42L to remote),
             listOf(42L),
-            bindings,
         )
         val second = MediaLibraryProjection.project(
             listOf(local),
             mapOf(42L to remote.copy(etag = "updated", isFavorite = true)),
             listOf(42L),
-            bindings,
             previous = first,
         )
         assertSame(first.structure, second.structure)
@@ -93,7 +87,6 @@ class MediaLibraryProjectionTest {
             listOf(local),
             mapOf(42L to remote),
             listOf(42L),
-            bindings,
         )
         val extraCloud = remote.copy(
             mediaId = MediaId("cloud-only"),
@@ -104,7 +97,6 @@ class MediaLibraryProjectionTest {
             listOf(local),
             mapOf(42L to remote, 99L to extraCloud),
             listOf(42L, 99L),
-            bindings,
             previous = first,
         )
         assertNotSame(first.structure, second.structure)

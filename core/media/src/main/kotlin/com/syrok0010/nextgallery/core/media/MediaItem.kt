@@ -52,31 +52,6 @@ val MediaItem.hasRemoteCopy: Boolean
 val MediaItem.hasLocalCopy: Boolean
     get() = assetRef is MediaAssetRef.LocalContent || assetRef is MediaAssetRef.LocalFirst
 
-/** Validated source projection. Unified LocalFirst objects cannot be fed back as input. */
-class LocalMediaProjection(items: List<MediaItem>) {
-    val items: List<MediaItem> = java.util.Collections.unmodifiableList(items.toList())
-    init {
-        require(
-            this.items.all {
-                it.assetRef is MediaAssetRef.LocalContent && it.takenAtEpochSeconds != null
-            },
-        ) {
-            "Local projection requires local copies with canonical time"
-        }
-    }
-}
-
-class RemoteMediaProjection(items: List<MediaItem>) {
-    val items: List<MediaItem> = java.util.Collections.unmodifiableList(items.toList())
-    init {
-        require(
-            this.items.all {
-                it.assetRef is MediaAssetRef.MemoriesFile
-            },
-        ) { "Remote projection requires remote copies" }
-    }
-}
-
 val MediaItem.localCopy: MediaAssetRef.LocalContent?
     get() = when (val asset = assetRef) {
         is MediaAssetRef.LocalContent -> asset

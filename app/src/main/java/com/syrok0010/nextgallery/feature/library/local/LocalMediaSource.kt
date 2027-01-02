@@ -151,6 +151,7 @@ class LocalMediaSource(
     private inner class Catalog(private val output: SendChannel<LocalMediaIndexState>, cached: List<MediaItem>) {
         private val itemsByUri = cached.associateByTo(linkedMapOf()) { it.localContentUri() }
         private val removed = mutableSetOf<String>()
+        private val conflictedUris = mutableSetOf<String>()
         private var dirty = false
         private var initialScan = cached.isEmpty()
         var published = LocalMediaIndexState(cached, progress = null, initial = initialScan)
@@ -164,6 +165,7 @@ class LocalMediaSource(
         suspend fun remove(uris: Set<String>) {
             removed.addAll(uris)
             itemsByUri.keys.removeAll(uris)
+            conflictedUris.removeAll(uris)
             publish(published.copy(items = published.items.filterNot { it.localContentUri() in uris }))
         }
 
@@ -217,7 +219,7 @@ class LocalMediaSource(
                 writes.withLock {
                     check(!completed) { "MediaStore emitted data after completion" }
                     val metadata = batch.metadata.filterNot { it.contentUri in removed }
-                    val mappedItems = mapMetadata(metadata, itemsByUri)
+                    val mappedItems = mapMetadata(metadata, itemsByUri, conflictedUris)
                     val changedItems = mappedItems.filter { itemsByUri[it.localContentUri()] != it }
                     projectionStore.saveLocalMediaBatch(changedItems)
                     // A row without usable timeline metadata still proves the source exists.
@@ -230,6 +232,7 @@ class LocalMediaSource(
                         seenUris.removeAll(removed)
                         projectionStore.finishLocalMediaReconciliation(seenUris)
                         dirty = itemsByUri.keys.retainAll(seenUris) || dirty
+                        conflictedUris.retainAll(seenUris)
                     }
                     val items = if (dirty && (completed || lastPublication.elapsedNow() >= publicationInterval)) {
                         dirty = false
@@ -254,6 +257,7 @@ class LocalMediaSource(
     private suspend fun mapMetadata(
         metadata: List<LocalMediaMetadata>,
         existingItems: Map<String, MediaItem>,
+        conflictedUris: MutableSet<String>,
     ): List<MediaItem> {
         val drafts = metadata.mapNotNull { item ->
             val timestamp = item.timelineEpochSeconds() ?: return@mapNotNull null
@@ -266,6 +270,7 @@ class LocalMediaSource(
             LocalMediaDraft(item, timestamp, aliases, item.captureDayId ?: localMediaDayId(timestamp))
         }
         val unchangedItems = drafts.mapNotNull { draft ->
+            if (draft.metadata.contentUri in conflictedUris) return@mapNotNull null
             existingItems[draft.metadata.contentUri]?.takeIf { existing ->
                 draft.toMediaItem(existing.mediaId) == existing
             }
@@ -278,6 +283,16 @@ class LocalMediaSource(
             )
         }
         val resolution = identityRegistry.resolve(candidates)
+        for (source in resolution.mediaIds.keys) {
+            if (source is MediaSourceIdentity.Local && source !in resolution.conflicts) {
+                conflictedUris.remove(source.uri)
+            }
+        }
+        for (source in resolution.conflicts.keys) {
+            if (source is MediaSourceIdentity.Local) {
+                conflictedUris.add(source.uri)
+            }
+        }
         return drafts.map { draft ->
             unchangedItems[draft.metadata.contentUri]
                 ?: draft.toMediaItem(resolution.mediaIds.getValue(draft.metadata.sourceIdentity()))

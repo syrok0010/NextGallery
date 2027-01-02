@@ -494,6 +494,56 @@ class LocalMediaSourceTest {
         assertEquals(listOf("content://images/1"), states.last().items.map(MediaItem::localContentUri))
     }
 
+    @Test
+    fun `conflicted local duplicate re-resolves once the first duplicate disappears`() = runBlocking {
+        val requests = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+        val first = metadata("content://images/1", taken = 300_000).copy(displayName = "dup.jpg")
+        val second = metadata("content://images/2", taken = 300_000).copy(displayName = "dup.jpg")
+        var currentRows = listOf(first, second)
+        val identities = InMemoryMediaIdentityRegistry()
+        val store = InMemoryLocalMediaProjectionStore()
+        val source = LocalMediaSource(
+            reader = LocalMediaReader {
+                flowOf(
+                    LocalMediaBatch(
+                        metadata = currentRows,
+                        progress = LocalMediaIndexProgress(currentRows.size, currentRows.size),
+                    ),
+                )
+            },
+            projectionStore = store,
+            identityRegistry = identities,
+            changeObserver = LocalMediaChangeObserver { emptyFlow() },
+        )
+        source.updates(reconcileRequests = requests).test {
+            awaitItem() // Initial cached state.
+            val initial = awaitItem().items
+            assertEquals(2, initial.size)
+            val secondId = initial.single { it.localContentUri() == second.contentUri }.mediaId
+
+            // Remove the first duplicate and rescan: the second duplicate had unchanged metadata,
+            // so it must still re-resolve and claim the alias now that the conflict cleared.
+            identities.forget(listOf(MediaSourceIdentity.Local(first.contentUri)))
+            currentRows = listOf(second)
+            requests.tryEmit(Unit)
+            val afterRemoval = awaitItem().items
+            assertEquals(listOf(second.contentUri), afterRemoval.map(MediaItem::localContentUri))
+
+            val remote = MediaSourceIdentity.Remote(99)
+            val resolved = identities.resolve(
+                listOf(
+                    com.syrok0010.nextgallery.core.media.mediaIdentityCandidate(
+                        remote,
+                        afterRemoval.single().auid,
+                        afterRemoval.single().buid,
+                    ),
+                ),
+            )
+            assertEquals(secondId, resolved.mediaIds.getValue(remote))
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
     private class InMemoryLocalMediaProjectionStore(
         initialItems: List<MediaItem> = emptyList(),
     ) : LocalMediaProjectionStore {
@@ -518,7 +568,6 @@ class LocalMediaSourceTest {
 
     private class CountingMediaIdentityRegistry : MediaIdentityRegistry {
         private val delegate = InMemoryMediaIdentityRegistry()
-        override val bindings get() = delegate.bindings
         var resolvedCandidateCount = 0
 
         override suspend fun resolve(candidates: List<MediaIdentityCandidate>): MediaIdentityResolution {

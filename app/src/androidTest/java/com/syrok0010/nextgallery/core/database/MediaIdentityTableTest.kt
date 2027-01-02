@@ -100,10 +100,18 @@ class MediaIdentityTableTest {
             BEGIN SELECT RAISE(ABORT, 'test link failure'); END
                 """.trimIndent(),
             )
-            val before = registry.bindings.value
-            rejectsConstraint { registry.link(phone("uri-1"), cloud(42)) }
-            assertSame(before, registry.bindings.value)
-            assertEquals(setOf(local, remote), dao.byMediaIds(listOf("local", "remote")).toSet())
+            val changes = mutableListOf<com.syrok0010.nextgallery.core.media.MediaIdentityChange>()
+            val unsubscribe = registry.addChangeListener { changes += it }
+            try {
+                rejectsConstraint { registry.link(phone("uri-1"), cloud(42)) }
+                assertTrue(changes.isEmpty())
+                assertEquals(
+                    setOf(local, remote),
+                    dao.byMediaIds(listOf("local", "remote")).toSet(),
+                )
+            } finally {
+                unsubscribe()
+            }
 
             database.openHelper.writableDatabase.execSQL("DROP TRIGGER reject_link")
             assertTrue(registry.link(phone("uri-1"), cloud(42)))

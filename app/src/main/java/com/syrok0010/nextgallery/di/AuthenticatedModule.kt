@@ -199,9 +199,7 @@ internal fun authenticatedModule() =
                 named<MediaDeletionRepository>(),
             ) { get<MediaDeletionRepository>() }
             scoped {
-                MediaLibraryStore(
-                    get<MediaIdentityRegistry>().bindings,
-                )
+                MediaLibraryStore(get<MediaIdentityRegistry>())
             } bind MediaLibraryIndex::class
             scoped<OperationStatusSource>(named<LocalIndexingOperations>()) {
                 LocalIndexingOperations(get<MediaLibraryIndex>().localStatus, get())
