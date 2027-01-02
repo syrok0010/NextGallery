@@ -233,6 +233,9 @@
     <string name="delete_phone_failed">Не удалось переместить файлы телефона в корзину</string>
     <string name="delete_progress">Удаление из облака: %1$d из %2$d</string>
     <string name="delete_progress_phone">Перемещение в корзину телефона</string>
+    <string name="deletion_queued">Ожидает удаления</string>
+    <string name="deletion_active">Удаление…</string>
+    <string name="deletion_failed">Не удалось удалить все выбранные копии</string>
     <string name="delete_done">Удаление завершено</string>
     <string name="delete_done_with_errors">Удалено не всё</string>
     <string name="delete_done_phone">В корзине телефона: %1$d</string>
@@ -280,7 +283,7 @@
     <string name="operations_title">Операции</string>
     <string name="operations_open">Открыть операции</string>
     <string name="uploads_back">Назад</string>
-    <string name="uploads_cancel_all">Отменить все</string>
+    <string name="uploads_cancel_all">Отменить передачи</string>
     <string name="uploads_retry_now">Повторить сейчас</string>
     <string name="uploads_cancel_file">Отменить</string>
     <string name="uploads_clear">Очистить</string>

@@ -130,7 +130,7 @@ internal fun OperationsScreen(
                     modifier = Modifier.animateItem(placementSpec = moveSpec),
                 ) {
                     when (section) {
-                        OperationState.Waiting -> {
+                        OperationState.Waiting -> if (items.any { it is TransferOperation }) {
                             if (paused) {
                                 IconButton(onClick = uploads::retryNow) {
                                     Icon(Icons.Default.Refresh, stringResource(R.string.uploads_retry_now))
@@ -144,6 +144,7 @@ internal fun OperationsScreen(
                         OperationState.Done -> TextButton(onClick = {
                             uploads.clearFinished()
                             downloads.clearFinished()
+                            operations.deletions.clearFinished()
                             status.consumeSucceeded()
                         }) { Text(stringResource(R.string.uploads_clear)) }
                         else -> Unit
@@ -160,6 +161,9 @@ internal fun OperationsScreen(
                     is AlbumOperation -> ActivityCard(modifier) {
                         OperationRow(row.state, row.kind, row.title.asString(), row.details.map { it.asString() })
                     }
+                    is DeletionOperation -> DeletionCard(row, modifier) {
+                        operations.deletions.dismissFailure(row.jobId, row.item.target.identity.mediaId)
+                    }
                     is TransferOperation -> TransferRow(
                         row, uploads, downloads, row.key in moves.moving, modifier,
                     )
@@ -170,7 +174,21 @@ internal fun OperationsScreen(
 }
 
 @Composable
-private fun ActivityCard(modifier: Modifier, content: @Composable () -> Unit) {
+private fun DeletionCard(row: DeletionOperation, modifier: Modifier, dismiss: () -> Unit) {
+    val label = when (row.state) {
+        OperationState.Waiting -> R.string.deletion_queued
+        OperationState.Active -> R.string.deletion_active
+        OperationState.Attention -> R.string.deletion_failed
+        OperationState.Done -> R.string.delete_done
+    }
+    ActivityCard(modifier) {
+        OperationRow(row.state, OperationKind.Delete, row.item.name, listOf(stringResource(label)))
+        if (row.state == OperationState.Attention) TextButton(onClick = dismiss) { Text(stringResource(android.R.string.ok)) }
+    }
+}
+
+@Composable
+internal fun ActivityCard(modifier: Modifier, content: @Composable () -> Unit) {
     Surface(
         modifier = modifier.fillMaxWidth().padding(vertical = 4.dp),
         color = MaterialTheme.colorScheme.surfaceContainer,
