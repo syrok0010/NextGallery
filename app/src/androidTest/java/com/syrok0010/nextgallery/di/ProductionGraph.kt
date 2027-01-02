@@ -6,8 +6,6 @@ import androidx.compose.runtime.Composable
 import androidx.test.platform.app.InstrumentationRegistry
 import com.syrok0010.nextgallery.core.session.AccountCredentials
 import com.syrok0010.nextgallery.core.session.CredentialsStore
-import com.syrok0010.nextgallery.core.session.SessionStore
-import com.syrok0010.nextgallery.core.session.SessionUiState
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.job
@@ -19,7 +17,10 @@ import org.koin.dsl.koinApplication
 import org.koin.dsl.module
 
 /** Production definitions with private disk storage and an explicit credential-store replacement. */
-internal class ProductionGraph(credentials: AccountCredentials? = null) : AutoCloseable {
+internal class ProductionGraph(
+    credentials: AccountCredentials? = null,
+    startOnCreate: Boolean = true,
+) : AutoCloseable {
     private val base = InstrumentationRegistry.getInstrumentation().targetContext
     private val directory = File(base.cacheDir, "graph-${System.nanoTime()}").apply { mkdirs() }
     val context = object : ContextWrapper(base) {
@@ -45,7 +46,9 @@ internal class ProductionGraph(credentials: AccountCredentials? = null) : AutoCl
     }
     val koin get() = application.koin
     init {
-        koin.get<AuthenticatedGraph>().startIfSignedIn(koin.get())
+        if (startOnCreate) {
+            koin.get<AuthenticatedGraph>().startIfSignedIn(koin.get())
+        }
     }
     val scope get() = koin.get<AuthenticatedGraph>().requireScope()
 
@@ -56,7 +59,7 @@ internal class ProductionGraph(credentials: AccountCredentials? = null) : AutoCl
     override fun close() {
         // A short-lived test can finish while Room is still starting its first transaction.
         // Drain child jobs off the UI thread, leaving the scope itself for Koin to close.
-        if (koin.get<SessionStore>().session.value is SessionUiState.SignedIn) {
+        if (koin.get<AuthenticatedGraph>().run { runCatching { requireScope() }.isSuccess }) {
             val children = scope.get<CoroutineScope>().coroutineContext.job.children.toList()
             children.forEach { it.cancel() }
             runBlocking { children.joinAll() }

@@ -124,6 +124,21 @@ class AppCompositionTest {
         }
     }
 
+    @Test fun workerColdStartDoesNotStartLibraryCoordinatorUntilUiOpens() {
+        ProductionGraph(account, startOnCreate = false).use { graph ->
+            val authGraph = graph.koin.get<AuthenticatedGraph>()
+            val worker = buildUploadWorker(graph)
+            assertSame(graph.scope.get<UploadQueue>(), worker.queue)
+            assertFalse(authGraph.isLibraryStarted)
+            assertEquals(ListenableWorker.Result.success(), runBlocking { worker.doWork() })
+            assertFalse(authGraph.isLibraryStarted)
+            InstrumentationRegistry.getInstrumentation().runOnMainSync {
+                authGraph.ensureLibraryStarted()
+            }
+            assertTrue(authGraph.isLibraryStarted)
+        }
+    }
+
     @Test fun workerDefinitionSucceedsWithoutCrashingWhenSignedOut() {
         ProductionGraph(credentials = null).use { graph ->
             val worker = buildUploadWorker(graph)

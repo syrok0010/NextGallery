@@ -147,7 +147,9 @@ internal fun NextGalleryApp(
                     if (!isSignedIn) {
                         LoginScreen()
                     } else {
-                        UnboundKoinScope(graph.requireScope()) {
+                        val authenticatedScope = graph.requireScope()
+                        LaunchedEffect(authenticatedScope) { graph.ensureLibraryStarted() }
+                        UnboundKoinScope(authenticatedScope) {
                             AuthenticatedApp(
                                 navigator = navigator,
                                 darkTheme = darkTheme,

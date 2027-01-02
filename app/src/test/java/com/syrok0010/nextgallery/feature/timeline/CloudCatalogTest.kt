@@ -5,10 +5,21 @@ import com.syrok0010.nextgallery.core.media.MediaAssetRef
 import com.syrok0010.nextgallery.core.media.MediaId
 import com.syrok0010.nextgallery.core.media.MediaItem
 import com.syrok0010.nextgallery.core.session.AccountCredentials
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.Executors
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.*
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -478,6 +489,61 @@ class CloudCatalogTest {
         assertEquals(listOf(TimelineDay(10, 1), TimelineDay(9, 3)), after.days)
         assertEquals(4, after.days.sumOf { it.count })
         assertEquals(setOf(2L), library.current.byFileId.keys)
+    }
+
+    @Test fun `init and commands from background threads stay confined to the catalog scope dispatcher`() {
+        val ownerThread = Executors.newSingleThreadExecutor()
+        val callerThread = Executors.newSingleThreadExecutor()
+        try {
+            val dispatcher = ownerThread.asCoroutineDispatcher()
+            val ownerThreadId = ownerThread.submit<Long> { Thread.currentThread().id }.get()
+            val observedThreads = CopyOnWriteArrayList<Long>()
+            val catalogScope = CoroutineScope(SupervisorJob() + dispatcher)
+            val source = object : RemoteTimelineSource {
+                override suspend fun loadCachedTimeline(credentials: AccountCredentials): TimelineSnapshot? {
+                    observedThreads += Thread.currentThread().id
+                    return null
+                }
+                override suspend fun loadInitialTimeline(credentials: AccountCredentials): TimelineSnapshot {
+                    observedThreads += Thread.currentThread().id
+                    return timelineSnapshot(listOf(TimelineDay(10, 1)))
+                }
+                override suspend fun loadTimelineDays(credentials: AccountCredentials, dayIds: List<Int>): List<MediaItem> {
+                    observedThreads += Thread.currentThread().id
+                    return dayIds.map { mediaItem(1L, it) }
+                }
+            }
+            try {
+                // Construct and drive CloudCatalog from a different thread than catalogScope's dispatcher.
+                val catalog = callerThread.submit<CloudCatalog> {
+                    CloudCatalog(credentials(), source, catalogScope, library)
+                }.get()
+                runBlocking {
+                    withTimeout(5_000) {
+                        while (library.state.value.timeline?.loadedDayIds != setOf(10)) {
+                            delay(10)
+                        }
+                    }
+                    withContext(Dispatchers.Default) {
+                        catalog.refresh()
+                        catalog.requestDays(listOf(10))
+                        catalog.removeFiles(setOf(1L))
+                    }
+                    withTimeout(5_000) {
+                        while (observedThreads.size < 4) delay(10)
+                    }
+                }
+                assertTrue(observedThreads.isNotEmpty())
+                assertTrue("All catalog work must stay on scope thread", observedThreads.all { it == ownerThreadId })
+            } finally {
+                runBlocking {
+                    catalogScope.coroutineContext[Job]!!.cancelAndJoin()
+                }
+            }
+        } finally {
+            ownerThread.shutdownNow()
+            callerThread.shutdownNow()
+        }
     }
 
     private fun TestScope.workflow(source: Source) =

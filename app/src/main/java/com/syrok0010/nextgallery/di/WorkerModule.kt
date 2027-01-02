@@ -10,7 +10,7 @@ internal fun workerModule() =
     module {
         worker { params ->
             // A background cold start may request the worker before Application finishes eager setup.
-            val scope = get<AuthenticatedGraph>().startIfSignedIn(get())
+            val scope = get<AuthenticatedGraph>().startIfSignedIn(get(), startLibrary = false)
             UploadWorker(
                 context = androidContext(),
                 params = params.get(),
@@ -19,7 +19,7 @@ internal fun workerModule() =
             )
         }
         worker { params ->
-            val scope = get<AuthenticatedGraph>().startIfSignedIn(get())
+            val scope = get<AuthenticatedGraph>().startIfSignedIn(get(), startLibrary = false)
             DownloadWorker(
                 context = androidContext(),
                 params = params.get(),

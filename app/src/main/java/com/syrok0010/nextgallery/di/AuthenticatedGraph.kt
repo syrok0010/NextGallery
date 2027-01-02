@@ -15,32 +15,50 @@ import org.koin.core.scope.Scope
 internal class AuthenticatedGraph(private val koin: Koin) : AutoCloseable {
     @Volatile private var current: Scope? = null
 
+    @Volatile private var libraryStarted = false
+
+    val isLibraryStarted: Boolean get() = libraryStarted
+
     @Synchronized
-    fun start(credentials: AccountCredentials) {
-        current?.let {
+    fun start(credentials: AccountCredentials, startLibrary: Boolean = true) {
+        current?.let { existing ->
             check(
-                it.get<AuthenticatedSession>().credentials == credentials,
+                existing.get<AuthenticatedSession>().credentials == credentials,
             ) { "Authenticated graph is already running" }
+            if (startLibrary) startLibraryLocked(existing)
             return
         }
         val session = AuthenticatedSession(credentials)
         val scope = koin.createScope<AuthenticatedSession>("authenticated", session)
         try {
             scope.get<UploadQueue>()
-            val coordinator = scope.get<MediaLibraryCoordinator>()
-            scope.get<CoroutineScope>().launch { coordinator.run() }
+            if (startLibrary) startLibraryLocked(scope)
             current = scope
         } catch (error: Throwable) {
+            libraryStarted = false
             scope.close()
             throw error
         }
     }
 
     @Synchronized
-    fun startIfSignedIn(sessions: SessionStore): Scope? {
+    fun startIfSignedIn(sessions: SessionStore, startLibrary: Boolean = true): Scope? {
         val signedIn = sessions.session.value as? SessionUiState.SignedIn ?: return null
-        start(signedIn.credentials)
+        start(signedIn.credentials, startLibrary = startLibrary)
         return current
+    }
+
+    @Synchronized
+    fun ensureLibraryStarted() {
+        val scope = current ?: return
+        startLibraryLocked(scope)
+    }
+
+    private fun startLibraryLocked(scope: Scope) {
+        if (libraryStarted) return
+        val coordinator = scope.get<MediaLibraryCoordinator>()
+        scope.get<CoroutineScope>().launch { coordinator.run() }
+        libraryStarted = true
     }
 
     @Synchronized
@@ -48,6 +66,7 @@ internal class AuthenticatedGraph(private val koin: Koin) : AutoCloseable {
 
     @Synchronized
     override fun close() {
+        libraryStarted = false
         current?.takeUnless { it.closed }?.close()
         current = null
     }

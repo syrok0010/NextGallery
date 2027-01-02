@@ -148,7 +148,26 @@ internal fun authenticatedModule() =
                     refreshLocal = { get<MediaLibraryCoordinator>().refreshLocal() },
                 )
             }
-            scoped { create(::uploadQueue) }
+            scoped {
+                val graph = get<AuthenticatedGraph>()
+                val scope = get<CoroutineScope>()
+                uploadQueue(
+                    credentials = get(),
+                    library = get(),
+                    scope = scope,
+                    journal = get(),
+                    source = get(),
+                    dav = get(),
+                    identities = get(),
+                    albums = { get<Albums>() },
+                    context = get(),
+                    refreshLibrary = {
+                        if (graph.isLibraryStarted) {
+                            scope.launch { get<MediaLibraryCoordinator>().refreshRemote() }
+                        }
+                    },
+                )
+            }
             scoped<MemoriesCloudTrash>() bind CloudTrash::class
             scoped<NextcloudTrashBin>()
             scoped<PhoneCopyVerification> {
@@ -156,7 +175,22 @@ internal fun authenticatedModule() =
             }
             scoped { create(::mediaDeletion) }
             scoped<PhoneMediaSaver> { AndroidPhoneMediaSaver(get<Context>().contentResolver) }
-            scoped { create(::mediaDownload) } bind MediaDownloadSource::class
+            scoped {
+                val graph = get<AuthenticatedGraph>()
+                mediaDownload(
+                    library = get(),
+                    store = get(),
+                    permissions = get(),
+                    memories = get(),
+                    saver = get(),
+                    identities = get(),
+                    scope = get(),
+                    context = get(),
+                    onDownloaded = {
+                        if (graph.isLibraryStarted) get<MediaLibraryCoordinator>().refreshLocal()
+                    },
+                )
+            } bind MediaDownloadSource::class
             scoped<OperationStatusSource>(named<UploadQueue>()) { get<UploadQueue>() }
             scoped<OperationStatusSource>(named<MediaDownloadRepository>()) {
                 get<MediaDownloadRepository>()
@@ -255,9 +289,9 @@ private fun uploadQueue(
     source: PhoneFiles,
     dav: FilesDavClient,
     identities: MediaIdentityRegistry,
-    albums: Albums,
+    albums: () -> Albums,
     context: Context,
-    coordinator: MediaLibraryCoordinator,
+    refreshLibrary: () -> Unit,
 ): UploadQueue =
     UploadQueue(
         credentials,
@@ -270,7 +304,7 @@ private fun uploadQueue(
             UploadedCopiesFollowUp(identities, library::recordUpload),
             AlbumUploadFollowUp(albums),
         ),
-        refreshLibrary = { scope.launch { coordinator.refreshRemote() } },
+        refreshLibrary = refreshLibrary,
         schedule = { UploadWorker.schedule(context) },
         restart = { UploadWorker.schedule(context, now = true) },
     )
@@ -301,7 +335,7 @@ private fun mediaDownload(
     identities: MediaIdentityRegistry,
     scope: CoroutineScope,
     context: Context,
-    coordinator: MediaLibraryCoordinator,
+    onDownloaded: () -> Unit,
 ) = MediaDownloadRepository(
     library = library,
     store = store,
@@ -310,7 +344,7 @@ private fun mediaDownload(
     saver = saver,
     identities = identities,
     scope = scope,
-    onDownloaded = coordinator::refreshLocal,
+    onDownloaded = onDownloaded,
     schedule = { DownloadWorker.schedule(context) },
 )
 private fun libraryCoordinator(

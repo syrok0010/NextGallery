@@ -43,7 +43,7 @@ private fun bootstrapModule() =
     }
 
 private fun sessionStore(store: CredentialsStore, graph: AuthenticatedGraph) =
-    SessionStore(store, graph::start)
+    SessionStore(store) { graph.start(it) }
 
 private fun sessionViewModel(
     store: SessionStore,
