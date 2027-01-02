@@ -55,9 +55,9 @@ class MemoriesAlbumRemoverTest {
             val credentials = AccountCredentials(fixture.origin, "test", "secret", "test")
             val albums = MemoriesAlbums(
                 credentials,
-                MemoriesApiClient(fixture.transport) { credentials },
-                PhotosAlbumsDavClient(fixture.transport) { credentials },
-                FilesDavClient(fixture.transport) { credentials },
+                MemoriesApiClient(fixture.transport, credentials),
+                PhotosAlbumsDavClient(fixture.transport, credentials),
+                FilesDavClient(fixture.transport, credentials),
                 InMemoryMediaIdentityRegistry(),
             )
             assertEquals(

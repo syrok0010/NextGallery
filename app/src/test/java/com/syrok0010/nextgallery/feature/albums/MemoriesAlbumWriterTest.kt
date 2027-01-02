@@ -181,8 +181,8 @@ class MemoriesAlbumWriterTest {
 internal val NextcloudFixture.writer: MemoriesAlbums
     get() = MemoriesAlbums(
         credentials,
-        MemoriesApiClient(transport) { credentials },
-        PhotosAlbumsDavClient(transport) { credentials },
+        MemoriesApiClient(transport, credentials),
+        PhotosAlbumsDavClient(transport, credentials),
         dav,
         InMemoryMediaIdentityRegistry(),
     )

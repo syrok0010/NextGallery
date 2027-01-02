@@ -70,9 +70,9 @@ class MemoriesAlbumSourceTest {
         suspend fun load() =
             MemoriesAlbums(
                 credentials,
-                MemoriesApiClient(server.transport) { credentials },
-                PhotosAlbumsDavClient(server.transport) { credentials },
-                FilesDavClient(server.transport) { credentials },
+                MemoriesApiClient(server.transport, credentials),
+                PhotosAlbumsDavClient(server.transport, credentials),
+                FilesDavClient(server.transport, credentials),
                 InMemoryMediaIdentityRegistry(),
             ).loadCatalog()
 

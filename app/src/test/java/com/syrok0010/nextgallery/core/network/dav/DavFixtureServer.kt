@@ -49,11 +49,11 @@ internal class DavFixtureServer(private val respond: (DavRequest) -> DavResponse
     }
     val credentials = AccountCredentials(server.origin, "fixture", "password", userId = "anna")
     private val transport = NextcloudTransport(Json)
-    val client = FilesDavClient(transport) { credentials }
+    val client = FilesDavClient(transport, credentials)
     val uploader = DavUploader(
         client,
         UploadsDavClient(transport, credentials),
-        NextcloudCapabilitiesClient(transport) { credentials },
+        NextcloudCapabilitiesClient(transport, credentials),
     )
 
     override fun close() {

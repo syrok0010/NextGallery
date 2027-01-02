@@ -8,20 +8,16 @@ import kotlinx.serialization.Serializable
 import retrofit2.http.GET
 
 /** Endpoint-level access to the authenticated OCS capabilities of a Nextcloud server. */
-class NextcloudCapabilitiesClient(
-    private val transport: NextcloudTransport,
-    private val credentials: () -> AccountCredentials,
-) {
-    suspend fun capabilities(): NextcloudCapabilitiesDto {
-        val account = credentials()
-        return transport
+class NextcloudCapabilitiesClient(transport: NextcloudTransport, credentials: AccountCredentials) {
+    private val api: NextcloudCapabilitiesApi by lazy {
+        transport
             .retrofit(
-                transport.normalizeBaseUrl(account.serverUrl),
-                transport.authenticatedClient(account),
+                transport.normalizeBaseUrl(credentials.serverUrl),
+                transport.authenticatedClient(credentials),
             ).create(NextcloudCapabilitiesApi::class.java)
-            .capabilities()
-            .ocs.data.capabilities
     }
+
+    suspend fun capabilities(): NextcloudCapabilitiesDto = api.capabilities().ocs.data.capabilities
 }
 
 private interface NextcloudCapabilitiesApi {

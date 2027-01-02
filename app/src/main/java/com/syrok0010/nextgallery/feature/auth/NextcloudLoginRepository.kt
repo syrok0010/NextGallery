@@ -15,7 +15,7 @@ class NextcloudLoginRepository(
 ) : LoginGateway {
     override suspend fun checkMemories(credentials: AccountCredentials): MemoriesCompatibility =
         try {
-            MemoriesApiClient(transport) { credentials }
+            MemoriesApiClient(transport, credentials)
                 .describe()
                 ?.let { memoriesCompatibility(it.version) }
                 ?: MemoriesCompatibility.Unavailable
