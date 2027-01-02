@@ -1,7 +1,14 @@
 package com.syrok0010.nextgallery.feature.upload
 
+import kotlinx.coroutines.flow.flowOf
+import com.syrok0010.nextgallery.feature.albums.AlbumAdditionState
+import com.syrok0010.nextgallery.feature.albums.AlbumAddResult
+import com.syrok0010.nextgallery.feature.albums.AlbumRemovalState
+import com.syrok0010.nextgallery.feature.albums.AlbumRemovalResult
+import com.syrok0010.nextgallery.feature.library.LocalLibraryStatus
 import android.text.format.Formatter
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasScrollToNodeAction
@@ -17,23 +24,28 @@ import androidx.compose.ui.test.performScrollToNode
 import androidx.test.platform.app.InstrumentationRegistry
 import com.syrok0010.nextgallery.R
 import com.syrok0010.nextgallery.app.library.MediaLibraryStore
-import com.syrok0010.nextgallery.app.ui.TransfersScreen
+import com.syrok0010.nextgallery.app.ui.OperationStatus
+import com.syrok0010.nextgallery.app.ui.rememberOperationStatus
 import com.syrok0010.nextgallery.core.media.MediaAssetRef
 import com.syrok0010.nextgallery.core.media.MediaId
 import com.syrok0010.nextgallery.core.media.MediaItem
 import com.syrok0010.nextgallery.core.media.TransferProgress
 import com.syrok0010.nextgallery.core.network.dav.DavFilePath
+import com.syrok0010.nextgallery.core.operation.OperationKind
+import com.syrok0010.nextgallery.core.operation.OperationState
+import com.syrok0010.nextgallery.core.operation.OperationStatusSource
+import com.syrok0010.nextgallery.core.operation.OperationSummary
 import com.syrok0010.nextgallery.core.phone.PhoneVersion
 import com.syrok0010.nextgallery.core.session.AccountCredentials
 import com.syrok0010.nextgallery.core.session.CredentialsStore
 import com.syrok0010.nextgallery.core.session.SessionStore
+import com.syrok0010.nextgallery.core.ui.uiText
 import com.syrok0010.nextgallery.di.FakeMediaDownloadSource
 import com.syrok0010.nextgallery.di.MediaTestContext
 import com.syrok0010.nextgallery.feature.download.DownloadJobEntity
 import com.syrok0010.nextgallery.feature.download.DownloadJobState
 import com.syrok0010.nextgallery.feature.download.DownloadProblem
 import com.syrok0010.nextgallery.feature.library.seed
-import com.syrok0010.nextgallery.router.AppNavigator
 import com.syrok0010.nextgallery.string
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicInteger
@@ -42,6 +54,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -97,6 +110,60 @@ class UploadsScreenSectionsTest {
             Unit
         }
 
+    @Test fun libraryWorkShowsWithoutTransfersAndDoesNotDuplicateTransferSummaries() {
+        val indexing = flowOf(LocalLibraryStatus(hasAccess = true, loading = true))
+        val upload = OperationSummary(OperationKind.Upload, uiText(R.string.transfer_to_cloud), OperationState.Active)
+        val status = OperationStatus(emptyList(), mutableStateOf(listOf(upload)))
+        rule.setContent {
+            MediaTestContext { MaterialTheme { TestOperationsScreen(queue, status, indexing) } }
+        }
+        rule.onNodeWithText(string(R.string.operations_active)).assertIsDisplayed()
+        rule.onNodeWithText(string(R.string.local_indexing_reindexing)).assertIsDisplayed()
+        rule.onNodeWithText(string(R.string.operations_empty)).assertDoesNotExist()
+        rule.onNodeWithText(string(R.string.transfer_to_cloud)).assertDoesNotExist()
+    }
+
+    @Test fun libraryAndFileResultsShareHeadingsAndOnlySuccessesAreCleared() {
+        val additions = MutableStateFlow<AlbumAdditionState>(AlbumAdditionState.Done("Trip", AlbumAddResult(1, 0, 0), 0))
+        val removals = flowOf(AlbumRemovalState.Done("Trip", AlbumRemovalResult(0, 1)))
+        val failed = OperationSummary(
+            OperationKind.RemoveFromAlbum, uiText(R.string.album_contents_error), state = OperationState.Attention,
+        )
+        val done = OperationSummary(OperationKind.AddToAlbum, uiText(R.string.album_add_done, "Trip", 1), OperationState.Done)
+        val source = object : OperationStatusSource {
+            override val operations = MutableStateFlow(listOf(failed, done))
+            override fun consumeSucceeded() {
+                additions.value = AlbumAdditionState.Idle
+                operations.value = operations.value.filter { it.state == OperationState.Attention }
+            }
+            override fun consumeAll() = error("An error still needs attention")
+        }
+        val downloads = FakeMediaDownloadSource(
+            jobs = listOf(
+                DownloadJobEntity("a", "lake", 1, "Lake.jpg", null, state = DownloadJobState.Done),
+                DownloadJobEntity("b", "hill", 2, "Hill.jpg", null,
+                    state = DownloadJobState.Failed, problem = DownloadProblem.Network),
+            ),
+        )
+        rule.setContent {
+            MediaTestContext(downloads) {
+                val status = rememberOperationStatus(listOf(source))
+                MaterialTheme { TestOperationsScreen(queue, status, additions = additions, removals = removals) }
+            }
+        }
+
+        fun heading(title: Int) = context.getString(R.string.transfers_count, string(title), 2)
+        rule.onNodeWithText(heading(R.string.uploads_section_attention)).assertIsDisplayed()
+        rule.onNodeWithText(context.getString(R.string.album_remove_failed, 1)).assertIsDisplayed()
+        rule.onNodeWithText("Hill.jpg").assertIsDisplayed()
+        list().performScrollToNode(hasText(heading(R.string.uploads_section_done)))
+        rule.onNodeWithText(string(R.string.uploads_clear)).performClick()
+        rule.waitUntil(5000) { !visible(R.string.uploads_section_done) }
+        assertEquals(listOf(failed), source.operations.value)
+        assertEquals(listOf("b"), downloads.entries.value.map { it.id })
+        rule.onNodeWithText(heading(R.string.uploads_section_attention)).assertIsDisplayed()
+    }
+
     @Test fun simultaneousTransfersShowBothDirectionsAndDispatchDownloadActions() = runBlocking {
         queue.submit(files.map(::MediaId))
         val downloads = FakeMediaDownloadSource(
@@ -110,7 +177,7 @@ class UploadsScreenSectionsTest {
         )
         rule.setContent {
             MaterialTheme {
-                MediaTestContext(downloads) { TransfersScreen(queue, AppNavigator()) }
+                MediaTestContext(downloads) { TestOperationsScreen(queue) }
             }
         }
         queue.drain { _, job, report ->
@@ -135,7 +202,7 @@ class UploadsScreenSectionsTest {
         runBlocking {
             queue.submit(listOf(MediaId(UPLOADED)))
             rule.setContent {
-                MediaTestContext { MaterialTheme { TransfersScreen(queue, AppNavigator()) } }
+                MediaTestContext { MaterialTheme { TestOperationsScreen(queue) } }
             }
             queue.drain { account, job, report ->
                 val total = 4_294_967_296L
@@ -165,7 +232,7 @@ class UploadsScreenSectionsTest {
         runBlocking {
             queue.submit(files.map(::MediaId))
             rule.setContent {
-                MediaTestContext { MaterialTheme { TransfersScreen(queue, AppNavigator()) } }
+                MediaTestContext { MaterialTheme { TestOperationsScreen(queue) } }
             }
 
             // Queued files simply wait for the worker: nothing to hurry.

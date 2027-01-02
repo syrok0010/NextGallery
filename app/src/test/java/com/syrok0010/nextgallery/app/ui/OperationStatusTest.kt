@@ -7,7 +7,8 @@ import com.syrok0010.nextgallery.core.media.MediaId
 import com.syrok0010.nextgallery.core.media.MediaItem
 import com.syrok0010.nextgallery.core.operation.OperationKind
 import com.syrok0010.nextgallery.core.operation.OperationMediaActivity
-import com.syrok0010.nextgallery.core.operation.OperationStatusSnapshot
+import com.syrok0010.nextgallery.core.operation.OperationState
+import com.syrok0010.nextgallery.core.operation.OperationSummary
 import com.syrok0010.nextgallery.core.ui.uiText
 import com.syrok0010.nextgallery.feature.collection.MediaGridZoomLevel
 import com.syrok0010.nextgallery.feature.collection.MediaTileActivity
@@ -20,7 +21,7 @@ import com.syrok0010.nextgallery.feature.library.local.LocalMediaIndexProgress
 import com.syrok0010.nextgallery.feature.upload.UploadJob
 import com.syrok0010.nextgallery.feature.upload.UploadSelection
 import com.syrok0010.nextgallery.feature.upload.uploadActivity
-import com.syrok0010.nextgallery.feature.upload.uploadOperationSnapshots
+import com.syrok0010.nextgallery.feature.upload.uploadOperationSummaries
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
@@ -31,7 +32,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class OperationStatusTest {
-    private val snapshots = mutableStateOf(emptyList<OperationStatusSnapshot>())
+    private val snapshots = mutableStateOf(emptyList<OperationSummary>())
     private val status = OperationStatus(emptyList(), snapshots)
 
     /** A photo with a phone copy and a cloud copy, as the timeline shows it. */
@@ -117,7 +118,7 @@ class OperationStatusTest {
                 mediaId = PHOTO_ID.value,
             ),
         )
-        snapshots.value = uploadOperationSnapshots(
+        snapshots.value = uploadOperationSummaries(
             uploadActivity(listOf(job), setOf("job"), progress = null),
             result = null,
         )
@@ -128,6 +129,18 @@ class OperationStatusTest {
         )
     }
 
+    @Test fun activeWorkAndAnUnreadFailureRemainIndependent() {
+        val active = running(OperationKind.Upload, PHOTO_ID)
+        val failed = OperationSummary(OperationKind.Download, uiText(0), OperationState.Attention)
+        snapshots.value = listOf(active, failed)
+        assertEquals(OperationIndicator(active = true, error = true), status.indicator())
+        assertFalse(status.tryLogout { error("Upload still running") })
+
+        snapshots.value = listOf(active.copy(state = OperationState.Done), failed)
+        assertEquals(OperationIndicator(error = true), status.indicator())
+        assertTrue(status.tryLogout {})
+    }
+
     @Test fun onlyRunningWorkBlocksLogout() {
         var loggedOut = 0
         snapshots.value = listOf(running(OperationKind.Upload, PHOTO_ID))
@@ -135,7 +148,7 @@ class OperationStatusTest {
 
         // A result waiting to be read does not.
         snapshots.value = listOf(
-            OperationStatusSnapshot(OperationKind.Upload, uiText(0), failed = true),
+            OperationSummary(OperationKind.Upload, uiText(0), state = OperationState.Attention),
         )
         assertTrue(status.active)
         assertTrue(status.tryLogout { loggedOut++ })
@@ -165,10 +178,10 @@ class OperationStatusTest {
         }
 
     private fun running(kind: OperationKind, mediaId: MediaId) =
-        OperationStatusSnapshot(
+        OperationSummary(
             kind,
             uiText(0),
-            running = true,
+            state = OperationState.Active,
             media = listOf(OperationMediaActivity(mediaId)),
         )
 

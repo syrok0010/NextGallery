@@ -28,7 +28,7 @@ class UploadsBackTest {
         try {
             graph.koin.get<AppNavigator>().follow(AppLinks.Transfers)
             rule.setContent { graph.Content { NextGalleryApp() } }
-            val title = string(R.string.transfers_title)
+            val title = string(R.string.operations_title)
             rule.waitUntil(
                 10_000,
             ) { rule.onAllNodesWithText(title).fetchSemanticsNodes().isNotEmpty() }

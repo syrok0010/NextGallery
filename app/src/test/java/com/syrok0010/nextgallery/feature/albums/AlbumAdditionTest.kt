@@ -6,6 +6,7 @@ import com.syrok0010.nextgallery.R
 import com.syrok0010.nextgallery.core.media.MediaAssetRef
 import com.syrok0010.nextgallery.core.media.MediaId
 import com.syrok0010.nextgallery.core.media.MediaItem
+import com.syrok0010.nextgallery.core.operation.OperationState
 import com.syrok0010.nextgallery.core.session.AccountCredentials
 import com.syrok0010.nextgallery.core.session.CredentialsStore
 import com.syrok0010.nextgallery.core.session.SessionStore
@@ -123,7 +124,7 @@ class AlbumAdditionTest {
                 )
                 assertTrue(accepted)
                 val done = withTimeout(5_000) {
-                    additions.operations.first { it.singleOrNull()?.running == false }.single()
+                    additions.operations.first { it.singleOrNull()?.state == OperationState.Done }.single()
                 }
                 assertEquals(uiText(R.string.album_add_done, "Поход", 1), done.title)
                 assertEquals(listOf(pluralText(R.plurals.album_add_done_uploading, 1, 1)), done.details)
@@ -163,7 +164,7 @@ class AlbumAdditionTest {
                 assertTrue(additions.add(album, request))
                 assertFalse(additions.add(album, request))
                 release.countDown()
-                withTimeout(5_000) { additions.operations.first { it.singleOrNull()?.running == false } }
+                withTimeout(5_000) { additions.operations.first { it.singleOrNull()?.state == OperationState.Done } }
                 additions.consumeAll()
                 withTimeout(5_000) {
                     while (!additions.add(album, request)) kotlinx.coroutines.delay(10)
@@ -249,7 +250,7 @@ class AlbumAdditionTest {
                 )
 
                 val failed = withTimeout(5_000) {
-                    additions.operations.first { it.singleOrNull()?.failed == true }.single()
+                    additions.operations.first { it.singleOrNull()?.state == OperationState.Attention }.single()
                 }
                 FailedAddition(
                     failed.title,

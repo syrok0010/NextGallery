@@ -4,6 +4,7 @@ import com.syrok0010.nextgallery.R
 import com.syrok0010.nextgallery.core.media.MediaAssetRef
 import com.syrok0010.nextgallery.core.media.MediaId
 import com.syrok0010.nextgallery.core.media.MediaItem
+import com.syrok0010.nextgallery.core.operation.OperationState
 import com.syrok0010.nextgallery.core.transfer.TransferActivity
 import com.syrok0010.nextgallery.core.ui.UiText
 import com.syrok0010.nextgallery.core.ui.uiText
@@ -50,7 +51,7 @@ private fun DownloadProblem.message() = uiText(
     },
 )
 
-internal data class TransferEntry(
+internal data class TransferOperation(
     val id: String,
     val direction: TransferDirection,
     val name: String,
@@ -62,11 +63,22 @@ internal data class TransferEntry(
     val saving: Boolean = false,
     val verifying: Boolean = false,
     val cancellable: Boolean = false,
-) {
-    val key = "$direction:$id"
+) : Operation {
+    override val key = "$direction:$id"
+    override val state get() = when (phase) {
+        TransferPhase.Waiting -> OperationState.Waiting
+        TransferPhase.Active -> OperationState.Active
+        // A conflict has no retry or cancellation left.
+        TransferPhase.Error.NameConflict -> OperationState.Done
+        is TransferPhase.Error -> OperationState.Attention
+        else -> OperationState.Done
+    }
+    override val progress: Float?
+        get() = if (bytes == null || totalBytes == null || saving || verifying) null
+        else bytes.toFloat() / totalBytes.coerceAtLeast(1L)
 }
 
-internal fun UploadEntry.asTransfer() = TransferEntry(
+internal fun UploadEntry.asTransferOperation() = TransferOperation(
     id = id,
     direction = TransferDirection.ToCloud,
     name = selection.displayName,
@@ -90,15 +102,15 @@ internal fun UploadEntry.asTransfer() = TransferEntry(
     cancellable = cancellable,
 )
 
-internal fun DownloadJobEntity.asTransfer(
+internal fun DownloadJobEntity.asTransferOperation(
     activity: TransferActivity?,
     catalog: Map<MediaId, MediaItem>,
     hasAccess: Boolean,
-): TransferEntry {
+): TransferOperation {
     val media = MediaId(mediaId)
     val current = activity?.currentProgress?.takeIf { active && activity.currentMediaId == media }
     val failed = state == DownloadJobState.Failed
-    return TransferEntry(
+    return TransferOperation(
         id = id,
         direction = TransferDirection.ToPhone,
         name = displayName,

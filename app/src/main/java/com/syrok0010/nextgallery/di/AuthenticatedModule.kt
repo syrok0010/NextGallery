@@ -7,6 +7,7 @@ import com.syrok0010.nextgallery.app.library.LocalIndexingOperations
 import com.syrok0010.nextgallery.app.library.MediaLibraryCoordinator
 import com.syrok0010.nextgallery.app.library.MediaLibraryStore
 import com.syrok0010.nextgallery.app.library.TimelineProjectionStore
+import com.syrok0010.nextgallery.app.ui.Operations
 import com.syrok0010.nextgallery.core.database.NextGalleryDatabase
 import com.syrok0010.nextgallery.core.database.RoomMediaIdentityRegistry
 import com.syrok0010.nextgallery.core.media.MediaIdentityRegistry
@@ -171,8 +172,21 @@ internal fun authenticatedModule() =
                     get<MediaIdentityRegistry>().bindings,
                 )
             } bind MediaLibraryIndex::class
-            scoped<OperationStatusSource>(named<LocalIndexingOperations>()) {
-                LocalIndexingOperations(get<MediaLibraryIndex>().localStatus, get())
+            scoped { LocalIndexingOperations(get<MediaLibraryIndex>().localStatus, get()) }
+            scoped<OperationStatusSource>(
+                named<LocalIndexingOperations>(),
+            ) { get<LocalIndexingOperations>() }
+            scoped {
+                val albums = get<Albums>()
+                Operations(
+                    uploads = get(),
+                    downloads = get(),
+                    library = get(),
+                    permissions = get(),
+                    indexing = get<LocalIndexingOperations>().visible,
+                    additions = albums.additions,
+                    removals = albums.removals,
+                )
             }
             scoped<TimelineProjectionStore>()
             scoped { create(::libraryCoordinator) }

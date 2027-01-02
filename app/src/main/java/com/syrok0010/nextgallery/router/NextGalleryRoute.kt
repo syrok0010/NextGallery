@@ -12,7 +12,7 @@ internal sealed interface NextGalleryRoute : NavKey {
     data object Photos : NextGalleryRoute
 
     @Serializable
-    data object Transfers : NextGalleryRoute
+    data object Operations : NextGalleryRoute
 
     @Serializable
     data object FreeSpace : NextGalleryRoute
@@ -29,7 +29,7 @@ internal sealed interface NextGalleryRoute : NavKey {
 
             Albums -> "albums"
 
-            Transfers -> "transfers"
+            Operations -> "operations"
 
             FreeSpace -> "free-space"
 
@@ -44,7 +44,7 @@ internal sealed interface NextGalleryRoute : NavKey {
 /** The screen an [AppLinks] link opens; null for a link this version does not know. */
 internal fun linkRoute(link: Uri): NextGalleryRoute? =
     when (link) {
-        AppLinks.Transfers -> NextGalleryRoute.Transfers
+        AppLinks.Transfers -> NextGalleryRoute.Operations
         else -> null
     }
 

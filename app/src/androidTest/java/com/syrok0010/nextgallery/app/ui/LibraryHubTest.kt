@@ -20,7 +20,7 @@ class LibraryHubTest {
                 LibraryHub(
                     visible = true,
                     onDismiss = {},
-                    onTransfers = {},
+                    onOperations = {},
                     onFreeSpace = {},
                     onRefresh = {},
                     onLogout = {},
@@ -44,7 +44,7 @@ class LibraryHubTest {
                 LibraryHub(
                     visible = true,
                     onDismiss = {},
-                    onTransfers = {},
+                    onOperations = {},
                     onFreeSpace = {},
                     onRefresh = {},
                     onLogout = {},
@@ -63,7 +63,7 @@ class LibraryHubTest {
                 LibraryHub(
                     visible = true,
                     onDismiss = {},
-                    onTransfers = {},
+                    onOperations = {},
                     onFreeSpace = {},
                     onRefresh = { refreshes++ },
                     onLogout = {},
@@ -120,7 +120,7 @@ class LibraryHubTest {
                 LibraryHub(
                     visible = true,
                     onDismiss = {},
-                    onTransfers = {},
+                    onOperations = {},
                     onFreeSpace = {},
                     onRefresh = {},
                     onLogout = {},

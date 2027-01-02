@@ -14,24 +14,24 @@ internal enum class OperationKind {
     LocalIndexing,
 }
 
+internal enum class OperationState { Attention, Active, Waiting, Done }
+
 internal data class OperationMediaActivity(val mediaId: MediaId, val progress: Float? = null)
 
-/** Presentation-neutral data published by one long-lived operation. */
-internal data class OperationStatusSnapshot(
+/** Compact state for the status pill, media tiles and logout. */
+internal data class OperationSummary(
     val kind: OperationKind,
     val title: UiText,
+    val state: OperationState,
     val details: List<UiText> = emptyList(),
-    val running: Boolean = false,
     val progress: Float? = null,
-    val failed: Boolean = false,
-    /** Whether an in-flight snapshot blocks logging out from the app menu. */
     val blocksLogout: Boolean = true,
     val media: List<OperationMediaActivity> = emptyList(),
 )
 
 /** A source owns its state machine; the app status surface only aggregates its snapshots. */
 internal interface OperationStatusSource {
-    val operations: StateFlow<List<OperationStatusSnapshot>>
+    val operations: StateFlow<List<OperationSummary>>
 
     fun consumeSucceeded()
 

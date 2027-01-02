@@ -12,7 +12,6 @@ import androidx.compose.ui.test.performClick
 import androidx.test.platform.app.InstrumentationRegistry
 import com.syrok0010.nextgallery.R
 import com.syrok0010.nextgallery.app.library.MediaLibraryStore
-import com.syrok0010.nextgallery.app.ui.TransfersScreen
 import com.syrok0010.nextgallery.core.media.MediaAssetRef
 import com.syrok0010.nextgallery.core.media.MediaId
 import com.syrok0010.nextgallery.core.media.MediaItem
@@ -23,7 +22,6 @@ import com.syrok0010.nextgallery.core.session.CredentialsStore
 import com.syrok0010.nextgallery.core.session.SessionStore
 import com.syrok0010.nextgallery.di.MediaTestContext
 import com.syrok0010.nextgallery.feature.library.seed
-import com.syrok0010.nextgallery.router.AppNavigator
 import com.syrok0010.nextgallery.string
 import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
@@ -88,7 +86,7 @@ class UploadsRetryUiTest {
             puts++
             UploadedFile(job.selection, DavFilePath.of(account.userId, "/Photos/retry.jpg"), true, 42)
         }
-        rule.setContent { MediaTestContext { MaterialTheme { TransfersScreen(queue, AppNavigator()) } } }
+        rule.setContent { MediaTestContext { MaterialTheme { TestOperationsScreen(queue) } } }
         rule.onNodeWithText(string(R.string.uploads_retry_actions)).assertIsDisplayed()
         linked = true
         rule.onNodeWithText(string(R.string.uploads_retry_actions)).performClick()

@@ -6,7 +6,8 @@ import com.syrok0010.nextgallery.core.media.MediaItem
 import com.syrok0010.nextgallery.core.media.hasLocalCopy
 import com.syrok0010.nextgallery.core.operation.OperationKind
 import com.syrok0010.nextgallery.core.operation.OperationMediaActivity
-import com.syrok0010.nextgallery.core.operation.OperationStatusSnapshot
+import com.syrok0010.nextgallery.core.operation.OperationState
+import com.syrok0010.nextgallery.core.operation.OperationSummary
 import com.syrok0010.nextgallery.core.ui.UiText
 import com.syrok0010.nextgallery.core.ui.pluralText
 import com.syrok0010.nextgallery.core.ui.uiText
@@ -78,18 +79,23 @@ internal fun writableAlbums(albums: List<AlbumSummary>, user: String): List<Albu
         location != null && AlbumAddress.of(location)?.owner == user
     }
 
-internal fun albumOperationSnapshots(state: AlbumAdditionState): List<OperationStatusSnapshot> {
+internal val AlbumAdditionState.operationState: OperationState
+    get() = when (this) {
+        AlbumAdditionState.Idle -> error("Idle albums have no operation")
+        is AlbumAdditionState.Running -> OperationState.Active
+        is AlbumAdditionState.Failed -> OperationState.Attention
+        is AlbumAdditionState.Done -> if (result.failed > 0) OperationState.Attention else OperationState.Done
+    }
+
+internal fun albumOperationSummaries(state: AlbumAdditionState): List<OperationSummary> {
     val lines = albumAdditionMessage(state) ?: return emptyList()
     val running = state as? AlbumAdditionState.Running
-    val failed = state is AlbumAdditionState.Failed ||
-        (state as? AlbumAdditionState.Done)?.result?.failed?.let { it > 0 } == true
     return listOf(
-        OperationStatusSnapshot(
+        OperationSummary(
             kind = OperationKind.AddToAlbum,
             title = lines.first(),
             details = lines.drop(1),
-            running = running != null,
-            failed = failed,
+            state = state.operationState,
             media = running?.mediaIds.orEmpty().map { OperationMediaActivity(it) },
         ),
     )
@@ -158,29 +164,33 @@ internal sealed interface AlbumRemovalState {
     data class Done(val name: String, val result: AlbumRemovalResult) : AlbumRemovalState
 }
 
-internal fun removalOperationSnapshots(state: AlbumRemovalState): List<OperationStatusSnapshot> =
-    when (state) {
-        AlbumRemovalState.Idle -> emptyList()
-
-        is AlbumRemovalState.Running -> listOf(
-            OperationStatusSnapshot(
-                kind = OperationKind.RemoveFromAlbum,
-                title = uiText(R.string.album_remove_running, state.name),
-                running = true,
-                media = state.mediaIds.map { OperationMediaActivity(it) },
-            ),
-        )
-
-        is AlbumRemovalState.Done -> listOf(
-            OperationStatusSnapshot(
-                kind = OperationKind.RemoveFromAlbum,
-                title = uiText(R.string.album_remove_done, state.result.removed),
-                details = if (state.result.failed == 0) {
-                    emptyList()
-                } else {
-                    listOf(uiText(R.string.album_remove_failed, state.result.failed))
-                },
-                failed = state.result.failed > 0,
-            ),
-        )
+internal val AlbumRemovalState.operationState: OperationState
+    get() = when (this) {
+        AlbumRemovalState.Idle -> error("Idle albums have no operation")
+        is AlbumRemovalState.Running -> OperationState.Active
+        is AlbumRemovalState.Done -> if (result.failed > 0) OperationState.Attention else OperationState.Done
     }
+
+internal fun albumRemovalMessage(state: AlbumRemovalState): List<UiText>? =
+    when (state) {
+        AlbumRemovalState.Idle -> null
+        is AlbumRemovalState.Running -> listOf(uiText(R.string.album_remove_running, state.name))
+        is AlbumRemovalState.Done -> buildList {
+            add(uiText(R.string.album_remove_done, state.result.removed))
+            if (state.result.failed > 0) add(uiText(R.string.album_remove_failed, state.result.failed))
+        }
+    }
+
+internal fun removalOperationSummaries(state: AlbumRemovalState): List<OperationSummary> {
+    val lines = albumRemovalMessage(state) ?: return emptyList()
+    val running = state as? AlbumRemovalState.Running
+    return listOf(
+        OperationSummary(
+            kind = OperationKind.RemoveFromAlbum,
+            title = lines.first(),
+            details = lines.drop(1),
+            state = state.operationState,
+            media = running?.mediaIds.orEmpty().map { OperationMediaActivity(it) },
+        ),
+    )
+}

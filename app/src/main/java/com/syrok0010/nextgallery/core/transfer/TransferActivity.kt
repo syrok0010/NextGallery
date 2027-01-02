@@ -4,7 +4,8 @@ import com.syrok0010.nextgallery.core.media.MediaId
 import com.syrok0010.nextgallery.core.media.TransferProgress
 import com.syrok0010.nextgallery.core.operation.OperationKind
 import com.syrok0010.nextgallery.core.operation.OperationMediaActivity
-import com.syrok0010.nextgallery.core.operation.OperationStatusSnapshot
+import com.syrok0010.nextgallery.core.operation.OperationState
+import com.syrok0010.nextgallery.core.operation.OperationSummary
 import com.syrok0010.nextgallery.core.ui.UiText
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.FlowPreview
@@ -49,11 +50,11 @@ internal data class TransferActivity(
     val totalBytes: Long?
         get() = currentProgress?.totalBytes?.takeIf { it >= 0L }
 
-    fun toOperationSnapshot(kind: OperationKind, title: UiText): OperationStatusSnapshot =
-        OperationStatusSnapshot(
+    fun toOperationSummary(kind: OperationKind, title: UiText): OperationSummary =
+        OperationSummary(
             kind = kind,
             title = title,
-            running = true,
+            state = OperationState.Active,
             progress = overallProgress,
             media = activeMediaIds.map { id ->
                 val itemProgress = if (id == currentMediaId) {

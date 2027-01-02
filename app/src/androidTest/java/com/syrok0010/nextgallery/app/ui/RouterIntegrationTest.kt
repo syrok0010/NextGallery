@@ -38,7 +38,7 @@ class RouterIntegrationTest {
             rule.waitUntil(10_000) {
                 rule
                     .onAllNodesWithText(
-                        string(R.string.transfers_title),
+                        string(R.string.operations_title),
                     ).fetchSemanticsNodes()
                     .isNotEmpty()
             }
@@ -54,10 +54,10 @@ class RouterIntegrationTest {
             rule.runOnIdle { assertTrue(navigator.commands.value.isEmpty()) }
             // Same command path as onNewIntent, and the current top destination is not duplicated.
             navigator.follow(AppLinks.Transfers)
-            navigator.open(NextGalleryRoute.Transfers)
+            navigator.open(NextGalleryRoute.Operations)
             rule.waitForIdle()
             restoration.emulateSavedInstanceStateRestore()
-            rule.onNodeWithText(string(R.string.transfers_title)).assertIsDisplayed()
+            rule.onNodeWithText(string(R.string.operations_title)).assertIsDisplayed()
             Espresso.pressBack()
             rule.onNodeWithTag("library_page:Photos").assertIsSelected()
             restoration.emulateSavedInstanceStateRestore()

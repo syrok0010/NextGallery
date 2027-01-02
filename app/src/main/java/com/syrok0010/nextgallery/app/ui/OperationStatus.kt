@@ -65,8 +65,9 @@ import androidx.lifecycle.repeatOnLifecycle
 import com.syrok0010.nextgallery.R
 import com.syrok0010.nextgallery.core.media.MediaItem
 import com.syrok0010.nextgallery.core.operation.OperationKind
-import com.syrok0010.nextgallery.core.operation.OperationStatusSnapshot
+import com.syrok0010.nextgallery.core.operation.OperationState
 import com.syrok0010.nextgallery.core.operation.OperationStatusSource
+import com.syrok0010.nextgallery.core.operation.OperationSummary
 import com.syrok0010.nextgallery.core.ui.asString
 import com.syrok0010.nextgallery.feature.collection.MediaTileActivity
 import com.syrok0010.nextgallery.feature.collection.MediaTileOperation
@@ -79,20 +80,8 @@ import kotlinx.coroutines.flow.flowOf
 import org.koin.compose.currentKoinScope
 import org.koin.compose.koinInject
 
-/** A running operation or a result the user has not seen yet. */
-internal data class OperationEntry(
-    val kind: OperationKind,
-    val title: String,
-    val details: List<String> = emptyList(),
-    val running: Boolean = false,
-    /** In 0..1 while running; null when the operation cannot tell. */
-    val progress: Float? = null,
-    val failed: Boolean = false,
-    val blocksLogout: Boolean = true,
-)
-
-/** Summary of upload/download work displayed as a subtle status hint in the hub sheet. */
-internal data class TransferStatusSummary(val active: Boolean = false, val error: Boolean = false)
+/** Summary of operations displayed as a subtle status hint in the hub sheet. */
+internal data class OperationIndicator(val active: Boolean = false, val error: Boolean = false)
 
 /**
  * Operations of the whole app, shown in the library status pill, expandable panel, and on the
@@ -101,10 +90,12 @@ internal data class TransferStatusSummary(val active: Boolean = false, val error
  */
 internal class OperationStatus(
     private val sources: List<OperationStatusSource>,
-    private val snapshots: State<List<OperationStatusSnapshot>>,
+    snapshots: State<List<OperationSummary>>,
 ) {
+    val summaries by snapshots
+
     private val activitiesByMediaId by derivedStateOf {
-        snapshots.value
+        summaries
             .sortedByDescending { it.kind.priority }
             .flatMap { snapshot ->
                 val operation = snapshot.kind.toTileOperation() ?: return@flatMap emptyList()
@@ -115,28 +106,10 @@ internal class OperationStatus(
     /** Reads snapshot state: a tile recomposes only when its own activity changes. */
     fun tileActivity(item: MediaItem): MediaTileActivity? = activitiesByMediaId[item.mediaId]
 
-    @Composable
-    fun entries(): List<OperationEntry> =
-        currentSnapshots().map { snapshot ->
-            OperationEntry(
-                kind = snapshot.kind,
-                title = snapshot.title.asString(),
-                details = snapshot.details.map { it.asString() },
-                running = snapshot.running,
-                progress = snapshot.progress,
-                failed = snapshot.failed,
-                blocksLogout = snapshot.blocksLogout,
-            )
-        }
-
-    @Composable
-    fun transferSummary(): TransferStatusSummary {
-        val transfers = entries().filter { it.kind.isTransfer }
-        return TransferStatusSummary(
-            active = transfers.any { it.running },
-            error = transfers.any { it.failed },
-        )
-    }
+    fun indicator() = OperationIndicator(
+        active = summaries.any { it.state == OperationState.Active },
+        error = summaries.any { it.state == OperationState.Attention },
+    )
 
     /** Successful results go away on their own; failures wait until the list is opened. */
     fun consumeSucceeded() {
@@ -145,7 +118,7 @@ internal class OperationStatus(
 
     /** In-flight work that refuses logout (for example queued uploads or deletions). */
     val running: Boolean
-        get() = currentSnapshots().any { it.running && it.blocksLogout }
+        get() = summaries.any { it.state == OperationState.Active && it.blocksLogout }
 
     /** Re-read the aggregated snapshots immediately before logout. */
     fun tryLogout(onLogout: () -> Unit): Boolean {
@@ -156,17 +129,12 @@ internal class OperationStatus(
 
     /** Anything running or a result not shown yet. */
     val active: Boolean
-        get() = currentSnapshots().isNotEmpty()
+        get() = summaries.isNotEmpty()
 
     fun consumeAll() {
         sources.forEach(OperationStatusSource::consumeAll)
     }
-
-    private fun currentSnapshots() = snapshots.value
 }
-
-private val OperationKind.isTransfer: Boolean
-    get() = this == OperationKind.Upload || this == OperationKind.Download
 
 private val OperationKind.priority: Int
     get() = when (this) {
@@ -240,12 +208,12 @@ internal fun OperationStatusPill(
     /** The viewer uses a compact pill so it covers less of the photo. */
     compact: Boolean = false,
 ) {
-    val entries = status.entries()
+    val entries = status.summaries
     var expanded by remember { mutableStateOf(false) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    val finished = entries.filterNot { it.running }
+    val finished = entries.filter { it.state == OperationState.Done }
     LaunchedEffect(finished, visible, expanded) {
-        if (!visible || expanded || finished.none { !it.failed }) return@LaunchedEffect
+        if (!visible || expanded || finished.isEmpty()) return@LaunchedEffect
         // A result timing out while the app is stopped would go unseen; the delay restarts.
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             delay(RESULT_MILLIS)
@@ -261,7 +229,7 @@ internal fun OperationStatusPill(
     val listVisibility = remember { MutableTransitionState(false) }
     listVisibility.targetState = expanded
     val displayEntries = shown.value
-    val running = displayEntries.filter { it.running }
+    val running = displayEntries.filter { it.state == OperationState.Active }
     val singleDetails = if (!compact && displayEntries.size == 1) {
         displayEntries.single().details
     } else {
@@ -303,7 +271,7 @@ internal fun OperationStatusPill(
                     ) {
                         StatusList(displayEntries) {
                             expanded = false
-                            navigator.open(NextGalleryRoute.Transfers)
+                            navigator.open(NextGalleryRoute.Operations)
                         }
                     }
                 }
@@ -311,7 +279,7 @@ internal fun OperationStatusPill(
         }
         singleDetails.forEach { detail ->
             Text(
-                detail,
+                detail.asString(),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 2,
@@ -334,7 +302,7 @@ private object StatusListPosition : PopupPositionProvider {
 
 /** As wide as a phone screen allows, but not stretched across a tablet. */
 @Composable
-private fun StatusList(entries: List<OperationEntry>, onOpenTransfers: () -> Unit) {
+private fun StatusList(entries: List<OperationSummary>, onOpenOperations: () -> Unit) {
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -351,15 +319,15 @@ private fun StatusList(entries: List<OperationEntry>, onOpenTransfers: () -> Uni
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             entries.forEach { entry -> OperationRow(entry) }
-            if (entries.any { it.kind.isTransfer }) {
-                FilledTonalButton(onClick = onOpenTransfers, modifier = Modifier.fillMaxWidth()) {
+            if (entries.isNotEmpty()) {
+                FilledTonalButton(onClick = onOpenOperations, modifier = Modifier.fillMaxWidth()) {
                     Icon(
                         painterResource(R.drawable.ic_transfers),
                         contentDescription = null,
                         modifier = Modifier.size(ButtonDefaults.IconSize),
                     )
                     Spacer(Modifier.width(ButtonDefaults.IconSpacing))
-                    Text(stringResource(R.string.transfers_open))
+                    Text(stringResource(R.string.operations_open))
                 }
             }
         }
@@ -380,7 +348,7 @@ internal fun WavyProgressBar(progress: Float?, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun ExpandedPillContent(entries: List<OperationEntry>, running: List<OperationEntry>) {
+private fun ExpandedPillContent(entries: List<OperationSummary>, running: List<OperationSummary>) {
     val progress = running.singleOrNull()?.progress
     Column(
         Modifier
@@ -418,9 +386,9 @@ private fun ExpandedPillContent(entries: List<OperationEntry>, running: List<Ope
 }
 
 @Composable
-private fun PillContent(entries: List<OperationEntry>, modifier: Modifier = Modifier) {
-    val running = entries.filter { it.running }
-    val failed = running.isEmpty() && entries.any { it.failed }
+private fun PillContent(entries: List<OperationSummary>, modifier: Modifier = Modifier) {
+    val running = entries.filter { it.state == OperationState.Active }
+    val failed = running.isEmpty() && entries.any { it.state == OperationState.Attention }
     Row(
         modifier.padding(horizontal = 14.dp),
         horizontalArrangement = Arrangement.Center,
@@ -469,25 +437,37 @@ private fun PillContent(entries: List<OperationEntry>, modifier: Modifier = Modi
 }
 
 @Composable
-private fun pillTitle(entries: List<OperationEntry>, running: List<OperationEntry>): String =
+private fun pillTitle(entries: List<OperationSummary>, running: List<OperationSummary>): String =
     when {
         // A running operation matters more than results waiting next to it.
-        running.size == 1 -> running.single().title
+        running.size == 1 -> running.single().title.asString()
 
         running.isNotEmpty() ->
             pluralStringResource(R.plurals.operations_running, running.size, running.size)
 
-        entries.size == 1 -> entries.single().title
+        entries.size == 1 -> entries.single().title.asString()
 
         else -> pluralStringResource(R.plurals.operations_done, entries.size, entries.size)
     }
 
 @Composable
-private fun OperationRow(entry: OperationEntry) {
+private fun OperationRow(summary: OperationSummary) {
+    OperationRow(summary.state, summary.kind, summary.title.asString(), summary.details.map { it.asString() }, summary.progress)
+}
+
+@Composable
+internal fun OperationRow(
+    state: OperationState,
+    kind: OperationKind,
+    title: String,
+    details: List<String> = emptyList(),
+    progress: Float? = null,
+    showProgress: Boolean = state == OperationState.Active,
+) {
     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Surface(
             shape = RoundedCornerShape(10.dp),
-            color = if (entry.failed) {
+            color = if (state == OperationState.Attention) {
                 MaterialTheme.colorScheme.errorContainer
             } else {
                 MaterialTheme.colorScheme.secondaryContainer
@@ -496,7 +476,7 @@ private fun OperationRow(entry: OperationEntry) {
         ) {
             Box(contentAlignment = Alignment.Center) {
                 Icon(
-                    entry.kind.icon(),
+                    kind.icon(),
                     contentDescription = null,
                     modifier = Modifier.size(18.dp),
                 )
@@ -504,20 +484,20 @@ private fun OperationRow(entry: OperationEntry) {
         }
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(
-                entry.title,
+                title,
                 style = MaterialTheme.typography.bodyMedium,
-                color = if (entry.failed) MaterialTheme.colorScheme.error else Color.Unspecified,
+                color = if (state == OperationState.Attention) MaterialTheme.colorScheme.error else Color.Unspecified,
             )
-            entry.details.forEach {
+            details.forEach {
                 Text(
                     it,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            if (entry.running) {
+            if (showProgress) {
                 WavyProgressBar(
-                    progress = entry.progress,
+                    progress = progress,
                     modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
                 )
             }

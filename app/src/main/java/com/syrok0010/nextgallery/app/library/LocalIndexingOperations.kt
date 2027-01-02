@@ -2,8 +2,9 @@ package com.syrok0010.nextgallery.app.library
 
 import com.syrok0010.nextgallery.R
 import com.syrok0010.nextgallery.core.operation.OperationKind
-import com.syrok0010.nextgallery.core.operation.OperationStatusSnapshot
+import com.syrok0010.nextgallery.core.operation.OperationState
 import com.syrok0010.nextgallery.core.operation.OperationStatusSource
+import com.syrok0010.nextgallery.core.operation.OperationSummary
 import com.syrok0010.nextgallery.core.ui.uiText
 import com.syrok0010.nextgallery.feature.library.LocalLibraryStatus
 import kotlinx.coroutines.CoroutineScope
@@ -22,14 +23,30 @@ internal class LocalIndexingOperations(
     localStatus: StateFlow<LocalLibraryStatus>,
     scope: CoroutineScope,
 ) : OperationStatusSource {
-    override val operations = localStatus
+    val visible = localStatus
         .map { it.operationVisibility() }
         .distinctUntilChanged()
         .transformLatest { visibility ->
-            if (visibility != Visibility.Immediate) emit(emptyList<OperationStatusSnapshot>())
+            if (visibility != Visibility.Immediate) emit(null)
             if (visibility == Visibility.Hidden) return@transformLatest
             if (visibility == Visibility.Delayed) delay(REINDEX_PILL_DELAY_MILLIS)
-            emitAll(localStatus.map { it.toOperationSnapshots() })
+            emitAll(localStatus.map { it.takeIf { status -> status.hasAccess && status.loading } })
+        }.stateIn(scope, SharingStarted.Eagerly, null)
+
+    override val operations = visible
+        .map { status ->
+            listOfNotNull(
+                status?.let {
+                    OperationSummary(
+                        kind = OperationKind.LocalIndexing,
+                        title = it.indexingTitle(),
+                        details = it.indexingDetails(),
+                        state = OperationState.Active,
+                        progress = it.indexingProgress(),
+                        blocksLogout = false,
+                    )
+                },
+            )
         }.stateIn(scope, SharingStarted.Eagerly, emptyList())
 
     override fun consumeSucceeded() {}
@@ -48,31 +65,16 @@ private fun LocalLibraryStatus.operationVisibility(): Visibility =
 
 private const val REINDEX_PILL_DELAY_MILLIS = 600L
 
-private fun LocalLibraryStatus.toOperationSnapshots(): List<OperationStatusSnapshot> {
-    if (!hasAccess || !loading) return emptyList()
-    val indexed = progress?.indexedCount ?: 0
-    val total = progress?.totalCount ?: 0
-    val fraction = if (total > 0) (indexed.toFloat() / total).coerceIn(0f, 1f) else null
-    val title = if (progress != null) {
-        uiText(R.string.local_indexing_initial_progress, indexed, total)
-    } else {
-        uiText(R.string.local_indexing_reindexing)
-    }
-    val details = if (initial) {
-        listOf(
-            uiText(R.string.local_indexing_one_time_note),
-        )
-    } else {
-        emptyList()
-    }
-    return listOf(
-        OperationStatusSnapshot(
-            kind = OperationKind.LocalIndexing,
-            title = title,
-            details = details,
-            running = true,
-            progress = fraction,
-            blocksLogout = false,
-        ),
-    )
+internal fun LocalLibraryStatus.indexingProgress(): Float? {
+    val counts = progress ?: return null
+    if (counts.totalCount <= 0) return null
+    return (counts.indexedCount.toFloat() / counts.totalCount).coerceIn(0f, 1f)
 }
+
+internal fun LocalLibraryStatus.indexingTitle() =
+    progress?.let {
+        uiText(R.string.local_indexing_initial_progress, it.indexedCount, it.totalCount)
+    } ?: uiText(R.string.local_indexing_reindexing)
+
+internal fun LocalLibraryStatus.indexingDetails() =
+    if (initial) listOf(uiText(R.string.local_indexing_one_time_note)) else emptyList()

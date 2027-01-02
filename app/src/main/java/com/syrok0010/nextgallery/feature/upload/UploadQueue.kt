@@ -59,7 +59,8 @@ internal class UploadQueue(
 
     val entries: StateFlow<List<UploadEntry>> =
         combine(rows, displayedProgress, ::uploadEntries)
-            .stateIn(scope, SharingStarted.Eagerly, emptyList())
+            .flowOn(Dispatchers.Default)
+            .stateIn(scope, SharingStarted.WhileSubscribed(replayExpirationMillis = 0), emptyList())
 
     private val pass = rows.trackTransferPass(id = { it.id }, active = { it.active })
 
@@ -75,7 +76,7 @@ internal class UploadQueue(
     val result: StateFlow<UploadResult?> =
         rows.map(::uploadResult).stateIn(scope, SharingStarted.Eagerly, null)
     override val operations =
-        combine(activity, result, ::uploadOperationSnapshots)
+        combine(activity, result, ::uploadOperationSummaries)
             .stateIn(scope, SharingStarted.Eagerly, emptyList())
 
     init {

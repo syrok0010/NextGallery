@@ -13,6 +13,7 @@ import com.syrok0010.nextgallery.core.media.MediaId
 import com.syrok0010.nextgallery.core.media.MediaItem
 import com.syrok0010.nextgallery.core.media.hasLocalCopy
 import com.syrok0010.nextgallery.core.media.hasRemoteCopy
+import com.syrok0010.nextgallery.core.operation.OperationState
 import com.syrok0010.nextgallery.core.transfer.EnqueueResult
 import com.syrok0010.nextgallery.feature.collection.SelectionAction
 import com.syrok0010.nextgallery.feature.collection.ViewerAction
@@ -69,7 +70,7 @@ internal fun rememberTransferActions(
     val uploadOps by uploads.operations.collectAsStateWithLifecycle()
     val activeUploadIds = remember(uploadOps) {
         uploadOps
-            .filter { it.running }
+            .filter { it.state == OperationState.Active }
             .flatMapTo(HashSet()) { snap -> snap.media.map { it.mediaId } }
     }
 
