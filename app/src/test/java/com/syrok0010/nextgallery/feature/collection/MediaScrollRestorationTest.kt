@@ -75,6 +75,26 @@ class MediaScrollRestorationTest {
         )
     }
 
+    @Test fun `an ungrouped list restores to the nearest slot index rather than capture time`() {
+        val first = slot("biggest", 19_000, 0).takenAt(1_600_000_000)
+        val removed = slot("removed", 20_000, 0).takenAt(1_728_000_000)
+        val neighbor = slot("neighbor", 19_100, 0).takenAt(1_610_000_000)
+        val sameTimeAtBottom = slot("bottom", 20_000, 1).takenAt(1_728_000_001)
+        val before = MediaGridLayout(
+            slots = listOf(first, removed, neighbor, sameTimeAtBottom),
+            grouping = MediaGridGrouping.None,
+        ) { listOf(at(gridKey("removed"), 1, top = -10)) }
+        val after = MediaGridLayout(
+            slots = listOf(first, neighbor, sameTimeAtBottom),
+            grouping = MediaGridGrouping.None,
+        ) { emptyList() }
+
+        assertEquals(
+            MediaScrollRestoration(MediaId("neighbor"), gridIndex = 1, scrollOffsetPx = 10),
+            after.restorationFrom(before),
+        )
+    }
+
     @Test fun `the object is found by key when the measured index is from an earlier list`() {
         val before = layout(newer, anchor, measured = listOf(at(gridKey("anchor"), 1, top = -6)))
 

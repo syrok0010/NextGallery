@@ -22,6 +22,8 @@ import com.syrok0010.nextgallery.feature.library.local.LocalMediaPermissionCoord
 import com.syrok0010.nextgallery.feature.library.local.LocalMediaPermissionMode
 import com.syrok0010.nextgallery.feature.upload.UploadQueue
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import org.koin.compose.koinInject
 
@@ -61,54 +63,82 @@ internal fun rememberTransferActions(
 ): TransferActions {
     val scope = rememberCoroutineScope()
     val androidContext = LocalContext.current
+    val currentAskForNotifications by rememberUpdatedState(askForNotifications)
     val permissionMode by permissions.mode.collectAsStateWithLifecycle()
-    val downloadActivity by downloads.activity.collectAsStateWithLifecycle()
-    val activeDownloadIds = remember(downloadActivity) {
-        downloadActivity?.activeMediaIds?.toSet().orEmpty()
-    }
-    val uploadOps by uploads.operations.collectAsStateWithLifecycle()
-    val activeUploadIds = remember(uploadOps) {
-        uploadOps
-            .filter { it.running }
-            .flatMapTo(HashSet()) { snap -> snap.media.map { it.mediaId } }
-    }
+    val activeDownloadIds by remember(downloads) {
+        downloads.activity
+            .map { it?.activeMediaIds?.toSet().orEmpty() }
+            .distinctUntilChanged()
+    }.collectAsStateWithLifecycle(emptySet())
+    val activeUploadIds by remember(uploads) {
+        uploads.operations
+            .map { ops ->
+                ops
+                    .filter { it.running }
+                    .flatMapTo(HashSet()) { snap -> snap.media.map { it.mediaId } }
+            }.distinctUntilChanged()
+    }.collectAsStateWithLifecycle(emptySet())
 
     val downloadIcon = painterResource(R.drawable.ic_download)
+    val downloadLabel = stringResource(R.string.download_action)
     val downloadingLabel = stringResource(R.string.media_activity_download)
     val uploadIcon = painterResource(R.drawable.ic_cloud_upload)
+    val uploadLabel = stringResource(R.string.upload_action)
     val uploadingLabel = stringResource(R.string.media_activity_upload)
     val everywhereIcon = painterResource(R.drawable.ic_cloud_done)
     val everywhereLabel = stringResource(R.string.viewer_everywhere)
-    val download = transferSelectionAction(
-        icon = downloadIcon,
-        label = stringResource(R.string.download_action),
-        canTransfer = ::canDownload,
-        rejectedMessage = R.string.download_enqueue_rejected,
-        scope = scope,
-        androidContext = androidContext,
-        askForNotifications = askForNotifications,
-        submit = downloads::submit,
-    )
-    val upload = transferSelectionAction(
-        icon = uploadIcon,
-        label = stringResource(R.string.upload_action),
-        isPrimary = true,
-        canTransfer = ::canUpload,
-        rejectedMessage = R.string.upload_enqueue_rejected,
-        scope = scope,
-        androidContext = androidContext,
-        askForNotifications = askForNotifications,
-        submit = uploads::submit,
-    )
 
-    return TransferActions(
-        context, permissionMode, upload, download,
-        uploading = ViewerAction(uploadIcon, uploadingLabel),
-        downloading = ViewerAction(downloadIcon, downloadingLabel),
-        everywhere = ViewerAction(everywhereIcon, everywhereLabel),
-        activeUploadIds = activeUploadIds,
-        activeDownloadIds = activeDownloadIds,
-    )
+    return remember(
+        context,
+        permissionMode,
+        downloadIcon,
+        downloadLabel,
+        downloadingLabel,
+        uploadIcon,
+        uploadLabel,
+        uploadingLabel,
+        everywhereIcon,
+        everywhereLabel,
+        activeUploadIds,
+        activeDownloadIds,
+        scope,
+        androidContext,
+        downloads,
+        uploads,
+    ) {
+        val download = transferSelectionAction(
+            icon = downloadIcon,
+            label = downloadLabel,
+            canTransfer = ::canDownload,
+            rejectedMessage = R.string.download_enqueue_rejected,
+            scope = scope,
+            androidContext = androidContext,
+            askForNotifications = { currentAskForNotifications() },
+            submit = downloads::submit,
+        )
+        val upload = transferSelectionAction(
+            icon = uploadIcon,
+            label = uploadLabel,
+            isPrimary = true,
+            canTransfer = ::canUpload,
+            rejectedMessage = R.string.upload_enqueue_rejected,
+            scope = scope,
+            androidContext = androidContext,
+            askForNotifications = { currentAskForNotifications() },
+            submit = uploads::submit,
+        )
+        TransferActions(
+            context,
+            permissionMode,
+            upload,
+            download,
+            uploading = ViewerAction(uploadIcon, uploadingLabel),
+            downloading = ViewerAction(downloadIcon, downloadingLabel),
+            everywhere = ViewerAction(everywhereIcon, everywhereLabel),
+            activeUploadIds = activeUploadIds,
+            activeDownloadIds = activeDownloadIds,
+        )
+    }
 }
 
 private fun transferSelectionAction(

@@ -10,17 +10,18 @@ import com.syrok0010.nextgallery.feature.images.MediaImageRequestFactory
 
 /** Shared by all visible tiles. Selection and operation state are read by each tile. */
 internal class MediaTileContext(
-    val host: MediaGridHost,
+    val selection: MediaSelection?,
+    val viewer: ViewerTransitionCoordinator?,
     private val zoom: MediaGridZoomState,
-    val contentFactory: MediaTileContentFactory,
+    val config: MediaGridConfig,
     val labels: MediaTileLabels,
     val requestFactory: MediaImageRequestFactory,
 ) {
     val zoomLevel get() = zoom.settledLevel
 
     fun onTap(item: MediaItem) {
-        zoom.onTileTap(item, selectionActive = host.selection?.active == true) {
-            host.onTap(it.mediaId)
+        zoom.onTileTap(item, selectionActive = selection?.active == true) {
+            onMediaGridTileTap(it.mediaId, selection, viewer)
         }
     }
 }

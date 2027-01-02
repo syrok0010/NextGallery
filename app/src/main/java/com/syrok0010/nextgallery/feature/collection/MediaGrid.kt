@@ -19,7 +19,7 @@ internal fun MediaGrid(
     tiles: MediaTileContext,
     deferUncachedImages: Boolean,
 ) {
-    val drag = tiles.host.selection?.let { rememberGridDragSelection(it, gridState, layout) }
+    val drag = tiles.selection?.let { rememberGridDragSelection(it, gridState, layout) }
     val columns = tiles.zoomLevel.columns
     LazyVerticalGrid(
         columns = GridCells.Fixed(columns),

@@ -23,6 +23,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -30,11 +31,15 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -46,6 +51,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.syrok0010.nextgallery.R
+import com.syrok0010.nextgallery.core.media.MediaId
 import com.syrok0010.nextgallery.core.media.MediaItem
 import com.syrok0010.nextgallery.core.media.hasLocalCopy
 import com.syrok0010.nextgallery.core.media.hasRemoteCopy
@@ -97,13 +103,11 @@ internal fun MediaSlotTile(
         PlaceholderMediaTile()
         return
     }
-    val mode = context.zoomLevel.tileMode(selectionActive = context.host.selection?.active == true)
-    val factory = context.contentFactory
-    val tileContent by remember(item, mode, factory) { factory.contentState(item, mode) }
+    val mode = context.zoomLevel.tileMode(selectionActive = context.selection?.active == true)
     if (mode == MediaTileMode.Dense) {
-        DenseMediaTile(item, context, tileContent, deferUncachedImage)
+        DenseMediaTile(item, context, deferUncachedImage)
     } else {
-        InteractiveMediaTile(item, context, tileContent)
+        InteractiveMediaTile(item, context, mode)
     }
 }
 
@@ -124,7 +128,6 @@ private fun PlaceholderMediaTile() {
 private fun DenseMediaTile(
     item: MediaItem,
     context: MediaTileContext,
-    tileContent: MediaTileContent,
     deferUncachedImage: Boolean,
 ) {
     val currentOnClick by rememberUpdatedState { context.onTap(item) }
@@ -150,23 +153,12 @@ private fun DenseMediaTile(
                 requestFactory = requestFactory,
             )
         }
-        Box(
-            modifier = Modifier
-                .align(Alignment.BottomStart)
-                .fillMaxWidth(),
-        ) {
-            MediaTileFooter(tileContent)
-        }
     }
 }
 
 @Composable
-private fun InteractiveMediaTile(
-    item: MediaItem,
-    context: MediaTileContext,
-    tileContent: MediaTileContent,
-) {
-    val selection = context.host.selection
+private fun InteractiveMediaTile(item: MediaItem, context: MediaTileContext, mode: MediaTileMode) {
+    val selection = context.selection
     val selectionActive = selection?.active == true
     val selected = if (selection != null && selectionActive) {
         remember(selection, item.mediaId) {
@@ -175,17 +167,26 @@ private fun InteractiveMediaTile(
     } else {
         false
     }
-    val activity = tileContent.activity
+    val config = context.config
+    val activity = remember(item, mode, config) { config.tileActivityState(item, mode) }?.value
+    val showCopyBadges = config.showsCopyBadges(mode)
+    val showVideoBadge = config.showsVideoBadge(mode)
+    val footer = config.tileFooter?.invoke(item)
     val labels = context.labels
-    val copyDescription = activity?.let { activityDescription(it) } ?: labels.copyAvailability(
-        hasLocal = item.hasLocalCopy,
-        hasRemote = item.hasRemoteCopy,
-    )
+    val copyDescription = activity?.let { activityDescription(it) }
+        ?: if (showCopyBadges) {
+            labels.copyAvailability(
+                hasLocal = item.hasLocalCopy,
+                hasRemote = item.hasRemoteCopy,
+            )
+        } else {
+            ""
+        }
 
     Box(
         modifier = Modifier
             .aspectRatio(1f)
-            .then(context.host.tileModifier(item.mediaId))
+            .viewerTileBounds(item.mediaId, context.viewer)
             .background(MaterialTheme.colorScheme.surfaceVariant)
             .semantics(mergeDescendants = true) {
                 contentDescription = item.displayName
@@ -218,12 +219,13 @@ private fun InteractiveMediaTile(
             requestFactory = context.requestFactory,
         )
 
-        Box(
-            modifier = Modifier
-                .align(Alignment.BottomStart)
-                .fillMaxWidth(),
-        ) {
-            MediaTileFooter(tileContent)
+        if (footer != null) {
+            MediaTileFooter(
+                footer = footer,
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .fillMaxWidth(),
+            )
         }
 
         if (activity != null) {
@@ -233,7 +235,7 @@ private fun InteractiveMediaTile(
                     .align(Alignment.TopEnd)
                     .padding(4.dp),
             )
-        } else if (tileContent.showCopyBadges && (item.hasLocalCopy || item.hasRemoteCopy)) {
+        } else if (showCopyBadges && (item.hasLocalCopy || item.hasRemoteCopy)) {
             Row(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
@@ -276,7 +278,7 @@ private fun InteractiveMediaTile(
             )
         }
 
-        if (tileContent.showVideoBadge && item.isVideo) {
+        if (showVideoBadge && item.isVideo) {
             VideoPlayIndicator(
                 contentDescription = labels.videoBadge,
                 modifier = Modifier
@@ -288,19 +290,37 @@ private fun InteractiveMediaTile(
 }
 
 @Composable
-private fun MediaTileFooter(content: MediaTileContent) {
-    if (content.primaryText == null && content.secondaryText == null) return
+private fun Modifier.viewerTileBounds(
+    id: MediaId,
+    viewer: ViewerTransitionCoordinator?,
+): Modifier {
+    if (viewer == null) return this
+    val tile = remember(id) { TimelineTileCoordinates() }
+    DisposableEffect(id, viewer) {
+        onDispose(viewer.registerTimelineTile(id, tile::boundsInRoot))
+    }
+    return onGloballyPositioned { tile.coordinates = it }
+}
+
+private class TimelineTileCoordinates {
+    var coordinates: LayoutCoordinates? = null
+
+    fun boundsInRoot(): Rect? =
+        coordinates
+            ?.takeIf(LayoutCoordinates::isAttached)
+            ?.boundsInRoot()
+}
+
+@Composable
+private fun MediaTileFooter(footer: MediaTileFooterText, modifier: Modifier = Modifier) {
     Column(
-        Modifier
-            .fillMaxWidth()
+        modifier
             .background(
                 Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = .8f))),
             ).padding(start = 6.dp, end = 6.dp, top = 18.dp, bottom = 5.dp),
     ) {
-        content.primaryText?.let {
-            Text(it, color = Color.White, style = MaterialTheme.typography.labelMedium)
-        }
-        content.secondaryText?.let {
+        Text(footer.primary, color = Color.White, style = MaterialTheme.typography.labelMedium)
+        footer.secondary?.let {
             Text(
                 it,
                 color = Color.White.copy(alpha = .9f),

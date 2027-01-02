@@ -18,7 +18,9 @@ import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.syrok0010.nextgallery.core.media.MediaItem
+import com.syrok0010.nextgallery.feature.library.LocalCanonicalMediaLibrary
 import com.syrok0010.nextgallery.feature.library.MediaLibraryIndex
+import com.syrok0010.nextgallery.feature.library.ProvideCanonicalMediaLibrary
 import com.syrok0010.nextgallery.feature.viewer.MediaDetailScreen
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -70,55 +72,76 @@ internal fun MediaCollectionScreen(
         }
     }
     BackHandler(enabled = selectionActive) { selection?.clear() }
-    Box(Modifier.fillMaxSize()) {
-        scaffold(viewerId != null, scrolled) {
-            Box(Modifier.fillMaxSize().onGloballyPositioned { transition.onAppBoundsChanged(it.boundsInRoot()) }) {
-                MediaGridPanel(
-                    slots = slots,
-                    emptyContent = emptyContent,
-                    host = remember(transition, selection) { ViewerGridHost(transition, selection) },
-                    onViewportObservation = onViewportObservation,
-                    presentation = remember(tileActivity) { timelineMediaGridPresentation(tileActivity) },
-                    gridState = gridState,
+    ProvideCanonicalMediaLibrary {
+        Box(Modifier.fillMaxSize()) {
+            scaffold(viewerId != null, scrolled) {
+                Box(
+                    Modifier.fillMaxSize().onGloballyPositioned {
+                        transition.onAppBoundsChanged(it.boundsInRoot())
+                    },
+                ) {
+                    MediaGridPanel(
+                        slots = slots,
+                        emptyContent = emptyContent,
+                        selection = selection,
+                        viewer = transition,
+                        config = remember(tileActivity) {
+                            MediaGridConfig(tileActivity = tileActivity)
+                        },
+                        onViewportObservation = onViewportObservation,
+                        gridState = gridState,
+                    )
+                }
+            }
+            if (viewerId == null && selection != null && selection.active) {
+                val sharedLibrary = LocalCanonicalMediaLibrary.current
+                val selected = remember(sequence, selection.selectedIds) {
+                    selection.selectedIds.filter { it in sequence }.sortedBy(sequence::pageIndex)
+                }
+                val selectedItems = if (sharedLibrary != null) {
+                    remember(sharedLibrary, selected) {
+                        derivedStateOf { selected.mapNotNull(sharedLibrary.value.byId::get) }
+                    }.value
+                } else {
+                    val library = koinInject<MediaLibraryIndex>()
+                    key(library, selected) {
+                        val updates = remember {
+                            library.changes
+                                .map { snapshot -> selected.mapNotNull(snapshot.byId::get) }
+                                .distinctUntilChanged()
+                        }
+                        val initial = remember { selected.mapNotNull(library.current.byId::get) }
+                        updates.collectAsStateWithLifecycle(initial).value
+                    }
+                }
+                SelectionActionBar(
+                    selectedCount = selectedItems.size,
+                    onCancel = selection::clear,
+                    actions = selectionActions,
+                    onPerform = { it.perform(selectedItems, selection::clear) },
+                    selectedItems = selectedItems,
+                )
+            }
+            if (viewerId != null) {
+                MediaDetailScreen(
+                    initialMediaId = viewerId,
+                    sequence = sequence,
+                    actions = viewerActions?.let { resolve ->
+                        { item -> ViewerSelectionActions(resolve(item)) }
+                    },
+                    status = viewerStatus,
+                    tileBoundsForMediaId = transition::timelineTileBounds,
+                    onBack = { transition.close(it.mediaId, index.slotIndex(it.mediaId) != null) },
+                    onEmpty = { transition.close(viewerId, false) },
+                    onCurrentItemChange = { item ->
+                        index.prefetchRange(item.mediaId)?.let { onViewerRange(it) }
+                        transition.onCurrentItemChanged(
+                            item.mediaId,
+                            index.slotIndex(item.mediaId) != null,
+                        )
+                    },
                 )
             }
         }
-        if (viewerId == null && selection != null && selection.active) {
-            val library = koinInject<MediaLibraryIndex>()
-            val selected = remember(sequence, selection.selectedIds) {
-                selection.selectedIds.filter { it in sequence }.sortedBy(sequence::pageIndex)
-            }
-            val selectedItems = key(library, selected) {
-                val updates = remember {
-                    library.changes
-                        .map { snapshot -> selected.mapNotNull(snapshot.byId::get) }
-                        .distinctUntilChanged()
-                }
-                val initial = remember { selected.mapNotNull(library.current.byId::get) }
-                updates.collectAsStateWithLifecycle(initial).value
-            }
-            SelectionActionBar(
-                selectedCount = selectedItems.size,
-                onCancel = selection::clear,
-                actions = selectionActions,
-                onPerform = { it.perform(selectedItems, selection::clear) },
-                selectedItems = selectedItems,
-            )
-        }
-        if (viewerId != null) MediaDetailScreen(
-            initialMediaId = viewerId,
-            sequence = sequence,
-            actions = viewerActions?.let { resolve ->
-                { item -> ViewerSelectionActions(resolve(item)) }
-            },
-            status = viewerStatus,
-            tileBoundsForMediaId = transition::timelineTileBounds,
-            onBack = { transition.close(it.mediaId, index.slotIndex(it.mediaId) != null) },
-            onEmpty = { transition.close(viewerId, false) },
-            onCurrentItemChange = { item ->
-                index.prefetchRange(item.mediaId)?.let { onViewerRange(it) }
-                transition.onCurrentItemChanged(item.mediaId, index.slotIndex(item.mediaId) != null)
-            },
-        )
     }
 }

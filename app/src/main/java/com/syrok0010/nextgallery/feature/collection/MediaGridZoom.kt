@@ -131,7 +131,7 @@ internal class MediaGridZoomState(
     private val measured: () -> List<MeasuredGridItem>,
     private val scrollToGridItem: suspend (index: Int, offsetPx: Int) -> Unit,
     val zoomRange: MediaGridZoomRange,
-    private val groupingPolicyProvider: () -> MediaGridGroupingPolicy,
+    private val groupedProvider: () -> Boolean = { true },
     initialLevel: MediaGridZoomLevel = MediaGridZoomLevel.Default,
 ) {
     init {
@@ -149,11 +149,11 @@ internal class MediaGridZoomState(
 
     private val settledGrouping by derivedStateOf { groupingFor(settledLevel) }
 
-    internal val groupingPolicy: MediaGridGroupingPolicy
-        get() = groupingPolicyProvider()
+    internal val grouped: Boolean
+        get() = groupedProvider()
 
     internal fun groupingFor(level: MediaGridZoomLevel): MediaGridGrouping =
-        groupingPolicyProvider().groupingFor(level)
+        if (grouped) level.grouping else MediaGridGrouping.None
 
     /**
      * Current grid layout derived from the latest slots and [settledLevel]'s grouping.
@@ -292,17 +292,17 @@ internal class MediaGridZoomState(
 internal fun rememberMediaGridZoomState(
     slots: List<MediaSlot>,
     gridState: LazyGridState,
-    presentation: MediaGridPresentation,
+    config: MediaGridConfig,
 ): MediaGridZoomState {
     val scope = rememberCoroutineScope()
     val slotsState = rememberUpdatedState(slots)
-    val groupingPolicyState = rememberUpdatedState(presentation.groupingPolicy)
-    return remember(scope, gridState, presentation.zoomRange) {
+    val groupedState = rememberUpdatedState(config.grouped)
+    return remember(scope, gridState, config.zoomRange) {
         MediaGridZoomState(
             scope = scope,
             slotsProvider = { slotsState.value },
-            zoomRange = presentation.zoomRange,
-            groupingPolicyProvider = { groupingPolicyState.value },
+            zoomRange = config.zoomRange,
+            groupedProvider = { groupedState.value },
             measured = { gridState.measuredItems() },
             scrollToGridItem = { index, offsetPx -> gridState.scrollToItem(index, offsetPx) },
         )

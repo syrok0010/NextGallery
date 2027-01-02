@@ -255,7 +255,8 @@ internal class MediaGridLayout(
     /**
      * Where the lazy grid scrolls to keep the screen as it was in [previous], the list it last
      * measured: the object at the top at the same height, or, when it is gone, the object nearest
-     * to it in time. At the very top of the list the screen stays at the top.
+     * to it in time (or nearest by slot index for ungrouped grids). At the very top of the list
+     * the screen stays at the top.
      */
     fun restorationFrom(previous: MediaGridLayout): MediaScrollRestoration? {
         val shown = previous.measured()
@@ -263,24 +264,31 @@ internal class MediaGridLayout(
         if (shown.any { it.key == first && it.bounds.top >= 0 }) {
             return MediaScrollRestoration(mediaId = null, gridIndex = 0, scrollOffsetPx = 0)
         }
-        val (anchor, top) = shown.firstNotNullOfOrNull { measuredItem ->
-            previous.mediaAt(measuredItem.key)?.let { it to measuredItem.bounds.top }
+        val (anchorItem, top) = shown.firstNotNullOfOrNull { measuredItem ->
+            previous.mediaSlotItemAt(measuredItem.key)?.let { it to measuredItem.bounds.top }
         } ?: return null
+        val anchor = anchorItem.slot
         val candidates = items.withIndex().mapNotNull { (index, item) ->
-            (item as? MediaGridItem.Slot)?.slot?.takeIf { it.mediaId != null }?.let { index to it }
+            (item as? MediaGridItem.Slot)?.takeIf { it.slot.mediaId != null }?.let { index to it }
         }
-        val (gridIndex, target) = candidates.firstOrNull { it.second.mediaId == anchor.mediaId }
-            ?: candidates.minByOrNull { abs(it.second.canonicalTime - anchor.canonicalTime) }
+        val (gridIndex, target) = candidates.firstOrNull {
+            it.second.slot.mediaId == anchor.mediaId
+        }
+            ?: if (grouping == MediaGridGrouping.None) {
+                candidates.minByOrNull { abs(it.second.slotIndex - anchorItem.slotIndex) }
+            } else {
+                candidates.minByOrNull { abs(it.second.slot.canonicalTime - anchor.canonicalTime) }
+            }
             ?: return null
-        return MediaScrollRestoration(target.mediaId, gridIndex, scrollOffsetPx = -top)
+        return MediaScrollRestoration(target.slot.mediaId, gridIndex, scrollOffsetPx = -top)
     }
 
-    private fun mediaAt(key: String): MediaSlot? =
+    private fun mediaSlotItemAt(key: String): MediaGridItem.Slot? =
         (
             gridIndexes[key]?.let(
                 items::get,
             ) as? MediaGridItem.Slot
-            )?.slot?.takeIf { it.mediaId != null }
+            )?.takeIf { it.slot.mediaId != null }
 
     private fun measuredSlots(): List<MediaGridItem.Slot> =
         measured().mapNotNull { gridIndexes[it.key]?.let(items::get) as? MediaGridItem.Slot }

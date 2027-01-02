@@ -20,10 +20,12 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.util.fastForEach
 import androidx.compose.ui.util.lerp
+import com.syrok0010.nextgallery.core.media.MediaId
+import com.syrok0010.nextgallery.core.media.MediaItem
 import com.syrok0010.nextgallery.feature.images.MediaAssetImage
 import com.syrok0010.nextgallery.feature.images.MediaImagePurpose
 import com.syrok0010.nextgallery.feature.images.MediaImageRequestFactory
-import com.syrok0010.nextgallery.feature.library.rememberMediaItem
+import com.syrok0010.nextgallery.feature.library.MediaLibraryIndex
 import kotlin.math.roundToInt
 import org.koin.compose.koinInject
 
@@ -36,9 +38,12 @@ import org.koin.compose.koinInject
 internal fun MediaGridZoomOverlay(
     zoomState: MediaGridZoomState,
     requestFactory: MediaImageRequestFactory = koinInject(),
+    library: MediaLibraryIndex = koinInject(),
 ) {
     val slots = zoomState.slots
     if (!zoomState.isGestureActive || slots.isEmpty()) return
+    // Snapshot once per gesture/slot set so mounting hundreds of zoom tiles adds zero subscriptions.
+    val mediaById = remember(slots, library) { library.current.byId }
 
     val activeSegment by remember(zoomState) {
         var previousSegment: Int? = null
@@ -88,7 +93,7 @@ internal fun MediaGridZoomOverlay(
                 gapPx = gapPx,
                 headerHeightPx = headerHeightPx,
             ),
-            groupingPolicy = zoomState.groupingPolicy,
+            grouped = zoomState.grouped,
         )
 
         val plan = remember(
@@ -107,6 +112,7 @@ internal fun MediaGridZoomOverlay(
                 headerHeightPx = headerHeightPx,
                 segment = activeSegment,
                 zoomState = zoomState,
+                mediaById = mediaById,
                 requestFactory = requestFactory,
             )
         }
@@ -119,6 +125,7 @@ private fun ZoomTransitionView(
     headerHeightPx: Float,
     segment: Int,
     zoomState: MediaGridZoomState,
+    mediaById: Map<MediaId, MediaItem>,
     requestFactory: MediaImageRequestFactory,
 ) {
     val baseTilePx = maxOf(plan.fromTileSizePx, plan.toTileSizePx).roundToInt().coerceAtLeast(1)
@@ -128,14 +135,27 @@ private fun ZoomTransitionView(
         content = {
             plan.cells.fastForEach { cell ->
                 if (cell.hasSameMedia) {
+                    val slot = requireNotNull(cell.fromSlot)
                     ZoomTile(
-                        requireNotNull(cell.fromSlot),
-                        plan.fromLevel.imagePurpose,
-                        requestFactory,
+                        item = slot.mediaId?.let(mediaById::get),
+                        imagePurpose = plan.fromLevel.imagePurpose,
+                        requestFactory = requestFactory,
                     )
                 } else {
-                    cell.fromSlot?.let { ZoomTile(it, plan.fromLevel.imagePurpose, requestFactory) }
-                    cell.toSlot?.let { ZoomTile(it, plan.toLevel.imagePurpose, requestFactory) }
+                    cell.fromSlot?.let {
+                        ZoomTile(
+                            item = it.mediaId?.let(mediaById::get),
+                            imagePurpose = plan.fromLevel.imagePurpose,
+                            requestFactory = requestFactory,
+                        )
+                    }
+                    cell.toSlot?.let {
+                        ZoomTile(
+                            item = it.mediaId?.let(mediaById::get),
+                            imagePurpose = plan.toLevel.imagePurpose,
+                            requestFactory = requestFactory,
+                        )
+                    }
                 }
             }
             plan.headers.fastForEach { header ->
@@ -260,11 +280,10 @@ private fun ZoomTransitionView(
 
 @Composable
 private fun ZoomTile(
-    slot: MediaSlot,
+    item: MediaItem?,
     imagePurpose: MediaImagePurpose,
     requestFactory: MediaImageRequestFactory,
 ) {
-    val item = rememberMediaItem(slot.mediaId)
     if (item == null) {
         Box(
             modifier = Modifier

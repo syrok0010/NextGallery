@@ -48,6 +48,7 @@ import com.syrok0010.nextgallery.di.AuthenticatedGraph
 import com.syrok0010.nextgallery.feature.auth.LoginScreen
 import com.syrok0010.nextgallery.feature.images.LocalThumbnailPrewarmer
 import com.syrok0010.nextgallery.feature.library.MediaLibraryIndex
+import com.syrok0010.nextgallery.feature.library.ProvideCanonicalMediaLibrary
 import com.syrok0010.nextgallery.feature.timeline.LocalMediaPermissionFlow
 import com.syrok0010.nextgallery.feature.upload.LogoutRefusal
 import com.syrok0010.nextgallery.router.AppNavigator
@@ -222,10 +223,11 @@ private fun AuthenticatedApp(navigator: AppNavigator, darkTheme: Boolean, onLogo
     }
     LibrarySystemBars(darkTheme)
     LocalMediaPermissionFlow(isSignedIn = true)
-    CompositionLocalProvider(
-        LocalLibraryRefreshRegistration provides { action -> refreshAction = action },
-        LocalOperationStatus provides operations,
-    ) {
+    ProvideCanonicalMediaLibrary {
+        CompositionLocalProvider(
+            LocalLibraryRefreshRegistration provides { action -> refreshAction = action },
+            LocalOperationStatus provides operations,
+        ) {
         Box(Modifier.fillMaxSize()) {
             NavDisplay(
                 backStack = routes,
@@ -357,6 +359,7 @@ private fun AuthenticatedApp(navigator: AppNavigator, darkTheme: Boolean, onLogo
                         hubOpen = hubOpen,
                         onHub = { hubOpen = !hubOpen },
                     )
+                }
                 }
             }
         }

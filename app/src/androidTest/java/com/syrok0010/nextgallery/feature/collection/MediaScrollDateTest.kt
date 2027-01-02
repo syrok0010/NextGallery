@@ -14,6 +14,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.text.TextLayoutResult
@@ -38,6 +39,27 @@ class MediaScrollDateTest {
     @Test fun lastSeptembersYearFitsWithLargerEnglishFont() = checkDate("en", 1.5f, 9, true)
 
     @Test fun currentYearStaysOmitted() = checkDate("ru", 1.5f, 12, false)
+
+    @Test fun ungroupedGridHidesDateTooltipDuringDrag() {
+        val dayId = LocalDate.of(2026, 6, 15).toEpochDay().toInt()
+        rule.setContent {
+            MaterialTheme {
+                Box(Modifier.width(360.dp).height(600.dp)) {
+                    val state = rememberMediaScrollIndicatorState(
+                        layout = MediaGridLayout(
+                            slots = listOf(MediaSlot(MediaSlotKey(dayId, 0), dayId, 0, null)),
+                            grouping = MediaGridGrouping.None,
+                        ) { emptyList() },
+                        gridState = rememberLazyGridState(),
+                    )
+                    LaunchedEffect(state) { state.dragTo(0.5f) }
+                    MediaScrollIndicator(state = state)
+                }
+            }
+        }
+        rule.waitForIdle()
+        rule.onNodeWithTag("media_scroll_tooltip").assertDoesNotExist()
+    }
 
     private fun checkDate(language: String, fontScale: Float, month: Int, previousYear: Boolean) {
         val base = InstrumentationRegistry.getInstrumentation().targetContext

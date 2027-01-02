@@ -80,14 +80,20 @@ internal class MediaScrollIndicatorState(
         }
 
     val dayId: Int? by derivedStateOf {
-        when (val drag = dragState) {
-            ScrollDragState.Idle -> scrollInfo.dayId
-            is ScrollDragState.Dragging -> layoutProvider().dayAt(drag.fraction)
+        val layout = layoutProvider()
+        if (layout.grouping == MediaGridGrouping.None) {
+            null
+        } else {
+            when (val drag = dragState) {
+                ScrollDragState.Idle -> scrollInfo.dayId
+                is ScrollDragState.Dragging -> layout.dayAt(drag.fraction)
+            }
         }
     }
 
     val isTooltipVisible: Boolean by derivedStateOf {
-        isDragging || gridState.isScrollInProgress
+        layoutProvider().grouping != MediaGridGrouping.None &&
+            (isDragging || gridState.isScrollInProgress)
     }
 
     val isVisible: Boolean by derivedStateOf {

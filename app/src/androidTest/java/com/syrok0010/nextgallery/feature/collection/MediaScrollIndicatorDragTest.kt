@@ -150,8 +150,7 @@ class MediaScrollIndicatorDragTest {
                         MediaGridPanel(
                             slots = slots,
                             emptyContent = {},
-                            host = StandaloneGridHost(rememberMediaSelection()),
-                            presentation = timelineMediaGridPresentation { null },
+                            selection = rememberMediaSelection(),
                             gridState = gridState,
                         )
                     }
