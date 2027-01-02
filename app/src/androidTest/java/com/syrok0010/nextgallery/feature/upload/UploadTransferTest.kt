@@ -77,7 +77,7 @@ class UploadTransferTest {
     private lateinit var credentials: AccountCredentials
     private lateinit var uploadsClient: UploadsDavClient
     private lateinit var queue: UploadQueue
-    private lateinit var transfer: UploadTransfer
+    private lateinit var transfer: UploadTransfer.Pass
     private var jobs = 0
     private val actions = mutableListOf<String>()
 
@@ -101,7 +101,7 @@ class UploadTransferTest {
         journal = UploadJournal(db)
         scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val transport = NextcloudTransport(Json { ignoreUnknownKeys = true })
-        val dav = FilesDavClient(transport) { credentials }
+        val dav = FilesDavClient(transport, credentials)
         uploadsClient = UploadsDavClient(transport, credentials)
         val phone = MediaStoreFiles(ContentResolver.wrap(PhoneFiles()))
         queue = UploadQueue(
@@ -110,10 +110,10 @@ class UploadTransferTest {
             scope,
             journal,
             { stamp },
-            UploadFollowUps(
-                verify = VerifyUpload(dav, phone),
-                link = { _, _, file, _ -> actions.add("link ${file.fileId}") },
-                album = { _, _, file, _ -> actions.add("album ${file.fileId}") },
+            verify = VerifyUpload(dav, phone),
+            followUps = UploadFollowUps(
+                link = { _, file, _ -> actions.add("link ${file.fileId}") },
+                album = { _, file, _ -> actions.add("album ${file.fileId}") },
             ),
             {},
             // The queue releases claims of other processes on start; the test claims as this one.
@@ -123,20 +123,21 @@ class UploadTransferTest {
     }
 
     /** A transfer serves one pass: it reads the folder and the part size once. */
-    private fun newTransfer(): UploadTransfer {
+    private fun newTransfer(): UploadTransfer.Pass {
         val transport = NextcloudTransport(Json { ignoreUnknownKeys = true })
-        val dav = FilesDavClient(transport) { credentials }
+        val dav = FilesDavClient(transport, credentials)
         return UploadTransfer(
+            credentials,
             MediaStoreFiles(ContentResolver.wrap(PhoneFiles())),
             dav,
             DavUploader(
                 dav,
                 uploadsClient,
-                NextcloudCapabilitiesClient(transport) { credentials },
+                NextcloudCapabilitiesClient(transport, credentials),
             ),
-            MemoriesApiClient(transport) { credentials },
-            queue,
-        )
+            MemoriesApiClient(transport, credentials),
+            journal,
+        ).newPass()
     }
 
     @After fun cleanup() =
@@ -216,7 +217,7 @@ class UploadTransferTest {
             assertEquals("0", verification.last().headers["Depth"])
             assertEquals("\"v1\"", verification[1].headers["If-Match"])
             assertEquals(listOf("link 42", "album 42"), actions)
-            assertEquals(StepState.Done, journal.jobs().last().steps[FollowUp.Verify])
+            assertEquals(TransferState.Accepted, journal.jobs().last().state)
         }
     }
 
@@ -226,7 +227,10 @@ class UploadTransferTest {
         }
         enqueueNewFile()
         assertFalse(queue.drain(transfer::upload))
-        assertEquals(mapOf(FollowUp.Verify to StepState.Attention), journal.jobs().single().steps)
+        val failed = journal.jobs().single()
+        assertEquals(TransferState.Attention, failed.state)
+        assertEquals(UploadProblem.Verification, failed.problem)
+        assertTrue(failed.steps.isEmpty())
         assertFalse(recorded.any { it.method == "PATCH" })
         assertTrue(actions.isEmpty())
     }
@@ -242,7 +246,10 @@ class UploadTransferTest {
         enqueueNewFile()
         assertFalse(queue.drain(transfer::upload))
         assertEquals(1, recorded.count { it.method == "PATCH" })
-        assertEquals(mapOf(FollowUp.Verify to StepState.Attention), journal.jobs().single().steps)
+        val failed = journal.jobs().single()
+        assertEquals(TransferState.Attention, failed.state)
+        assertEquals(UploadProblem.Verification, failed.problem)
+        assertTrue(failed.steps.isEmpty())
         assertTrue(actions.isEmpty())
     }
 
@@ -259,12 +266,14 @@ class UploadTransferTest {
         enqueueNewFile()
         assertFalse(queue.drain(transfer::upload))
         val failed = journal.jobs().single()
-        assertEquals(mapOf(FollowUp.Verify to StepState.Attention), failed.steps)
+        assertEquals(TransferState.Attention, failed.state)
+        assertEquals(UploadProblem.Verification, failed.problem)
+        assertTrue(failed.steps.isEmpty())
         assertEquals(0, queue.unseenResult()?.uploaded)
         assertTrue(actions.isEmpty())
         matches = true
         journal.retry(setOf(failed.id))
-        assertFalse(queue.drain { _, _, _ -> error("Only the SHA-256 step should retry") })
+        assertFalse(queue.drain { _, _ -> error("Only the SHA-256 step should retry") })
         assertEquals(listOf("PUT $PHOTO_PATH"), uploads())
         assertEquals(2, recorded.count { it.method == "PATCH" })
         assertEquals(listOf("link 42", "album 42"), actions)
@@ -281,11 +290,14 @@ class UploadTransferTest {
         }
         enqueueNewFile()
         assertTrue(queue.drain(transfer::upload))
-        assertEquals(mapOf(FollowUp.Verify to StepState.Pending), journal.jobs().single().steps)
+        assertEquals(TransferState.Verifying, journal.jobs().single().state)
+        assertTrue(journal.jobs().single().steps.isEmpty())
         assertNull(queue.unseenResult())
         stamp = stamp.copy(generation = 2)
-        assertFalse(queue.drain { _, _, _ -> error("No second PUT") })
-        assertEquals(mapOf(FollowUp.Verify to StepState.Attention), journal.jobs().single().steps)
+        assertFalse(queue.drain { _, _ -> error("No second PUT") })
+        val failed = journal.jobs().single()
+        assertEquals(TransferState.Attention, failed.state)
+        assertEquals(UploadProblem.Verification, failed.problem)
         assertTrue(actions.isEmpty())
         assertEquals(1, recorded.count { it.method == "PATCH" })
     }
@@ -356,7 +368,6 @@ class UploadTransferTest {
                 val reports = CopyOnWriteArrayList<Pair<Long, Long>>()
                 assertNotNull(
                     newTransfer().upload(
-                        credentials,
                         claim(),
                     ) { sent, total -> reports += sent to total },
                 )
@@ -498,7 +509,7 @@ class UploadTransferTest {
                 transfer = newTransfer()
                 requests.clear()
 
-                assertNotNull(transfer.upload(credentials, claim()) { _, _ -> })
+                assertNotNull(transfer.upload(claim()) { _, _ -> })
 
                 assertEquals("part size $size", listOf("PUT $PHOTO_PATH"), uploads())
             }
@@ -507,7 +518,7 @@ class UploadTransferTest {
             partSize = 4
             transfer = newTransfer()
             requests.clear()
-            val uploaded = transfer.upload(credentials, claim()) { _, _ -> }
+            val uploaded = transfer.upload(claim()) { _, _ -> }
 
             assertEquals(
                 PHOTO_PATH,
@@ -570,7 +581,6 @@ class UploadTransferTest {
 
                 assertNotNull(
                     transfer.upload(
-                        credentials,
                         claim(takenAtEpochSeconds = dayX, modifiedAtEpochSeconds = dayX + 100),
                     ) { _, _ -> },
                 )
@@ -583,7 +593,7 @@ class UploadTransferTest {
             transfer = newTransfer()
             recorded.clear()
             assertNotNull(
-                transfer.upload(credentials, claim(modifiedAtEpochSeconds = 1L)) { _, _ -> },
+                transfer.upload(claim(modifiedAtEpochSeconds = 1L)) { _, _ -> },
             )
             assertNull(recorded.last { it.method == "PUT" }.headers["X-OC-Mtime"])
         }
@@ -594,7 +604,7 @@ class UploadTransferTest {
 
     private suspend fun failure(): Exception {
         try {
-            transfer.upload(credentials, claim()) { _, _ -> }
+            transfer.upload(claim()) { _, _ -> }
         } catch (error: Exception) {
             return error
         }

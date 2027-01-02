@@ -28,6 +28,8 @@ internal data class TransferActivity(
     val currentProgress: TransferProgress? = null,
     /** [currentMediaId] is sent and the server is storing it: no progress to show until it answers. */
     val saving: Boolean = false,
+    /** [currentMediaId] is stored and its SHA-256 is being verified before acceptance. */
+    val verifying: Boolean = false,
 ) {
     init {
         require(total > 0) { "TransferActivity requires at least one item" }
@@ -37,11 +39,14 @@ internal data class TransferActivity(
         get() = (processed + 1).coerceAtMost(total)
 
     val overallProgress: Float
-        get() = ((processed + (currentProgress?.fraction ?: 0f)) / total).coerceIn(0f, 1f)
+        get() {
+            val currentFraction = if (verifying) 1f else currentProgress?.fraction ?: 0f
+            return ((processed + currentFraction) / total).coerceIn(0f, 1f)
+        }
 
-    /** Percentage of the file currently on the wire, or null while saving or when size is unknown. */
+    /** Percentage of the file currently on the wire, or null while saving/verifying or when size is unknown. */
     val percent: Int?
-        get() = currentProgress?.takeUnless { saving }?.percent
+        get() = currentProgress?.takeUnless { saving || verifying }?.percent
 
     val sentBytes: Long?
         get() = currentProgress?.sentBytes
@@ -57,7 +62,7 @@ internal data class TransferActivity(
             progress = overallProgress,
             media = activeMediaIds.map { id ->
                 val itemProgress = if (id == currentMediaId) {
-                    currentProgress?.takeUnless { saving }?.fraction
+                    currentProgress?.takeUnless { saving || verifying }?.fraction
                 } else {
                     0f
                 }

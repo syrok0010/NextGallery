@@ -11,7 +11,6 @@ import com.syrok0010.nextgallery.core.transfer.TransferActivity
 import com.syrok0010.nextgallery.core.transfer.sampleTransferProgress
 import com.syrok0010.nextgallery.core.transfer.trackTransferPass
 import com.syrok0010.nextgallery.feature.library.MediaLibraryIndex
-import java.io.IOException
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.*
@@ -31,6 +30,7 @@ internal class UploadQueue(
     private val scope: CoroutineScope,
     private val journal: UploadJournal,
     private val snapshot: (UploadSelection) -> PhoneVersion,
+    private val verify: UploadVerification,
     private val followUps: UploadFollowUps,
     private val refreshLibrary: () -> Unit,
     private val processId: String = UUID.randomUUID().toString(),
@@ -164,11 +164,8 @@ internal class UploadQueue(
      * it returns null when every free name holds a different file. Returns true when a job failed
      * temporarily and waits for another attempt.
      */
-    suspend fun drain(
-        put: suspend (AccountCredentials, UploadJob, (Long, Long) -> Unit) -> UploadedFile?,
-    ): Boolean =
+    suspend fun drain(put: suspend (UploadJob, (Long, Long) -> Unit) -> UploadedFile?): Boolean =
         passes.withLock {
-            val account = credentials
             var reachedServer = false
             val deferred = HashSet<String>()
             // A pass that does not end normally makes the worker retry with backoff as well.
@@ -180,7 +177,7 @@ internal class UploadQueue(
                 journal.release { true }
                 while (true) {
                     val claim = journal.claimNext(processId, deferred) ?: break
-                    reachedServer = runJob(account, claim, deferred, put) || reachedServer
+                    reachedServer = runJob(claim, deferred, put) || reachedServer
                 }
                 deferred.isNotEmpty().also { retry = it }
             } finally {
@@ -195,22 +192,16 @@ internal class UploadQueue(
     /** Read from the journal, so it already counts the job [drain] finished last. */
     suspend fun unseenResult(): UploadResult? = uploadResult(journal.jobs().filterNot { it.hidden })
 
-    /** The original name the job keeps across restarts, pinned on its first attempt. */
-    suspend fun pin(claim: UploadJob, path: DavFilePath): DavFilePath =
-        journal.pin(claim, path.segments)?.destination?.let { DavFilePath(path.user, it) }
-            ?: throw IOException("Upload no longer claimed")
-
-    /** True when the file reached the server. A job cancelled by the user ends quietly. */
+    /** True when a verified file reached the server. A job cancelled by the user ends quietly. */
     private suspend fun runJob(
-        account: AccountCredentials,
         claim: UploadJob,
         deferred: MutableSet<String>,
-        put: suspend (AccountCredentials, UploadJob, (Long, Long) -> Unit) -> UploadedFile?,
+        put: suspend (UploadJob, (Long, Long) -> Unit) -> UploadedFile?,
     ): Boolean =
         coroutineScope {
             // A file that runs again starts without the percent of its earlier attempt.
             progress.value = TransferProgress(claim.id, 0L, -1L)
-            val work = async { execute(account, claim, put) { deferred += claim.id } }
+            val work = async { execute(claim, put) { deferred += claim.id } }
             running[claim.id] = work
             try {
                 work.await()
@@ -224,28 +215,45 @@ internal class UploadQueue(
 
     /** [defer] is called when the job gave up on a temporary failure. */
     private suspend fun execute(
-        account: AccountCredentials,
         start: UploadJob,
-        put: suspend (AccountCredentials, UploadJob, (Long, Long) -> Unit) -> UploadedFile?,
+        put: suspend (UploadJob, (Long, Long) -> Unit) -> UploadedFile?,
         defer: () -> Unit,
     ): Boolean {
         var claim = start
         var acceptedNow = false
         if (claim.receipt == null) {
-            claim = transfer(account, claim, put, defer) ?: return false
+            claim = transfer(claim, put, defer) ?: return false
             acceptedNow = true
         }
         val receipt = checkNotNull(claim.receipt)
         val file =
             UploadedFile(
                 claim.selection,
-                DavFilePath(account.userId, receipt.path),
+                DavFilePath(credentials.userId, receipt.path),
                 receipt.created,
                 receipt.fileId,
             )
+        if (claim.state == TransferState.Verifying) {
+            when (attempt { verify.verify(claim, file) }) {
+                null -> {
+                    journal.defer(claim)
+                    defer()
+                    return false
+                }
+
+                StepState.Attention -> {
+                    journal.problem(claim, UploadProblem.Verification)
+                    return false
+                }
+
+                StepState.Done, StepState.Pending, StepState.Suppressed -> {
+                    claim = journal.verified(claim) ?: return false
+                }
+            }
+        }
         for (step in FollowUp.entries) {
             if (claim.steps[step] != StepState.Pending) continue
-            val state = attempt { followUps[step].run(account, claim, file, !acceptedNow) }
+            val state = attempt { followUps[step].run(claim, file, !acceptedNow) }
             if (state == null) {
                 journal.defer(claim)
                 defer()
@@ -257,17 +265,15 @@ internal class UploadQueue(
         return true
     }
 
-    /** Returns the accepted job, or null when the file did not reach the server as this job. */
+    /** Returns the accepted or verifying job, or null when the file did not reach the server. */
     private suspend fun transfer(
-        account: AccountCredentials,
         claim: UploadJob,
-        put: suspend (AccountCredentials, UploadJob, (Long, Long) -> Unit) -> UploadedFile?,
+        put: suspend (UploadJob, (Long, Long) -> Unit) -> UploadedFile?,
         defer: () -> Unit,
     ): UploadJob? {
         if (!sourceUnchanged(claim.selection)) return problem(claim, UploadProblem.Source)
         val uploaded = try {
             put(
-                account,
                 claim,
             ) { sent, total -> progress.value = TransferProgress(claim.id, sent, total) }
         } catch (cancelled: CancellationException) {

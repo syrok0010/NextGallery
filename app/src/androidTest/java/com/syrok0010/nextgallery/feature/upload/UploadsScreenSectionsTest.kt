@@ -79,10 +79,10 @@ class UploadsScreenSectionsTest {
             scope = scope,
             journal = UploadJournal(db),
             snapshot = { PhoneVersion(10, 1, 1) },
+            verify = { _, _ -> true },
             followUps = UploadFollowUps(
-                verify = { _, _, _, _ -> true },
-                link = { _, _, _, _ -> true },
-                album = { _, _, _, _ -> true },
+                link = { _, _, _ -> true },
+                album = { _, _, _ -> true },
             ),
             refreshLibrary = {},
             restart = { restarts.incrementAndGet() },
@@ -113,7 +113,7 @@ class UploadsScreenSectionsTest {
                 MediaTestContext(downloads) { TransfersScreen(queue, AppNavigator()) }
             }
         }
-        queue.drain { _, job, report ->
+        queue.drain { job, report ->
             report(500000L, 1000000L)
             rule.waitUntil(5000) { visible(R.string.transfer_to_cloud) }
             rule.onNodeWithText(string(R.string.transfer_to_phone)).assertIsDisplayed()
@@ -137,7 +137,7 @@ class UploadsScreenSectionsTest {
             rule.setContent {
                 MediaTestContext { MaterialTheme { TransfersScreen(queue, AppNavigator()) } }
             }
-            queue.drain { account, job, report ->
+            queue.drain { job, report ->
                 val total = 4_294_967_296L
                 for (sent in listOf(1_048_576L, 2_097_152L)) {
                     report(sent, total)
@@ -172,7 +172,7 @@ class UploadsScreenSectionsTest {
             rule.waitUntil(5_000) { visible(R.string.uploads_section_waiting) }
             noRetryNow()
 
-            queue.drain { account, job, _ ->
+            queue.drain { job, _ ->
                 when (job.selection.displayName) {
                     "$UPLOADED.jpg" -> UploadedFile(
                         job.selection,

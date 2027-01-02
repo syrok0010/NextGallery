@@ -12,12 +12,12 @@ internal data class UploadAlbum(val owner: String, val name: String)
 @Serializable
 internal data class UploadReceipt(val path: List<String>, val created: Boolean, val fileId: Long?)
 
-internal enum class TransferState { Pending, Running, Uncertain, Accepted, Conflict, Attention, Cancelled }
+internal enum class TransferState { Pending, Running, Uncertain, Verifying, Accepted, Conflict, Attention, Cancelled }
 
 /**
  * One file of a manual upload, a row of the journal. [executor] is the process running it,
  * [revision] fences writes of a claim that was taken away meanwhile. [steps] run only after the
- * [receipt].
+ * verified [receipt] brings the job to [TransferState.Accepted].
  */
 @Entity(tableName = "upload_jobs")
 internal data class UploadJob(
@@ -40,7 +40,8 @@ internal data class UploadJob(
         get() = state in unfinishedStates || steps.values.any { it in unfinishedSteps }
     val runnable: Boolean
         get() = state == TransferState.Pending || state == TransferState.Uncertain ||
-            (receipt != null && StepState.Pending in steps.values)
+            state == TransferState.Verifying ||
+            (state == TransferState.Accepted && StepState.Pending in steps.values)
 
     /** Runnable and nobody runs it yet. */
     val waiting: Boolean get() = runnable && executor == null
@@ -53,7 +54,7 @@ internal data class UploadJob(
 
     /**
      * Nobody runs the job any more. A transfer that was on the wire has an unknown outcome and runs
-     * again; a step stays pending until it is done, so a later attempt repeats it.
+     * again; verification and follow-up steps stay pending until their result is written.
      */
     fun released() = copy(
         state = if (state == TransferState.Running) TransferState.Uncertain else state,
@@ -62,5 +63,11 @@ internal data class UploadJob(
     )
 }
 
-private val unfinishedStates = setOf(TransferState.Pending, TransferState.Running, TransferState.Uncertain, TransferState.Attention)
+private val unfinishedStates = setOf(
+    TransferState.Pending,
+    TransferState.Running,
+    TransferState.Uncertain,
+    TransferState.Verifying,
+    TransferState.Attention,
+)
 internal val unfinishedSteps = setOf(StepState.Pending, StepState.Attention)

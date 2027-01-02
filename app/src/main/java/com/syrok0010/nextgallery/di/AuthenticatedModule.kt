@@ -112,20 +112,19 @@ internal fun authenticatedModule() =
                     SupervisorJob() + Dispatchers.Main.immediate,
                 )
             } onClose { it?.cancel() }
-            scoped { create(::memoriesClient) }
-            scoped { create(::albumsClient) }
-            scoped { create(::filesClient) }
+            scoped<MemoriesApiClient>()
+            scoped<PhotosAlbumsDavClient>()
+            scoped<FilesDavClient>()
             scoped<UploadsDavClient>()
-            // Folder and chunk size are cached for one worker pass.
-            factory { DavUploader(get(), get(), get()) }
-            factory { UploadTransfer(get(), get(), get(), get(), get()) }
+            scoped<DavUploader>()
+            scoped<UploadTransfer>()
             scoped<ViewerDetailsLoader> {
                 ViewerMediaDetailsRepository(
                     get<Context>().contentResolver,
                     get<MemoriesApiClient>(),
                 )
             }
-            scoped { create(::capabilitiesClient) }
+            scoped<NextcloudCapabilitiesClient>()
             scoped<MemoriesAlbums>() bind RemoteAlbums::class
             scoped<LocalMediaPermissionCoordinator>()
             scoped<MemoriesFiles>()
@@ -248,16 +247,6 @@ internal fun authenticatedModule() =
         }
     }
 
-private fun memoriesClient(transport: NextcloudTransport, credentials: AccountCredentials) =
-    MemoriesApiClient(transport) {
-        credentials
-    }
-private fun albumsClient(transport: NextcloudTransport, credentials: AccountCredentials) =
-    PhotosAlbumsDavClient(transport) { credentials }
-private fun filesClient(transport: NextcloudTransport, credentials: AccountCredentials) =
-    FilesDavClient(transport) { credentials }
-private fun capabilitiesClient(transport: NextcloudTransport, credentials: AccountCredentials) =
-    NextcloudCapabilitiesClient(transport) { credentials }
 private fun uploadQueue(
     credentials: AccountCredentials,
     library: MediaLibraryStore,
@@ -276,10 +265,10 @@ private fun uploadQueue(
         scope,
         journal,
         source::snapshot,
+        VerifyUpload(dav, source),
         UploadFollowUps(
             UploadedCopiesFollowUp(identities, library::recordUpload),
             AlbumUploadFollowUp(albums),
-            VerifyUpload(dav, source),
         ),
         refreshLibrary = { scope.launch { coordinator.refreshRemote() } },
         schedule = { UploadWorker.schedule(context) },

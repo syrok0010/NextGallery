@@ -6,20 +6,19 @@ import com.syrok0010.nextgallery.core.network.dav.VerifiedContent
 import com.syrok0010.nextgallery.core.network.dav.compareVerified
 import com.syrok0010.nextgallery.core.phone.PhoneFiles
 import com.syrok0010.nextgallery.core.phone.PhoneVersion
-import com.syrok0010.nextgallery.core.session.AccountCredentials
 import java.io.IOException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-/** Retrying this step can only read the two copies and recalculate the server checksum. */
+/** Verifies that a newly written server file matches the original phone copy before acceptance. */
+internal fun interface UploadVerification {
+    suspend fun verify(job: UploadJob, file: UploadedFile): Boolean
+}
+
+/** Retrying verification can only read the two copies and recalculate the server checksum. */
 internal class VerifyUpload(private val dav: FilesDavClient, private val phone: PhoneFiles) :
-    UploadFollowUp {
-    override suspend fun run(
-        account: AccountCredentials,
-        job: UploadJob,
-        file: UploadedFile,
-        recovered: Boolean,
-    ): Boolean =
+    UploadVerification {
+    override suspend fun verify(job: UploadJob, file: UploadedFile): Boolean =
         withContext(Dispatchers.IO) {
             val id = file.fileId ?: return@withContext false
             val remote = dav.fileAt(file.path, id) ?: return@withContext false

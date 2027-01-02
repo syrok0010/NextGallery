@@ -53,13 +53,30 @@ internal class UploadJournal(private val db: UploadQueueDatabase) {
 
     suspend fun pin(claim: UploadJob, path: List<String>): UploadJob? = mutate(claim) { it.copy(destination = it.destination ?: path) }
 
-    /** A new write must pass verification before the journal can schedule any other step. */
+    /** A new write enters verification before acceptance; an existing match is accepted immediately. */
     suspend fun accept(claim: UploadJob, receipt: UploadReceipt): UploadJob? = mutate(claim) { job ->
-        val steps = if (receipt.created) mapOf(FollowUp.Verify to StepState.Pending) else job.afterVerification()
-        job.copy(state = TransferState.Accepted, receipt = receipt, steps = steps)
+        if (receipt.created) {
+            job.copy(state = TransferState.Verifying, receipt = receipt, steps = emptyMap())
+        } else {
+            job.copy(
+                state = TransferState.Accepted,
+                receipt = receipt,
+                steps = job.followUpSteps(),
+            )
+        }
     }
 
-    private fun UploadJob.afterVerification(): Map<FollowUp, StepState> = buildMap {
+    /** Publishes verified acceptance and its post-upload steps in the same transaction. */
+    suspend fun verified(claim: UploadJob): UploadJob? = mutate(claim) { job ->
+        check(job.state == TransferState.Verifying && job.receipt != null)
+        job.copy(
+            state = TransferState.Accepted,
+            steps = job.followUpSteps(),
+            seen = false,
+        )
+    }
+
+    private fun UploadJob.followUpSteps(): Map<FollowUp, StepState> = buildMap {
         put(FollowUp.Link, StepState.Pending)
         if (album != null) put(FollowUp.Album, StepState.Pending)
     }
@@ -76,20 +93,22 @@ internal class UploadJournal(private val db: UploadQueueDatabase) {
 
     suspend fun step(claim: UploadJob, step: FollowUp, state: StepState) = mutate(claim) { job ->
         check(job.steps[step] == StepState.Pending)
-        val steps = job.steps + (step to state)
-        // Publish the match and its dependent work in the same transaction, including on retry.
-        val verified = step == FollowUp.Verify && state == StepState.Done
-        job.copy(steps = if (verified) steps + job.afterVerification() else steps, seen = false)
+        job.copy(steps = job.steps + (step to state), seen = false)
     }
 
-    /** A receipt retries only the remaining steps. Otherwise reuse the pinned destination. */
+    /** Failed verification re-verifies the receipt without PUT; accepted jobs retry only failed steps. */
     suspend fun retry(ids: Set<String>? = null) = db.withTransaction {
         dao.update(
             dao.jobs().filter {
                 (ids == null || it.id in ids) && it.hasAttention && it.unfinished
             }.map { job ->
+                val nextState = when {
+                    job.state != TransferState.Attention -> job.state
+                    job.receipt == null -> TransferState.Uncertain
+                    else -> TransferState.Verifying
+                }
                 job.copy(
-                    state = if (job.receipt == null) TransferState.Uncertain else job.state,
+                    state = nextState,
                     problem = null,
                     httpStatus = null,
                     steps = job.steps.mapValues { (_, state) -> if (state == StepState.Attention) StepState.Pending else state },
@@ -103,11 +122,11 @@ internal class UploadJournal(private val db: UploadQueueDatabase) {
 
     suspend fun finish(claim: UploadJob) = mutate(claim) { it.copy(executor = null) }
 
-    /** A transfer not accepted yet is cancelled; after the receipt only the remaining steps are. */
+    /** Unaccepted transfers (including verifying) cancel; accepted ones suppress only remaining steps. */
     suspend fun cancel(ids: Set<String>? = null) = db.withTransaction {
         dao.update(dao.jobs().filter { (ids == null || it.id in ids) && it.unfinished }.map {
             it.copy(
-                state = if (it.receipt == null) TransferState.Cancelled else it.state,
+                state = if (it.state == TransferState.Accepted) it.state else TransferState.Cancelled,
                 steps = it.steps.mapValues { (_, state) -> if (state in unfinishedSteps) StepState.Suppressed else state },
                 executor = null,
                 revision = it.revision + 1,
