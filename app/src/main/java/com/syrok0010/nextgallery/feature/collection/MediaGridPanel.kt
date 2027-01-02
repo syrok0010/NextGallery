@@ -15,6 +15,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import com.syrok0010.nextgallery.feature.images.MediaImageRequestFactory
+import com.syrok0010.nextgallery.feature.library.ProvideCanonicalMediaLibrary
 import org.koin.compose.koinInject
 
 @Composable
@@ -102,35 +103,37 @@ internal fun MediaGridPanel(
         )
     }
 
-    Column(modifier = Modifier.fillMaxSize()) {
-        if (slots.isEmpty()) {
-            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                emptyContent()
-            }
-        } else {
-            Box(modifier = Modifier.fillMaxSize()) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .gridPinchZoom(
-                            zoomState = zoomState,
-                            enabled = pinchZoomEnabled,
-                        ),
-                ) {
-                    MediaGrid(
-                        layout = layout,
-                        gridState = gridState,
-                        tiles = tiles,
-                        deferUncachedImages = scrollIndicator.isDragging || fastFling.value,
-                    )
-
-                    MediaGridZoomOverlay(zoomState = zoomState)
+    ProvideCanonicalMediaLibrary {
+        Column(modifier = Modifier.fillMaxSize()) {
+            if (slots.isEmpty()) {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    emptyContent()
                 }
+            } else {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .gridPinchZoom(
+                                zoomState = zoomState,
+                                enabled = pinchZoomEnabled,
+                            ),
+                    ) {
+                        MediaGrid(
+                            layout = layout,
+                            gridState = gridState,
+                            tiles = tiles,
+                            deferUncachedImages = scrollIndicator.isDragging || fastFling.value,
+                        )
 
-                MediaScrollIndicator(
-                    state = scrollIndicator,
-                    modifier = Modifier.align(Alignment.CenterEnd),
-                )
+                        MediaGridZoomOverlay(zoomState = zoomState)
+                    }
+
+                    MediaScrollIndicator(
+                        state = scrollIndicator,
+                        modifier = Modifier.align(Alignment.CenterEnd),
+                    )
+                }
             }
         }
     }

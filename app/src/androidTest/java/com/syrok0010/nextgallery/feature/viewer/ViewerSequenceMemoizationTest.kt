@@ -5,9 +5,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
@@ -21,6 +23,7 @@ import com.syrok0010.nextgallery.di.MediaTestContext
 import com.syrok0010.nextgallery.feature.collection.MediaSlot
 import com.syrok0010.nextgallery.feature.collection.MediaSlotKey
 import com.syrok0010.nextgallery.feature.collection.rememberViewerSequence
+import com.syrok0010.nextgallery.feature.library.ProvideCanonicalMediaLibrary
 import com.syrok0010.nextgallery.feature.library.rememberMediaItem
 import com.syrok0010.nextgallery.feature.library.seed
 import com.syrok0010.nextgallery.feature.timeline.MemoriesConfig
@@ -96,6 +99,46 @@ class ViewerSequenceMemoizationTest {
         composeRule.runOnIdle {
             assertEquals(next, rendered.last())
             assertEquals(setOf(next), rendered.filterNotNull().toSet())
+        }
+    }
+
+    @Test
+    fun sharedLibraryProviderIsolatesPerItemUpdatesAndClearsReusedTiles() {
+        val first = mediaItem("first", 11)
+        val second = mediaItem("second", 22)
+        val third = mediaItem("third", 33)
+        val store = MediaLibraryStore().apply { seed(listOf(first, second)) }
+        val requested = mutableStateOf(first.mediaId)
+        val firstRendered = mutableListOf<MediaItem?>()
+        var secondCompositions = 0
+        composeRule.setContent {
+            MediaTestContext(store = store) {
+                ProvideCanonicalMediaLibrary {
+                    ObservedSlot(requested = requested, onValue = { firstRendered.add(it) })
+                    StaticSlot(id = second.mediaId, expected = second) { secondCompositions++ }
+                }
+            }
+        }
+
+        composeRule.runOnIdle {
+            assertEquals(first, firstRendered.last())
+            assertEquals(1, secondCompositions)
+            firstRendered.clear()
+            store.seed(listOf(first.copy(displayName = "updated.jpg"), second))
+        }
+        composeRule.runOnIdle {
+            assertEquals("updated.jpg", firstRendered.last()?.displayName)
+            assertEquals(1, secondCompositions)
+            firstRendered.clear()
+            requested.value = third.mediaId
+        }
+        composeRule.runOnIdle {
+            assertEquals(setOf<MediaItem?>(null), firstRendered.toSet())
+            store.seed(listOf(first, second, third))
+        }
+        composeRule.runOnIdle {
+            assertEquals(third, firstRendered.last())
+            assertEquals(1, secondCompositions)
         }
     }
 
@@ -230,5 +273,20 @@ class ViewerSequenceMemoizationTest {
 
     private companion object {
         const val DAY_ID = 20_645
+    }
+}
+
+@Composable
+private fun ObservedSlot(requested: State<MediaId>, onValue: (MediaItem?) -> Unit) {
+    val photo = rememberMediaItem(requested.value)
+    SideEffect { onValue(photo) }
+}
+
+@Composable
+private fun StaticSlot(id: MediaId, expected: MediaItem, onCompose: () -> Unit) {
+    val photo = rememberMediaItem(id)
+    SideEffect {
+        check(photo == expected)
+        onCompose()
     }
 }
