@@ -1,6 +1,5 @@
 package com.syrok0010.nextgallery.app.ui
 
-import com.syrok0010.nextgallery.core.operation.Operation
 import com.syrok0010.nextgallery.R
 import com.syrok0010.nextgallery.core.media.MediaAssetRef
 import com.syrok0010.nextgallery.core.media.MediaId
@@ -52,7 +51,7 @@ private fun DownloadProblem.message() = uiText(
     },
 )
 
-internal data class TransferEntry(
+internal data class TransferOperation(
     val id: String,
     val direction: TransferDirection,
     val name: String,
@@ -79,7 +78,7 @@ internal data class TransferEntry(
         else bytes.toFloat() / totalBytes.coerceAtLeast(1L)
 }
 
-internal fun UploadEntry.asTransfer() = TransferEntry(
+internal fun UploadEntry.asTransferOperation() = TransferOperation(
     id = id,
     direction = TransferDirection.ToCloud,
     name = selection.displayName,
@@ -103,15 +102,15 @@ internal fun UploadEntry.asTransfer() = TransferEntry(
     cancellable = cancellable,
 )
 
-internal fun DownloadJobEntity.asTransfer(
+internal fun DownloadJobEntity.asTransferOperation(
     activity: TransferActivity?,
     catalog: Map<MediaId, MediaItem>,
     hasAccess: Boolean,
-): TransferEntry {
+): TransferOperation {
     val media = MediaId(mediaId)
     val current = activity?.currentProgress?.takeIf { active && activity.currentMediaId == media }
     val failed = state == DownloadJobState.Failed
-    return TransferEntry(
+    return TransferOperation(
         id = id,
         direction = TransferDirection.ToPhone,
         name = displayName,

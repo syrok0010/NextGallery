@@ -136,9 +136,6 @@ internal class OperationStatus(
     }
 }
 
-internal val OperationKind.isTransfer: Boolean
-    get() = this == OperationKind.Upload || this == OperationKind.Download
-
 private val OperationKind.priority: Int
     get() = when (this) {
         OperationKind.Delete -> 0
@@ -454,11 +451,23 @@ private fun pillTitle(entries: List<OperationSummary>, running: List<OperationSu
     }
 
 @Composable
-internal fun OperationRow(entry: OperationSummary) {
+private fun OperationRow(summary: OperationSummary) {
+    OperationRow(summary.state, summary.kind, summary.title.asString(), summary.details.map { it.asString() }, summary.progress)
+}
+
+@Composable
+internal fun OperationRow(
+    state: OperationState,
+    kind: OperationKind,
+    title: String,
+    details: List<String> = emptyList(),
+    progress: Float? = null,
+    showProgress: Boolean = state == OperationState.Active,
+) {
     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Surface(
             shape = RoundedCornerShape(10.dp),
-            color = if (entry.state == OperationState.Attention) {
+            color = if (state == OperationState.Attention) {
                 MaterialTheme.colorScheme.errorContainer
             } else {
                 MaterialTheme.colorScheme.secondaryContainer
@@ -467,7 +476,7 @@ internal fun OperationRow(entry: OperationSummary) {
         ) {
             Box(contentAlignment = Alignment.Center) {
                 Icon(
-                    entry.kind.icon(),
+                    kind.icon(),
                     contentDescription = null,
                     modifier = Modifier.size(18.dp),
                 )
@@ -475,20 +484,20 @@ internal fun OperationRow(entry: OperationSummary) {
         }
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(
-                entry.title.asString(),
+                title,
                 style = MaterialTheme.typography.bodyMedium,
-                color = if (entry.state == OperationState.Attention) MaterialTheme.colorScheme.error else Color.Unspecified,
+                color = if (state == OperationState.Attention) MaterialTheme.colorScheme.error else Color.Unspecified,
             )
-            entry.details.forEach {
+            details.forEach {
                 Text(
-                    it.asString(),
+                    it,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            if (entry.state == OperationState.Active) {
+            if (showProgress) {
                 WavyProgressBar(
-                    progress = entry.progress,
+                    progress = progress,
                     modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
                 )
             }

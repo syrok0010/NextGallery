@@ -19,6 +19,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -86,6 +87,8 @@ internal class Albums(
         AlbumsUiState(remote, local, status.hasAccess)
     }.stateIn(scope, SharingStarted.Eagerly, AlbumsUiState())
     val state: StateFlow<AlbumsUiState> get() = catalog
+    val additions = additionState.asStateFlow()
+    val removals = removalState.asStateFlow()
     val adding: StateFlow<Boolean> = additionState
         .map { it is AlbumAdditionState.Running }
         .stateIn(scope, SharingStarted.Eagerly, false)

@@ -1,5 +1,7 @@
 package com.syrok0010.nextgallery.feature.upload
 
+import kotlinx.coroutines.flow.launchIn
+import kotlinx.coroutines.flow.first
 import androidx.test.platform.app.InstrumentationRegistry
 import com.syrok0010.nextgallery.app.library.MediaLibraryStore
 import com.syrok0010.nextgallery.core.media.*
@@ -39,6 +41,8 @@ class UploadQueueRuntimeTest {
     private val ids = listOf(MediaId("local-a"), MediaId("local-b"))
     private var processId = ""
 
+    private lateinit var observer: Job
+
     @Before fun setup() {
         context.deleteDatabase(dbName)
         library.seed(ids.map(::media))
@@ -64,6 +68,19 @@ class UploadQueueRuntimeTest {
             ),
             {}, processId, { schedules++ }, { restarts.incrementAndGet() },
         )
+        observer = queue.entries.launchIn(scope)
+    }
+
+    @Test fun detailedRowsAreReleasedWithoutObserversAndRebuiltFromTheJournal() = runBlocking {
+        enqueue()
+        waitFor { queue.entries.value.size == 2 }
+        observer.cancelAndJoin()
+        waitFor { queue.entries.value.isEmpty() }
+        queue.cancelAll()
+        waitFor { waiting() == 0 }
+        assertTrue(queue.entries.value.isEmpty())
+        val rows = withTimeout(5_000) { queue.entries.first { entries -> entries.size == 2 && entries.all { it.phase == UploadPhase.Cancelled } } }
+        assertEquals(2, rows.size)
     }
 
     @After fun cleanup() = runBlocking {

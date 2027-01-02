@@ -1,6 +1,5 @@
 package com.syrok0010.nextgallery.app.ui
 
-import com.syrok0010.nextgallery.core.operation.Operation
 import com.syrok0010.nextgallery.core.operation.OperationState
 import android.text.format.Formatter
 import androidx.compose.animation.AnimatedVisibility
@@ -69,12 +68,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.syrok0010.nextgallery.R
-import com.syrok0010.nextgallery.core.operation.OperationSummary
+import com.syrok0010.nextgallery.core.operation.OperationKind
 import com.syrok0010.nextgallery.core.ui.asString
 import com.syrok0010.nextgallery.feature.images.LocalThumbnail
 import com.syrok0010.nextgallery.feature.download.MediaDownloadSource
-import com.syrok0010.nextgallery.feature.library.MediaLibraryIndex
-import com.syrok0010.nextgallery.feature.library.local.LocalMediaPermissionCoordinator
 import com.syrok0010.nextgallery.feature.images.MediaAssetImage
 import com.syrok0010.nextgallery.feature.images.MediaImagePurpose
 import com.syrok0010.nextgallery.feature.upload.UploadQueue
@@ -85,14 +82,13 @@ import org.koin.compose.koinInject
 
 @Composable
 internal fun OperationsScreen(
-    uploads: UploadQueue = koinInject(),
+    operations: Operations = koinInject(),
     navigator: AppNavigator = koinInject(),
-    downloads: MediaDownloadSource = koinInject(),
-    library: MediaLibraryIndex = koinInject(),
-    permissions: LocalMediaPermissionCoordinator = koinInject(),
     status: OperationStatus = rememberOperationStatus(),
 ) {
-    val rows = status.rows(uploads, downloads, library, permissions)
+    val uploads = operations.uploads
+    val downloads = operations.downloads
+    val rows by operations.rows.collectAsStateWithLifecycle(emptyList())
     val moves = rememberRowMoves(rows)
     val groups = rows.groupBy { if (it.key in moves.finishing && it.state != OperationState.Waiting) OperationState.Active else it.state }
     val paused by uploads.paused.collectAsStateWithLifecycle()
@@ -158,11 +154,15 @@ internal fun OperationsScreen(
             items(ordered, key = { it.key }) { row ->
                 val modifier = Modifier.animateItem(placementSpec = moveSpec)
                 when (row) {
-                    is OperationSummary -> ActivityCard(row, modifier)
-                    is TransferEntry -> TransferRow(
+                    is IndexingOperation -> ActivityCard(modifier) {
+                        OperationRow(row.state, OperationKind.LocalIndexing, row.title.asString(), row.details.map { it.asString() }, row.progress)
+                    }
+                    is AlbumOperation -> ActivityCard(modifier) {
+                        OperationRow(row.state, row.kind, row.title.asString(), row.details.map { it.asString() })
+                    }
+                    is TransferOperation -> TransferRow(
                         row, uploads, downloads, row.key in moves.moving, modifier,
                     )
-                    else -> error("Unsupported operation: ${row::class.simpleName}")
                 }
             }
         }
@@ -170,13 +170,13 @@ internal fun OperationsScreen(
 }
 
 @Composable
-private fun ActivityCard(entry: OperationSummary, modifier: Modifier) {
+private fun ActivityCard(modifier: Modifier, content: @Composable () -> Unit) {
     Surface(
         modifier = modifier.fillMaxWidth().padding(vertical = 4.dp),
         color = MaterialTheme.colorScheme.surfaceContainer,
         shape = RoundedCornerShape(20.dp),
     ) {
-        Box(Modifier.padding(16.dp)) { OperationRow(entry) }
+        Column(Modifier.padding(16.dp)) { content() }
     }
 }
 
@@ -216,7 +216,7 @@ private fun rememberRowMoves(entries: List<Operation>): RowMoves {
     val finishing = remember { mutableStateSetOf<String>() }
     val moving = remember { mutableStateSetOf<String>() }
     var transferring by remember { mutableStateOf(emptySet<String>()) }
-    val now = entries.filter { it is TransferEntry && it.state == OperationState.Active }.mapTo(HashSet()) { it.key }
+    val now = entries.filter { it is TransferOperation && it.state == OperationState.Active }.mapTo(HashSet()) { it.key }
     // A file sent back to waiting moves at once: it has no outcome to show.
     val ended = entries.filter {
         it.key in transferring && it.key !in now && it.state != OperationState.Waiting
@@ -254,7 +254,7 @@ private fun sectionTitle(section: OperationState, rows: List<Operation>): String
     if (section == OperationState.Active) return title
     var bytes = 0L
     for (row in rows) {
-        bytes += (row as? TransferEntry)?.totalBytes
+        bytes += (row as? TransferOperation)?.totalBytes
             ?: return stringResource(R.string.transfers_count, title, rows.size)
     }
     return stringResource(R.string.uploads_section_count_size, title, rows.size, fileSize(bytes))
@@ -283,7 +283,7 @@ private fun SectionHeader(title: String, modifier: Modifier, actions: @Composabl
 /** The same row in every section, so a file keeps its place on screen while its state changes. */
 @Composable
 private fun TransferRow(
-    entry: TransferEntry,
+    entry: TransferOperation,
     uploads: UploadQueue,
     downloads: MediaDownloadSource,
     lifted: Boolean,
@@ -389,7 +389,7 @@ private fun TransferRow(
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun TransferProgress(entry: TransferEntry) {
+private fun TransferProgress(entry: TransferOperation) {
     val size = entry.totalBytes
     val bytes = entry.bytes
     Row(
@@ -425,7 +425,7 @@ private fun TransferPhase.Error.description(): String =
     else stringResource(R.string.uploads_failed, message.asString())
 
 @Composable
-private fun StatusIcon(entry: TransferEntry) {
+private fun StatusIcon(entry: TransferOperation) {
     val colors = MaterialTheme.colorScheme
     val (painter: Painter, tint: Color, description: String) = when (val phase = entry.phase) {
         TransferPhase.Done ->

@@ -1,5 +1,11 @@
 package com.syrok0010.nextgallery.feature.upload
 
+import kotlinx.coroutines.flow.flowOf
+import com.syrok0010.nextgallery.feature.albums.AlbumAdditionState
+import com.syrok0010.nextgallery.feature.albums.AlbumAddResult
+import com.syrok0010.nextgallery.feature.albums.AlbumRemovalState
+import com.syrok0010.nextgallery.feature.albums.AlbumRemovalResult
+import com.syrok0010.nextgallery.feature.library.LocalLibraryStatus
 import android.text.format.Formatter
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.mutableStateOf
@@ -19,7 +25,6 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.syrok0010.nextgallery.R
 import com.syrok0010.nextgallery.app.library.MediaLibraryStore
 import com.syrok0010.nextgallery.app.ui.OperationStatus
-import com.syrok0010.nextgallery.app.ui.OperationsScreen
 import com.syrok0010.nextgallery.app.ui.rememberOperationStatus
 import com.syrok0010.nextgallery.core.media.MediaAssetRef
 import com.syrok0010.nextgallery.core.media.MediaId
@@ -41,7 +46,6 @@ import com.syrok0010.nextgallery.feature.download.DownloadJobEntity
 import com.syrok0010.nextgallery.feature.download.DownloadJobState
 import com.syrok0010.nextgallery.feature.download.DownloadProblem
 import com.syrok0010.nextgallery.feature.library.seed
-import com.syrok0010.nextgallery.router.AppNavigator
 import com.syrok0010.nextgallery.string
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicInteger
@@ -107,11 +111,11 @@ class UploadsScreenSectionsTest {
         }
 
     @Test fun libraryWorkShowsWithoutTransfersAndDoesNotDuplicateTransferSummaries() {
-        val indexing = OperationSummary(OperationKind.LocalIndexing, uiText(R.string.local_indexing_reindexing), state = OperationState.Active)
-        val upload = indexing.copy(kind = OperationKind.Upload, title = uiText(R.string.transfer_to_cloud))
-        val status = OperationStatus(emptyList(), mutableStateOf(listOf(indexing, upload)))
+        val indexing = flowOf(LocalLibraryStatus(hasAccess = true, loading = true))
+        val upload = OperationSummary(OperationKind.Upload, uiText(R.string.transfer_to_cloud), OperationState.Active)
+        val status = OperationStatus(emptyList(), mutableStateOf(listOf(upload)))
         rule.setContent {
-            MediaTestContext { MaterialTheme { OperationsScreen(queue, AppNavigator(), status = status) } }
+            MediaTestContext { MaterialTheme { TestOperationsScreen(queue, status, indexing) } }
         }
         rule.onNodeWithText(string(R.string.operations_active)).assertIsDisplayed()
         rule.onNodeWithText(string(R.string.local_indexing_reindexing)).assertIsDisplayed()
@@ -120,13 +124,18 @@ class UploadsScreenSectionsTest {
     }
 
     @Test fun libraryAndFileResultsShareHeadingsAndOnlySuccessesAreCleared() {
+        val additions = MutableStateFlow<AlbumAdditionState>(AlbumAdditionState.Done("Trip", AlbumAddResult(1, 0, 0), 0))
+        val removals = flowOf(AlbumRemovalState.Done("Trip", AlbumRemovalResult(0, 1)))
         val failed = OperationSummary(
             OperationKind.RemoveFromAlbum, uiText(R.string.album_contents_error), state = OperationState.Attention,
         )
         val done = OperationSummary(OperationKind.AddToAlbum, uiText(R.string.album_add_done, "Trip", 1), OperationState.Done)
         val source = object : OperationStatusSource {
             override val operations = MutableStateFlow(listOf(failed, done))
-            override fun consumeSucceeded() { operations.value = operations.value.filter { it.state == OperationState.Attention } }
+            override fun consumeSucceeded() {
+                additions.value = AlbumAdditionState.Idle
+                operations.value = operations.value.filter { it.state == OperationState.Attention }
+            }
             override fun consumeAll() = error("An error still needs attention")
         }
         val downloads = FakeMediaDownloadSource(
@@ -139,13 +148,13 @@ class UploadsScreenSectionsTest {
         rule.setContent {
             MediaTestContext(downloads) {
                 val status = rememberOperationStatus(listOf(source))
-                MaterialTheme { OperationsScreen(queue, AppNavigator(), status = status) }
+                MaterialTheme { TestOperationsScreen(queue, status, additions = additions, removals = removals) }
             }
         }
 
         fun heading(title: Int) = context.getString(R.string.transfers_count, string(title), 2)
         rule.onNodeWithText(heading(R.string.uploads_section_attention)).assertIsDisplayed()
-        rule.onNodeWithText(string(R.string.album_contents_error)).assertIsDisplayed()
+        rule.onNodeWithText(context.getString(R.string.album_remove_failed, 1)).assertIsDisplayed()
         rule.onNodeWithText("Hill.jpg").assertIsDisplayed()
         list().performScrollToNode(hasText(heading(R.string.uploads_section_done)))
         rule.onNodeWithText(string(R.string.uploads_clear)).performClick()
@@ -168,7 +177,7 @@ class UploadsScreenSectionsTest {
         )
         rule.setContent {
             MaterialTheme {
-                MediaTestContext(downloads) { OperationsScreen(queue, AppNavigator()) }
+                MediaTestContext(downloads) { TestOperationsScreen(queue) }
             }
         }
         queue.drain { _, job, report ->
@@ -193,7 +202,7 @@ class UploadsScreenSectionsTest {
         runBlocking {
             queue.submit(listOf(MediaId(UPLOADED)))
             rule.setContent {
-                MediaTestContext { MaterialTheme { OperationsScreen(queue, AppNavigator()) } }
+                MediaTestContext { MaterialTheme { TestOperationsScreen(queue) } }
             }
             queue.drain { account, job, report ->
                 val total = 4_294_967_296L
@@ -223,7 +232,7 @@ class UploadsScreenSectionsTest {
         runBlocking {
             queue.submit(files.map(::MediaId))
             rule.setContent {
-                MediaTestContext { MaterialTheme { OperationsScreen(queue, AppNavigator()) } }
+                MediaTestContext { MaterialTheme { TestOperationsScreen(queue) } }
             }
 
             // Queued files simply wait for the worker: nothing to hurry.

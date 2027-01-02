@@ -11,6 +11,7 @@ import androidx.work.testing.TestListenableWorkerBuilder
 import coil3.ImageLoader
 import com.syrok0010.nextgallery.app.library.LocalIndexingOperations
 import com.syrok0010.nextgallery.app.library.MediaLibraryStore
+import com.syrok0010.nextgallery.app.ui.Operations
 import com.syrok0010.nextgallery.app.ui.SessionViewModel
 import com.syrok0010.nextgallery.core.network.dav.DavUploader
 import com.syrok0010.nextgallery.core.network.dav.UploadsDavClient
@@ -90,6 +91,7 @@ class AppCompositionTest {
                     assertEquals(account, scope.get<AuthenticatedSession>().credentials)
 
                     val queue = scope.get<UploadQueue>()
+                    assertSame(queue, scope.get<Operations>().uploads)
                     val sources = scope.getAll<OperationStatusSource>()
                     assertEquals(5, sources.size)
                     assertTrue(sources.any { it === queue })

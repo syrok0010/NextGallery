@@ -4,7 +4,6 @@ import com.syrok0010.nextgallery.R
 import com.syrok0010.nextgallery.core.media.MediaAssetRef
 import com.syrok0010.nextgallery.core.media.MediaId
 import com.syrok0010.nextgallery.core.media.TransferProgress
-import com.syrok0010.nextgallery.core.operation.Operation
 import com.syrok0010.nextgallery.core.operation.OperationState
 import com.syrok0010.nextgallery.core.transfer.TransferActivity
 import com.syrok0010.nextgallery.core.ui.uiText
@@ -15,13 +14,19 @@ import com.syrok0010.nextgallery.feature.upload.*
 import org.junit.Assert.*
 import org.junit.Test
 
-class TransferEntryTest {
+class TransferOperationTest {
     private val job = DownloadJobEntity("job", "media", 42, "file.jpg", null)
 
     @Test fun `a row keeps its key as a job goes from waiting to attention and completion`() {
-        val waiting = job.asTransfer(null, emptyMap(), true)
-        val failed = job.copy(state = DownloadJobState.Failed).asTransfer(null, emptyMap(), true)
-        val done = job.copy(state = DownloadJobState.Done).asTransfer(null, emptyMap(), true)
+        val waiting = job.asTransferOperation(null, emptyMap(), true)
+        val failed = job
+            .copy(
+                state = DownloadJobState.Failed,
+            ).asTransferOperation(null, emptyMap(), true)
+        val done = job
+            .copy(
+                state = DownloadJobState.Done,
+            ).asTransferOperation(null, emptyMap(), true)
         val rows: List<Operation> = listOf(waiting, failed, done)
         assertEquals(1, rows.map { it.key }.distinct().size)
         assertEquals(
@@ -49,8 +54,12 @@ class TransferEntryTest {
             currentMediaId = media,
             currentProgress = TransferProgress(job.mediaId, 125L, null),
         )
-        val current = job.asTransfer(activity, emptyMap(), true)
-        val next = job.copy(id = "2", mediaId = "next").asTransfer(activity, emptyMap(), true)
+        val current = job.asTransferOperation(activity, emptyMap(), true)
+        val next = job
+            .copy(
+                id = "2",
+                mediaId = "next",
+            ).asTransferOperation(activity, emptyMap(), true)
         assertEquals(TransferPhase.Active, current.phase)
         assertEquals(125L, current.bytes)
         assertNull(current.totalBytes)
@@ -62,21 +71,24 @@ class TransferEntryTest {
 
     @Test fun `only failed downloads with full access offer retry`() {
         val failure = job.copy(state = DownloadJobState.Failed, problem = DownloadProblem.Network)
-        val denied = failure.asTransfer(null, emptyMap(), false)
+        val denied = failure.asTransferOperation(null, emptyMap(), false)
         val error = denied.phase as TransferPhase.Error.Download
         assertEquals(DownloadProblem.Network, error.problem)
         assertEquals(uiText(R.string.download_error_access), error.message)
         assertNull(error.retryLabel)
         assertTrue(denied.cancellable)
         val allowed = failure
-            .asTransfer(
+            .asTransferOperation(
                 null,
                 emptyMap(),
                 true,
             ).phase as TransferPhase.Error.Download
         assertEquals(uiText(R.string.download_error_network), allowed.message)
         assertEquals(R.string.transfer_retry, allowed.retryLabel)
-        val done = job.copy(state = DownloadJobState.Done).asTransfer(null, emptyMap(), true)
+        val done = job
+            .copy(
+                state = DownloadJobState.Done,
+            ).asTransferOperation(null, emptyMap(), true)
         assertEquals(TransferPhase.Done, done.phase)
         assertFalse(done.cancellable)
     }
@@ -92,7 +104,10 @@ class TransferEntryTest {
             ),
         )
         fun error(row: UploadJob) =
-            uploadEntries(listOf(row), null).single().asTransfer().phase as TransferPhase.Error
+            uploadEntries(
+                listOf(row),
+                null,
+            ).single().asTransferOperation().phase as TransferPhase.Error
 
         val failed =
             error(upload.copy(state = TransferState.Attention, problem = UploadProblem.Source))

@@ -1,6 +1,8 @@
-package com.syrok0010.nextgallery.core.operation
+package com.syrok0010.nextgallery.app.ui
 
-internal interface Operation {
+import com.syrok0010.nextgallery.core.operation.OperationState
+
+internal sealed interface Operation {
     /** Stable across moves between sections. */
     val key: String
     val state: OperationState
@@ -8,5 +10,3 @@ internal interface Operation {
     /** In 0..1, or null when progress is unknown. */
     val progress: Float?
 }
-
-internal enum class OperationState { Attention, Active, Waiting, Done }
