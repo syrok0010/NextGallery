@@ -1,10 +1,10 @@
 package com.syrok0010.nextgallery.core.network.dav
 
-import java.io.EOFException
 import java.io.InputStream
 import okhttp3.MediaType
 import okhttp3.RequestBody
 import okio.BufferedSink
+import okio.buffer
 import okio.source
 
 /**
@@ -28,9 +28,13 @@ internal class UploadRequestBody(
         var written = 0L
         onSent(written)
         openStream().use { stream ->
-            // A file stream seeks; Okio's skip would read every skipped byte.
-            if (stream.skip(offset) < offset) throw EOFException("The file is shorter than before")
-            val input = stream.source()
+            // A file stream seeks; fall back to Okio's buffered skip only for bytes skip() left behind.
+            val remaining = if (offset > 0L) offset - stream.skip(offset).coerceAtLeast(0L) else 0L
+            val input = if (remaining > 0L) {
+                stream.source().buffer().apply { skip(remaining) }
+            } else {
+                stream.source()
+            }
             val end = if (length < 0L) Long.MAX_VALUE else length
             while (written < end) {
                 val count = input.read(sink.buffer, minOf(SEGMENT, end - written))

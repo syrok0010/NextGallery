@@ -135,6 +135,15 @@ class FilesDavClientTest {
                     status = code
                     assertEquals(ReadFileResult.Changed, recalculate())
                 }
+                for (code in listOf(403, 405)) {
+                    status = code
+                    assertEquals("HTTP $code", ReadFileResult.Read(null), recalculate())
+                }
+                for (code in listOf(401, 408, 429, 503, 504)) {
+                    status = code
+                    val error = runCatching { recalculate() }.exceptionOrNull()
+                    assertEquals("HTTP $code", code, (error as? DavHttpException)?.code)
+                }
             }
         }
 

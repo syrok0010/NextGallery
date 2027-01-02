@@ -5,6 +5,7 @@ import com.syrok0010.nextgallery.core.network.awaitUse
 import com.syrok0010.nextgallery.core.session.AccountCredentials
 import java.io.IOException
 import java.io.InputStream
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.Headers
@@ -52,12 +53,16 @@ internal class DavResponse(val code: Int, private val headers: Headers) {
     fun unexpected(method: String): Nothing = throw DavHttpException(code, method)
 }
 
+/** Long synchronous server work (`PATCH` hashing and chunked `MOVE` assembly on large videos). */
+internal const val LONG_DAV_READ_TIMEOUT_MILLIS = 10L * 60 * 1000
+
 /** The URL is built from the same [credentials] that sign the request. */
 internal suspend fun NextcloudTransport.dav(
     credentials: AccountCredentials,
     method: String,
     headers: Map<String, String> = emptyMap(),
     body: RequestBody? = null,
+    readTimeoutMillis: Long? = null,
     url: (serverUrl: String) -> HttpUrl,
 ): DavResponse {
     val builder = authenticatedRequestBuilder(
@@ -66,7 +71,10 @@ internal suspend fun NextcloudTransport.dav(
         accept = "*/*",
     ).method(method, body)
     headers.forEach { (name, value) -> builder.header(name, value) }
-    return baseClient.newCall(builder.build()).executeAsync().use { response ->
+    val client = readTimeoutMillis?.let {
+        baseClient.newBuilder().readTimeout(it, TimeUnit.MILLISECONDS).build()
+    } ?: baseClient
+    return client.newCall(builder.build()).executeAsync().use { response ->
         DavResponse(response.code, response.headers)
     }
 }

@@ -70,6 +70,7 @@ class FilesDavClient(
             "PATCH",
             mapOf("X-Recalculate-Hash" to "sha256", "If-Match" to "\"$etag\""),
             ByteArray(0).toRequestBody(),
+            readTimeoutMillis = LONG_DAV_READ_TIMEOUT_MILLIS,
         ) { file.url(it) }
         return when (response.code) {
             404, 412 -> ReadFileResult.Changed
@@ -78,7 +79,7 @@ class FilesDavClient(
                 response.headers("OC-Checksum").singleOrNull()?.let(::sha256),
             )
 
-            401, 429, in 500..599 -> response.unexpected("PATCH")
+            401, 408, 429, in 500..599 -> response.unexpected("PATCH")
 
             else -> ReadFileResult.Read(null)
         }

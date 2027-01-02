@@ -62,6 +62,23 @@ class UploadRequestBodyTest {
         assertArrayEquals(byteArrayOf(1, 2, 3), output.readByteArray())
     }
 
+    @Test fun `a part handles streams whose skip advances partially or returns zero`() {
+        for (maxSkip in listOf(2L, 0L)) {
+            val output = Buffer()
+            UploadRequestBody(
+                4L,
+                null,
+                {
+                    object : java.io.ByteArrayInputStream("0123456789".toByteArray()) {
+                        override fun skip(n: Long): Long = super.skip(minOf(n, maxSkip))
+                    }
+                },
+                offset = 4L,
+            ) {}.writeTo(output)
+            assertEquals("maxSkip=$maxSkip", "4567", output.readUtf8())
+        }
+    }
+
     @Test fun `a file shorter than the offset fails`() {
         assertThrows(IOException::class.java) {
             UploadRequestBody(
