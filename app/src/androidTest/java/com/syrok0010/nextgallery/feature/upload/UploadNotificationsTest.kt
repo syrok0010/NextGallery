@@ -59,6 +59,20 @@ class UploadNotificationsTest {
         assertTrue(notification.extras.getBoolean(Notification.EXTRA_PROGRESS_INDETERMINATE))
     }
 
+    @Test fun verifyingShowsVerificationTextWithIndeterminateProgress() {
+        val verifying = job.copy(
+            state = TransferState.Verifying,
+            receipt = UploadReceipt(listOf("Photos", "a.mp4"), created = true, fileId = 42L),
+        )
+        val activity = checkNotNull(uploadActivity(listOf(verifying), setOf("job"), null))
+        val notification = notifications.progress(activity)
+        assertEquals(
+            context.getString(R.string.upload_verifying),
+            notification.extras.getCharSequence(Notification.EXTRA_TEXT),
+        )
+        assertTrue(notification.extras.getBoolean(Notification.EXTRA_PROGRESS_INDETERMINATE))
+    }
+
     @Test fun unknownSizeShowsOnlySentBytes() {
         val notification = notification(1_048_576L, -1L)
         assertEquals(
