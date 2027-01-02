@@ -55,8 +55,6 @@ import com.syrok0010.nextgallery.router.NextGalleryRoute
 import com.syrok0010.nextgallery.router.applyNavigationCommand
 import com.syrok0010.nextgallery.router.normalizedBackStack
 import com.syrok0010.nextgallery.router.topLevelRouteFromContentKey
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import org.koin.androidx.compose.koinViewModel
 import org.koin.compose.koinInject
@@ -149,7 +147,9 @@ internal fun NextGalleryApp(
                     if (!isSignedIn) {
                         LoginScreen()
                     } else {
-                        UnboundKoinScope(graph.requireScope()) {
+                        val authenticatedScope = graph.requireScope()
+                        LaunchedEffect(authenticatedScope) { graph.ensureLibraryStarted() }
+                        UnboundKoinScope(authenticatedScope) {
                             AuthenticatedApp(
                                 navigator = navigator,
                                 darkTheme = darkTheme,
@@ -197,9 +197,7 @@ private fun AuthenticatedApp(navigator: AppNavigator, darkTheme: Boolean, onLogo
     LaunchedEffect(prewarmer, libraryIndex, navigationLifecycle) {
         navigationLifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             prewarmer.run(
-                items = libraryIndex.structures.map { it.timelineItems() }.flowOn(
-                    Dispatchers.Default,
-                ),
+                items = libraryIndex.localItems,
                 paused = libraryIndex.localStatus.map { it.loading },
             )
         }

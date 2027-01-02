@@ -21,7 +21,6 @@ import com.syrok0010.nextgallery.core.session.SessionStore
 import com.syrok0010.nextgallery.di.AuthenticatedGraph
 import com.syrok0010.nextgallery.di.ProductionGraph
 import com.syrok0010.nextgallery.feature.albums.Albums
-import com.syrok0010.nextgallery.feature.albums.AlbumsViewModel
 import com.syrok0010.nextgallery.feature.auth.LoginViewModel
 import com.syrok0010.nextgallery.feature.deletion.MediaDeletionRepository
 import com.syrok0010.nextgallery.feature.download.MediaDownloadRepository
@@ -100,7 +99,6 @@ class AppCompositionTest {
 
                     assertNull(graph.koin.getOrNull<UploadJournal>())
                     assertNotNull(scope.get<UploadJournal>())
-                    store.put("albums", scope.get<AlbumsViewModel>())
                     assertNotNull(scope.get<Albums>())
                     assertNotNull(scope.get<ThumbnailBatchLoader>())
                     assertNotNull(scope.get<MediaImageRequestFactory>())
@@ -121,6 +119,21 @@ class AppCompositionTest {
             assertSame(graph.scope.get<UploadsDavClient>(), graph.scope.get<UploadsDavClient>())
             assertSame(graph.scope.get<DavUploader>(), graph.scope.get<DavUploader>())
             assertEquals(ListenableWorker.Result.success(), runBlocking { worker.doWork() })
+        }
+    }
+
+    @Test fun workerColdStartDoesNotStartLibraryCoordinatorUntilUiOpens() {
+        ProductionGraph(account, startOnCreate = false).use { graph ->
+            val authGraph = graph.koin.get<AuthenticatedGraph>()
+            val worker = buildUploadWorker(graph)
+            assertSame(graph.scope.get<UploadQueue>(), worker.queue)
+            assertFalse(authGraph.isLibraryStarted)
+            assertEquals(ListenableWorker.Result.success(), runBlocking { worker.doWork() })
+            assertFalse(authGraph.isLibraryStarted)
+            InstrumentationRegistry.getInstrumentation().runOnMainSync {
+                authGraph.ensureLibraryStarted()
+            }
+            assertTrue(authGraph.isLibraryStarted)
         }
     }
 

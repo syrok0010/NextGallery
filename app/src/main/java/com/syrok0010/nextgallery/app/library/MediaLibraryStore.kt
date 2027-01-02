@@ -45,7 +45,8 @@ internal class MediaLibraryStore(
     private val writer = Mutex()
     private var local = emptyList<MediaItem>()
     private var files = persistentHashMapOf<Long, MediaItem>()
-    private val retained = mutableSetOf<Long>()
+    private val albumRetained = mutableSetOf<Long>()
+    private val pendingUploads = mutableSetOf<Long>()
     private var appliedBindings = bindings.value
     private val mutableState = MutableStateFlow(MediaLibraryState())
     private val mutableLocalStatus = MutableStateFlow(LocalLibraryStatus())
@@ -104,10 +105,14 @@ internal class MediaLibraryStore(
             observe(incoming.filterKeys { it in timeline.membership }, next)
             return
         }
-        // Losing a slot does not discard files known from albums and upload receipts.
+        // Losing a slot does not discard files known from albums or uploads not yet indexed by Memories.
         val known = persistentHashMapOf<Long, MediaItem>().builder()
-        for (id in retained) known[id] = files.getValue(id)
-        for (id in timeline.fileIds) known[id] = incoming[id] ?: files.getValue(id)
+        for (id in pendingUploads) known[id] = files.getValue(id)
+        for (id in albumRetained) known[id] = files.getValue(id)
+        for (id in timeline.fileIds) {
+            pendingUploads.remove(id)
+            known[id] = incoming[id] ?: files.getValue(id)
+        }
         rebuild(cloudFiles = known.build(), cloud = next)
     }
 
@@ -115,11 +120,11 @@ internal class MediaLibraryStore(
         val page = items.associateBy { requireNotNull(it.remoteFileId) }
         val slots = cloudState.timeline?.membership.orEmpty()
         observe(page.filterKeys { it !in slots })
-        retained.addAll(page.keys)
+        albumRetained.addAll(page.keys)
     }
 
     override suspend fun retainAlbumFiles(fileIds: Set<Long>): Set<Long> = writer.withLock {
-        fileIds.filterTo(mutableSetOf(), files::containsKey).also(retained::addAll)
+        fileIds.filterTo(mutableSetOf(), files::containsKey).also(albumRetained::addAll)
     }
 
     suspend fun recordUpload(uri: String, fileId: Long) = writeBatch {
@@ -128,14 +133,17 @@ internal class MediaLibraryStore(
             val copy = phone.copy(assetRef = MediaAssetRef.MemoriesFile(fileId))
             rebuild(cloudFiles = files.put(fileId, copy))
         }
-        retained.add(fileId)
+        if (fileId !in cloudState.timeline?.membership.orEmpty()) {
+            pendingUploads.add(fileId)
+        }
     }
 
     override suspend fun removeCloudFiles(ids: Set<Long>) = writeBatch {
         val remaining = files.builder()
         ids.forEach(remaining::remove)
         rebuild(cloudFiles = remaining.build(), cloud = cloudState.withoutFiles(ids))
-        retained.removeAll(ids)
+        albumRetained.removeAll(ids)
+        pendingUploads.removeAll(ids)
     }
 
     private suspend fun observe(incoming: Map<Long, MediaItem>, cloud: CloudCatalogState = cloudState) {
@@ -192,7 +200,8 @@ internal class MediaLibraryStore(
     internal suspend fun clear() = writer.withLock {
         local = emptyList()
         files = persistentHashMapOf()
-        retained.clear()
+        albumRetained.clear()
+        pendingUploads.clear()
         mutableState.value = MediaLibraryState()
         mutableLocalStatus.value = LocalLibraryStatus()
     }

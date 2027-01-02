@@ -6,7 +6,9 @@ import androidx.work.ForegroundInfo
 import androidx.work.WorkerParameters
 import com.syrok0010.nextgallery.R
 import com.syrok0010.nextgallery.core.transfer.TransferNotificationConfig
+import com.syrok0010.nextgallery.core.transfer.TransferNotificationIntent
 import com.syrok0010.nextgallery.core.transfer.TransferNotifications
+import com.syrok0010.nextgallery.core.transfer.defaultTransferNotificationIntent
 import com.syrok0010.nextgallery.core.transfer.runTransferPass
 import com.syrok0010.nextgallery.core.transfer.scheduleTransferWork
 
@@ -18,8 +20,9 @@ internal class DownloadWorker(
     context: Context,
     params: WorkerParameters,
     private val repository: MediaDownloadRepository?,
+    contentIntent: TransferNotificationIntent = defaultTransferNotificationIntent,
 ) : CoroutineWorker(context, params) {
-    private val notifications = downloadNotifications(context)
+    private val notifications = downloadNotifications(context, contentIntent)
 
     override suspend fun doWork(): Result {
         val repository = repository ?: return Result.success()
@@ -42,7 +45,10 @@ internal class DownloadWorker(
     }
 }
 
-internal fun downloadNotifications(context: Context): TransferNotifications =
+internal fun downloadNotifications(
+    context: Context,
+    contentIntent: TransferNotificationIntent = defaultTransferNotificationIntent,
+): TransferNotifications =
     TransferNotifications(
         context,
         TransferNotificationConfig(
@@ -55,4 +61,5 @@ internal fun downloadNotifications(context: Context): TransferNotifications =
             preparingRes = R.string.download_preparing,
             progressTitleRes = R.string.download_progress,
         ),
+        contentIntent,
     )

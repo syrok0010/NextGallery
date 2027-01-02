@@ -15,9 +15,11 @@ import com.syrok0010.nextgallery.core.session.AccountCredentials
 import com.syrok0010.nextgallery.core.ui.UiText
 import com.syrok0010.nextgallery.core.ui.uiText
 import com.syrok0010.nextgallery.feature.library.MediaLibraryIndex
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -33,6 +35,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 
 /** Which copies of objects that exist both on the phone and in the cloud go to the trash. */
@@ -196,8 +199,10 @@ internal class MediaDeletionRepository(
         .stateIn(scope, SharingStarted.Eagerly, emptyList())
     private val deletionMutex = Mutex()
 
-    /** Parent of every queued deletion, so one failed deletion does not cancel the others. */
-    private val operationParent = SupervisorJob(scope.coroutineContext[Job])
+    /** Child scope for queued deletions, so one failure never cancels the others. */
+    private val operationScope = CoroutineScope(
+        scope.coroutineContext + SupervisorJob(scope.coroutineContext[Job]),
+    )
 
     /**
      * Resolves the selected objects before the UI asks the user for a scope. Objects that left the
@@ -222,7 +227,7 @@ internal class MediaDeletionRepository(
             )
                 .let { running -> state.copy(running = running) }
         }
-        scope.launch(operationParent) {
+        operationScope.launch {
             deletionMutex.withLock {
                 val phoneTrashed = applyPhoneTrash(targets)
                 val (cloud, deletedCloudIds) = if (fileIds.isEmpty()) {
@@ -230,7 +235,17 @@ internal class MediaDeletionRepository(
                 } else {
                     deleteCloud(credentials, fileIds)
                 }
-                if (deletedCloudIds.isNotEmpty()) updates.removeRemoteCopies(deletedCloudIds)
+                if (deletedCloudIds.isNotEmpty()) {
+                    try {
+                        updates.removeRemoteCopies(deletedCloudIds)
+                    } finally {
+                        withContext(NonCancellable) {
+                            // Batch forget after albums and library drop the ids so open albums
+                            // never flicker loading and the registry runs a single transaction.
+                            identities.forget(deletedCloudIds.map(MediaSourceIdentity::Remote))
+                        }
+                    }
+                }
                 val done = DeletionResult(
                     phoneTrashed = phoneTrashed,
                     cloud = cloud,
@@ -264,7 +279,7 @@ internal class MediaDeletionRepository(
                 requests = (state.running?.requests ?: 0) + 1,
             ).let { state.copy(running = it) }
         }
-        scope.launch(operationParent) {
+        operationScope.launch {
             deletionMutex.withLock {
                 val sources = targets.mapNotNullTo(mutableSetOf(), DeletionTarget::phoneSource)
                 val result = try {
@@ -347,42 +362,48 @@ internal class MediaDeletionRepository(
         fileIds: List<Long>,
     ): Pair<CloudDeleteResult, Set<Long>> {
         val permits = Semaphore(PARALLEL_CLOUD_DELETES)
-        val outcomes = coroutineScope {
-            fileIds
-                .map { fileId ->
-                    async {
-                        permits.withPermit {
-                            val deleted = try {
-                                cloud.trash(credentials, fileId)
-                            } catch (cancelled: CancellationException) {
-                                throw cancelled
-                            } catch (_: Exception) {
-                                false
+        val deletedIds = ConcurrentHashMap.newKeySet<Long>()
+        val outcomes = try {
+            coroutineScope {
+                fileIds
+                    .map { fileId ->
+                        async {
+                            permits.withPermit {
+                                val deleted = try {
+                                    cloud.trash(credentials, fileId)
+                                } catch (cancelled: CancellationException) {
+                                    throw cancelled
+                                } catch (_: Exception) {
+                                    false
+                                }
+                                if (deleted) {
+                                    deletedIds.add(fileId)
+                                }
+                                mutableState.update { state ->
+                                    state.copy(
+                                        running = state.running?.copy(
+                                            processed = state.running.processed + 1,
+                                        ),
+                                    )
+                                }
+                                fileId to deleted
                             }
-                            if (deleted) {
-                                // The copy is gone: its link goes with it, so uploading the phone
-                                // file again links the new copy.
-                                identities.forget(
-                                    listOf(MediaSourceIdentity.Remote(fileId)),
-                                )
-                            }
-                            mutableState.update { state ->
-                                state.copy(
-                                    running = state.running?.copy(
-                                        processed = state.running.processed + 1,
-                                    ),
-                                )
-                            }
-                            fileId to deleted
                         }
-                    }
-                }.awaitAll()
+                    }.awaitAll()
+            }
+        } catch (cancelled: CancellationException) {
+            if (deletedIds.isNotEmpty()) {
+                withContext(NonCancellable) {
+                    identities.forget(deletedIds.map(MediaSourceIdentity::Remote))
+                }
+            }
+            throw cancelled
         }
-        val deletedIds = outcomes.filter { it.second }.mapTo(mutableSetOf()) { it.first }
+        val confirmed = deletedIds.toSet()
         return CloudDeleteResult(
-            deleted = deletedIds.size,
-            failed = outcomes.size - deletedIds.size,
-        ) to deletedIds
+            deleted = confirmed.size,
+            failed = outcomes.size - confirmed.size,
+        ) to confirmed
     }
 
     private companion object {

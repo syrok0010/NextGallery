@@ -237,6 +237,36 @@ class UnifiedTimelineProjectionTest {
         assertEquals(setOf(200, 300), snapshot.loadedDayIds)
     }
 
+    @Test
+    fun `single-pass projectSlots matches full project slots across empty, local, remote and mixed inputs`() = runBlocking {
+        val local = localItem(MediaId("local-1"), "a-1", contentUri = "content://images/1").copy(dayId = 100)
+        val localOnlyDay = localItem(MediaId("local-2"), "a-2", contentUri = "content://images/2").copy(dayId = 200)
+        val remoteLoaded = remoteItem(MediaId("remote-1"), "r-1").copy(dayId = 300)
+        val remoteSnapshot = TimelineSnapshotAssembler.assemble(
+            config = memoriesConfig(),
+            days = listOf(
+                TimelineDay(dayId = 300, count = 1),
+                TimelineDay(dayId = 100, count = 2),
+            ),
+            mediaItems = listOf(remoteLoaded),
+            loadedDayIds = setOf(300),
+        )
+        val cloudTimeline = CloudCatalogState().refresh(remoteSnapshot).timeline
+
+        val cases = listOf(
+            null to projectMediaLibrary(emptyList(), emptyList()),
+            null to projectMediaLibrary(listOf(local, localOnlyDay), emptyList()),
+            cloudTimeline to projectMediaLibrary(emptyList(), listOf(remoteLoaded)),
+            cloudTimeline to projectMediaLibrary(listOf(local, localOnlyDay), listOf(remoteLoaded)),
+        )
+        for ((timeline, library) in cases) {
+            assertEquals(
+                TimelineSnapshotProjection.project(timeline, library)?.slots.orEmpty(),
+                TimelineSnapshotProjection.projectSlots(timeline, library),
+            )
+        }
+    }
+
     private suspend fun MediaItem.indexedAfter(vararg locals: MediaItem): MediaItem {
         val ids = (locals.map { it.mediaId } + mediaId).iterator()
         val registry = InMemoryMediaIdentityRegistry(ids::next)

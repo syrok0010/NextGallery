@@ -12,11 +12,19 @@ import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import androidx.core.content.getSystemService
 import androidx.work.ForegroundInfo
-import com.syrok0010.nextgallery.AppLinks
-import com.syrok0010.nextgallery.MainActivity
 import com.syrok0010.nextgallery.R
 import com.syrok0010.nextgallery.core.ui.UiText
 import com.syrok0010.nextgallery.core.ui.asString
+
+internal fun interface TransferNotificationIntent {
+    fun create(context: Context): Intent
+}
+
+internal val defaultTransferNotificationIntent = TransferNotificationIntent { context ->
+    context.packageManager.getLaunchIntentForPackage(
+        context.packageName,
+    ) ?: Intent(Intent.ACTION_MAIN)
+}
 
 internal data class TransferNotificationConfig(
     val channelId: String,
@@ -33,6 +41,7 @@ internal data class TransferNotificationConfig(
 internal class TransferNotifications(
     private val context: Context,
     private val config: TransferNotificationConfig,
+    private val contentIntent: TransferNotificationIntent = defaultTransferNotificationIntent,
 ) {
     private val manager: NotificationManager = checkNotNull(context.getSystemService())
 
@@ -110,8 +119,7 @@ internal class TransferNotifications(
         PendingIntent.getActivity(
             context,
             config.intentRequestCode,
-            Intent(Intent.ACTION_VIEW, AppLinks.Transfers, context, MainActivity::class.java)
-                .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+            contentIntent.create(context),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 }

@@ -6,7 +6,9 @@ import androidx.work.ForegroundInfo
 import androidx.work.WorkerParameters
 import com.syrok0010.nextgallery.R
 import com.syrok0010.nextgallery.core.transfer.TransferNotificationConfig
+import com.syrok0010.nextgallery.core.transfer.TransferNotificationIntent
 import com.syrok0010.nextgallery.core.transfer.TransferNotifications
+import com.syrok0010.nextgallery.core.transfer.defaultTransferNotificationIntent
 import com.syrok0010.nextgallery.core.transfer.runTransferPass
 import com.syrok0010.nextgallery.core.transfer.scheduleTransferWork
 
@@ -20,8 +22,9 @@ internal class UploadWorker(
     params: WorkerParameters,
     internal val queue: UploadQueue?,
     private val transfer: UploadTransfer?,
+    contentIntent: TransferNotificationIntent = defaultTransferNotificationIntent,
 ) : CoroutineWorker(context, params) {
-    private val notifications = uploadNotifications(context)
+    private val notifications = uploadNotifications(context, contentIntent)
 
     override suspend fun doWork(): Result {
         val queue = queue ?: return Result.success()
@@ -53,7 +56,10 @@ internal class UploadWorker(
     }
 }
 
-internal fun uploadNotifications(context: Context): TransferNotifications =
+internal fun uploadNotifications(
+    context: Context,
+    contentIntent: TransferNotificationIntent = defaultTransferNotificationIntent,
+): TransferNotifications =
     TransferNotifications(
         context,
         TransferNotificationConfig(
@@ -66,4 +72,5 @@ internal fun uploadNotifications(context: Context): TransferNotifications =
             preparingRes = R.string.upload_preparing,
             progressTitleRes = R.string.upload_progress,
         ),
+        contentIntent,
     )

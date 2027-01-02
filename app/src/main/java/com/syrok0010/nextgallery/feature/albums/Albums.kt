@@ -56,8 +56,8 @@ internal class Albums(
     private val removalState = MutableStateFlow<AlbumRemovalState>(AlbumRemovalState.Idle)
     private var removalJob: Job? = null
 
-    private val folders = library.structures
-        .map { localAlbumSummaries(it.byId.values) }
+    private val folders = library.localItems
+        .map(::localAlbumSummaries)
         .flowOn(Dispatchers.Default)
 
     private val remoteSummaries = combine(remoteCatalog, library.changes) { current, known ->
@@ -123,13 +123,13 @@ internal class Albums(
     fun observeContents(location: AlbumLocation): Flow<AlbumContentsState> =
         when (location) {
             is AlbumLocation.Folder -> combine(
-                library.structures,
+                library.localItems,
                 library.localStatus,
-            ) { known, status ->
+            ) { local, status ->
                 if (!status.hasAccess) {
                     AlbumContentsState(permissionRequired = true)
                 } else {
-                    val items = folderItems(known.byId.values, location)
+                    val items = folderItems(local, location)
                     AlbumContentsState(
                         slots = items.toMediaSlots(),
                         total = items.size,
@@ -153,7 +153,7 @@ internal class Albums(
                             slots = members.toMediaSlots(),
                             total = current.total,
                             loaded = current.fileIds.size,
-                            loading = current.loading || members.size < current.fileIds.size,
+                            loading = current.loading || (!current.failed && members.size < current.fileIds.size),
                             failed = current.failed,
                         )
                     },

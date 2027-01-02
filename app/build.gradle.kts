@@ -172,11 +172,17 @@ val verifyFeatureBoundaries = tasks.register("verifyFeatureBoundaries") {
     doLast {
         val prefix = "com.syrok0010.nextgallery."
         val importPattern = Regex("(?m)^import (com\\.syrok0010\\.nextgallery\\.[\\w.]+)")
+        val featureEdges = mutableMapOf<String, MutableSet<String>>()
         sources.forEach { source ->
             val text = source.readText()
             val owner = Regex("(?m)^package (.+)").find(text)!!.groupValues[1]
+            val ownerFeature = owner
+                .takeIf { it.startsWith(prefix + "feature.") }
+                ?.removePrefix(prefix + "feature.")
+                ?.substringBefore('.')
             importPattern.findAll(text).forEach { match ->
                 val dependency = match.groupValues[1]
+                val relativeDependency = dependency.removePrefix(prefix)
                 check(
                     !(
                         owner.startsWith(prefix + "core.") &&
@@ -184,7 +190,12 @@ val verifyFeatureBoundaries = tasks.register("verifyFeatureBoundaries") {
                                 dependency.startsWith(
                                     prefix + "feature.",
                                 ) ||
-                                    dependency.startsWith(prefix + "app.")
+                                    dependency.startsWith(prefix + "app.") ||
+                                    (
+                                        '.' !in relativeDependency &&
+                                            relativeDependency != "R" &&
+                                            relativeDependency != "BuildConfig"
+                                        )
                                 )
                         ),
                 ) {
@@ -220,7 +231,36 @@ val verifyFeatureBoundaries = tasks.register("verifyFeatureBoundaries") {
                 ) {
                     "${source.name}: upload runs follow-ups and shows their lines, not album results"
                 }
+                if (ownerFeature != null && dependency.startsWith(prefix + "feature.")) {
+                    val targetFeature = dependency
+                        .removePrefix(
+                            prefix + "feature.",
+                        ).substringBefore('.')
+                    if (targetFeature != ownerFeature) {
+                        featureEdges.getOrPut(ownerFeature) { mutableSetOf() }.add(targetFeature)
+                    }
+                }
             }
+        }
+        val visited = mutableSetOf<String>()
+        val path = mutableListOf<String>()
+        val active = mutableSetOf<String>()
+        fun dfs(node: String) {
+            visited += node
+            path += node
+            active += node
+            for (next in featureEdges[node].orEmpty().sorted()) {
+                check(next !in active) {
+                    val cycle = (path.drop(path.indexOf(next)) + next).joinToString(" -> ")
+                    "Circular dependency between feature packages: $cycle"
+                }
+                if (next !in visited) dfs(next)
+            }
+            path.removeAt(path.lastIndex)
+            active -= node
+        }
+        for (node in featureEdges.keys.sorted()) {
+            if (node !in visited) dfs(node)
         }
     }
 }

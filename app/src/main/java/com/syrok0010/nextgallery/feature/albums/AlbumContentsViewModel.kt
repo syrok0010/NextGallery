@@ -18,7 +18,6 @@ internal class AlbumContentsViewModel(
         .observeContents(location)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), AlbumContentsState())
     val canModify: Boolean = albums.canModify(location)
-    val supportsActions: Boolean = location is AlbumLocation.Folder || canModify
     val removing: StateFlow<Boolean> = albums.removing
     val departedIds: StateFlow<Set<MediaId>> = state
         .runningFold(DepartureTracker()) { tracker, current ->
@@ -32,12 +31,6 @@ internal class AlbumContentsViewModel(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptySet())
 
     fun refresh() = albums.refresh(location)
-
-    fun prepareAddition(mediaIds: Collection<MediaId>): AlbumAdditionPreparation? =
-        albums.prepareAddition(mediaIds)
-
-    fun addToAlbum(target: AlbumTarget, addition: AlbumAdditionPreparation): Boolean =
-        albums.add(target, addition)
 
     fun removeMembers(albumTitle: String, mediaIds: Collection<MediaId>): Boolean {
         val remote = location as? AlbumLocation.Remote ?: return false

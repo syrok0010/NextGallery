@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** Each completed load updates the day structure and its files in one publication. */
 internal interface TimelineUpdates {
@@ -43,33 +44,40 @@ internal class CloudCatalog(
 
     init {
         scope.launch {
-            hydrationRequests
-                .receiveAsFlow()
-                .debounce { request ->
-                    if (request?.debounced == true) debounceMillis else 0L
-                }.collectLatest { request ->
-                    hydrationJob?.cancel()
-                    library.setDayStatus(emptySet())
-                    if (request == null || refreshJob?.isActive == true) return@collectLatest
-                    val version = ++hydrationVersion
-                    hydrationJob = scope.launch { hydrate(request, version) }
-                }
+            launch {
+                hydrationRequests
+                    .receiveAsFlow()
+                    .debounce { request ->
+                        if (request?.debounced == true) debounceMillis else 0L
+                    }.collectLatest { request ->
+                        hydrationJob?.cancel()
+                        library.setDayStatus(emptySet())
+                        if (request == null || refreshJob?.isActive == true) return@collectLatest
+                        val version = ++hydrationVersion
+                        hydrationJob = scope.launch { hydrate(request, version) }
+                    }
+            }
+            startRefresh()
         }
-        refresh()
     }
 
-    suspend fun removeFiles(fileIds: Set<Long>) {
-        // An album file can be deleted while the initial Room read is still pending.
-        // A subsequent refresh must not restart that read from the same stale cache.
-        cacheInvalidated = true
-        ++generation
-        refreshJob?.cancel()
-        cancelHydration()
-        library.removeCloudFiles(fileIds)
-        refresh()
-    }
+    suspend fun removeFiles(fileIds: Set<Long>) =
+        withContext(scope.coroutineContext.minusKey(Job)) {
+            // An album file can be deleted while the initial Room read is still pending.
+            // A subsequent refresh must not restart that read from the same stale cache.
+            cacheInvalidated = true
+            ++generation
+            refreshJob?.cancel()
+            cancelHydration()
+            library.removeCloudFiles(fileIds)
+            startRefresh()
+        }
 
     fun refresh() {
+        scope.launch { startRefresh() }
+    }
+
+    private fun startRefresh() {
         val currentGeneration = ++generation
         cancelHydration()
         refreshJob?.cancel()
@@ -108,11 +116,13 @@ internal class CloudCatalog(
 
     fun requestDays(dayIds: List<Int>, debounced: Boolean = false) {
         val requested = dayIds.distinct()
-        val request = HydrationRequest(requested, debounced)
-        if (!debounced && lastRequest == request) return
-        requestedDays = requested
-        lastRequest = request
-        hydrationRequests.trySend(request)
+        scope.launch {
+            val request = HydrationRequest(requested, debounced)
+            if (!debounced && lastRequest == request) return@launch
+            requestedDays = requested
+            lastRequest = request
+            hydrationRequests.trySend(request)
+        }
     }
 
     private fun cancelHydration() {

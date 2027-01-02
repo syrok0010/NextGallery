@@ -21,6 +21,6 @@ class NextGalleryApplication : Application() {
             workManagerFactory()
         }.koin
 
-        koin.get<AuthenticatedGraph>().startIfSignedIn(koin.get())
+        koin.get<AuthenticatedGraph>().startIfSignedIn(koin.get(), startLibrary = false)
     }
 }

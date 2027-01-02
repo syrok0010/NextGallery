@@ -1,5 +1,8 @@
 package com.syrok0010.nextgallery.di
 
+import android.content.Intent
+import com.syrok0010.nextgallery.AppLinks
+import com.syrok0010.nextgallery.MainActivity
 import com.syrok0010.nextgallery.app.ui.AppDataEraser
 import com.syrok0010.nextgallery.app.ui.SessionViewModel
 import com.syrok0010.nextgallery.app.ui.SystemAppDataEraser
@@ -8,6 +11,7 @@ import com.syrok0010.nextgallery.core.network.auth.NextcloudAuthClient
 import com.syrok0010.nextgallery.core.session.CredentialsStore
 import com.syrok0010.nextgallery.core.session.KeystoreCredentialsStore
 import com.syrok0010.nextgallery.core.session.SessionStore
+import com.syrok0010.nextgallery.core.transfer.TransferNotificationIntent
 import com.syrok0010.nextgallery.feature.auth.LoginGateway
 import com.syrok0010.nextgallery.feature.auth.LoginViewModel
 import com.syrok0010.nextgallery.feature.auth.NextcloudLoginRepository
@@ -36,6 +40,12 @@ private fun bootstrapModule() =
         single<NextcloudLoginRepository>() bind LoginGateway::class
         single<KeystoreCredentialsStore>() bind CredentialsStore::class
         single { AuthenticatedGraph(getKoin()) } onClose { it?.close() }
+        single {
+            TransferNotificationIntent { context ->
+                Intent(Intent.ACTION_VIEW, AppLinks.Transfers, context, MainActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            }
+        }
         single { create(::sessionStore) }
         single<SystemAppDataEraser>() bind AppDataEraser::class
         viewModel { create(::sessionViewModel) }
@@ -43,7 +53,7 @@ private fun bootstrapModule() =
     }
 
 private fun sessionStore(store: CredentialsStore, graph: AuthenticatedGraph) =
-    SessionStore(store, graph::start)
+    SessionStore(store) { graph.start(it) }
 
 private fun sessionViewModel(
     store: SessionStore,
